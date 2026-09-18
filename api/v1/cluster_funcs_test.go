@@ -561,6 +561,28 @@ var _ = Describe("look up for secrets", Ordered, func() {
 })
 
 var _ = Describe("A secret resource version", func() {
+	It("tracks the SSE-C key of the object store", func() {
+		cluster := Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "clustername"},
+			Spec: ClusterSpec{
+				Backup: &BackupConfiguration{
+					BarmanObjectStore: &BarmanObjectStoreConfiguration{
+						BarmanCredentials: BarmanCredentials{
+							AWS: &S3Credentials{
+								SSECustomerKey: &SecretKeySelector{
+									LocalObjectReference: LocalObjectReference{Name: "sse-c-key"},
+									Key:                  "key",
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		Expect(cluster.UsesSecret("sse-c-key")).To(BeTrue())
+		Expect(cluster.UsesSecret("unrelated")).To(BeFalse())
+	})
+
 	It("do not contains any secret", func() {
 		cluster := Cluster{
 			ObjectMeta: metav1.ObjectMeta{
@@ -2055,5 +2077,60 @@ var _ = Describe("FailureDomainKeys", func() {
 			NodeFailureDomainKeys: []string{"topology.kubernetes.io/zone"},
 		}
 		Expect(sync.FailureDomainKeys()).To(Equal([]string{"topology.kubernetes.io/zone"}))
+	})
+})
+
+var _ = Describe("Secrets copied into the secrets bundle", func() {
+	selector := func(name string) *SecretKeySelector {
+		return &SecretKeySelector{LocalObjectReference: LocalObjectReference{Name: name}, Key: "key"}
+	}
+	s3Store := func(accessKeySecret string) *BarmanObjectStoreConfiguration {
+		return &BarmanObjectStoreConfiguration{
+			BarmanCredentials: BarmanCredentials{
+				AWS: &S3Credentials{AccessKeyIDReference: selector(accessKeySecret)},
+			},
+		}
+	}
+
+	DescribeTable("are tracked by UsesSecret",
+		func(spec ClusterSpec, secretName string) {
+			cluster := Cluster{ObjectMeta: metav1.ObjectMeta{Name: "clustername"}, Spec: spec}
+			Expect(cluster.UsesSecret(secretName)).To(BeTrue())
+			Expect(cluster.UsesSecret("unrelated")).To(BeFalse())
+		},
+		Entry("the LDAP bind password", ClusterSpec{
+			PostgresConfiguration: PostgresConfiguration{
+				LDAP: &LDAPConfig{BindSearchAuth: &LDAPBindSearchAuth{
+					BindPassword: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "ldap-password"},
+						Key:                  "password",
+					},
+				}},
+			},
+		}, "ldap-password"),
+		Entry("the credentials of the backup object store", ClusterSpec{
+			Backup: &BackupConfiguration{BarmanObjectStore: s3Store("backup-credentials")},
+		}, "backup-credentials"),
+		Entry("the CA of the recovery backup endpoint", ClusterSpec{
+			Bootstrap: &BootstrapConfiguration{
+				Recovery: &BootstrapRecovery{Backup: &BackupSource{EndpointCA: selector("recovery-ca")}},
+			},
+		}, "recovery-ca"),
+		Entry("the credentials of an external cluster object store", ClusterSpec{
+			ExternalClusters: []ExternalCluster{{Name: "origin", BarmanObjectStore: s3Store("origin-credentials")}},
+		}, "origin-credentials"),
+		Entry("the CA of an external cluster object store", ClusterSpec{
+			ExternalClusters: []ExternalCluster{{
+				Name: "origin",
+				BarmanObjectStore: &BarmanObjectStoreConfiguration{
+					EndpointCA: selector("origin-ca"),
+				},
+			}},
+		}, "origin-ca"),
+	)
+
+	It("do not match an empty name, which stands for an unset secret reference", func() {
+		cluster := Cluster{ObjectMeta: metav1.ObjectMeta{Name: "clustername"}}
+		Expect(cluster.usesSecretInBundle("")).To(BeFalse())
 	})
 })

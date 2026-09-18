@@ -539,8 +539,12 @@ var _ = Describe("Managed roles tests", Label(tests.LabelSmoke, tests.LabelBasic
 
 			By("Verify connectivity using changed password in secret", func() {
 				rwService := services.GetReadWriteServiceName(clusterName)
-				// assert connectable use username and password defined in secrets
-				pgasserts.AssertConnection(env, namespace, rwService, postgres.PostgresDBName, username, newPassword)
+				// assert connectable use username and password defined in secrets.
+				// The instance manager only learns about the change once kubelet
+				// resyncs the secrets bundle mounted in the Pod, which can take
+				// well over RetryTimeout on a busy cluster.
+				pgasserts.AssertConnectionWithin(env, namespace, rwService, postgres.PostgresDBName, username, newPassword,
+					SecretMountSyncTimeout)
 			})
 
 			By("Update password in database", func() {

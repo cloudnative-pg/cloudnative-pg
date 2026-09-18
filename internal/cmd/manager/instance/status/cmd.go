@@ -32,8 +32,8 @@ import (
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/spf13/cobra"
 
+	"github.com/cloudnative-pg/cloudnative-pg/internal/management/bundleclient"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
-	"github.com/cloudnative-pg/cloudnative-pg/pkg/management"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/webserver/client/common"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/webserver/client/local"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/url"
@@ -53,7 +53,7 @@ func NewCmd() *cobra.Command {
 
 func statusSubCommand(ctx context.Context) error {
 	contextLogger := log.FromContext(ctx)
-	cli, err := management.NewControllerRuntimeClient()
+	cli, err := bundleclient.NewControllerRuntimeClient()
 	if err != nil {
 		contextLogger.Error(err, "while building the controller runtime client")
 		return err

@@ -267,6 +267,51 @@ removed before installing the new one. This won't affect user data but
 only the operator itself.
 
 
+### Upgrading to 1.32.0
+
+:::warning
+Upgrading to 1.32.0 triggers a one-time rolling update of every cluster,
+because the Pod definition now includes the volumes that mount the
+[secrets bundle](security.md#secrets-bundle) and the monitoring bundle. The update is governed by the
+`primaryUpdateStrategy` option, as described in the ["Upgrades"](#upgrades)
+section. You can plan it in a maintenance window, and use
+[Spread Upgrades](#spread-upgrades) to avoid rolling out all the clusters at
+the same time.
+:::
+
+#### The instance manager no longer reads Secrets and ConfigMaps from the API server
+
+Starting from version 1.32.0, the Kubernetes `Role` of the instance Pods no
+longer grants `get` and `watch` on Secrets and ConfigMaps. The operator copies
+the Secrets the instance manager needs into the `<cluster>-bundle` Secret, and
+the objects with the custom monitoring queries into the
+`<cluster>-monitoring-bundle` Secret. Both are mounted in every instance Pod
+and Job. See the ["Secrets bundle"](security.md#secrets-bundle) section for
+details.
+
+The operator no longer creates the `cnpg-default-monitoring` ConfigMap and
+Secret in the namespaces of the clusters: the default queries are read from the
+operator namespace. The copies created by previous versions are not removed,
+because the instances that have not been updated yet still read them, and can
+be deleted once all the clusters have been updated.
+
+While some Pod of a cluster still runs the previous definition, the `Role`
+keeps granting it the read access it needs, and the operator removes it once
+every Pod has been replaced.
+
+The name `cnpg-default-monitoring` is now reserved for the default queries: if
+the default queries are configured in the operator, a ConfigMap or Secret with
+that name in the namespace of a cluster is ignored.
+
+Two consequences are worth knowing before you upgrade:
+
+- a change to one of those Secrets, such as a new password for a managed role,
+  or to the custom monitoring queries, reaches PostgreSQL only after kubelet
+  refreshes the bundles mounted in the Pod, which can take a few minutes;
+- if you have workloads that relied on the permissions that were granted to the
+  ServiceAccount of the instance Pods, they no longer have access to those
+  Secrets through the API server.
+
 ### Upgrading to 1.31.0
 
 :::warning

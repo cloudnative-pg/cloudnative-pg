@@ -261,10 +261,10 @@ including:
 
 This is the intended trust model, not a privilege escalation.
 
-Code running in the operand Pod also runs under its mounted `ServiceAccount`,
-which can read the Secrets associated with its own cluster (see
-[Calls to the API server made by the instance manager](#calls-to-the-api-server-made-by-the-instance-manager)
-and ["Secrets"](applications.md#secrets)). A Cluster writer can therefore read
+Code running in the operand Pod can also read the
+[secrets bundle](#secrets-bundle) mounted in it, which holds a copy of the
+Secrets associated with its own cluster (see
+["Secrets"](applications.md#secrets)). A Cluster writer can therefore read
 those Secrets, confined by [Namespace Isolation](#namespace-isolation) to the
 Cluster's own namespace.
 
@@ -324,14 +324,14 @@ access on the PostgreSQL clusters in that namespace, and deserves the same
 care as write access to the `Cluster` resource.
 
 A `DatabaseRole` can also name the Secret that holds its password
-(`password.secret`, or the deprecated `passwordSecret`). The operator adds
-that name to the Kubernetes RBAC `Role` of the ServiceAccount of the instance
+(`password.secret`, or the deprecated `passwordSecret`). The operator copies
+that Secret into the [secrets bundle](#secrets-bundle) mounted in the instance
 Pods, so that the instance manager can read the password. It does not check
 that the author of the `DatabaseRole` is allowed to read that Secret. A user
-who can write `DatabaseRole` objects can therefore give that ServiceAccount
-`get` and `watch` on any Secret in the namespace, if they know its name.
-Anything running with that ServiceAccount can then read the Secret, for
-example a shell opened through `pods/exec` on an instance Pod. The same
+who can write `DatabaseRole` objects can therefore have any Secret in the
+namespace copied into the bundle, if they know its name. Anything running in
+the instance Pod can then read the Secret, for example a shell opened through
+`pods/exec`. The same
 applies to the `passwordSecret` of the
 [inline managed roles](declarative_role_management.md#inline-managed-roles)
 of a `Cluster`.
@@ -659,6 +659,49 @@ once set. If you need to change the `ServiceAccount`, you must recreate
 the pooler.
 :::
 
+#### Secrets bundle
+
+The instance manager needs the content of a number of Secrets that belong to
+its own cluster, namely: streaming replication user, application user, super
+user, LDAP authentication user, client CA, server CA, server certificate,
+backup and recovery credentials, and the passwords of managed roles and
+`DatabaseRole` objects.
+
+Instead of granting the service account of the instance Pods `get` and `watch`
+permissions on these Secrets, the operator copies them into a single Secret
+named `<cluster>-bundle`, owned by the `Cluster`, and mounts it read-only in
+every instance Pod, and in every Job it runs, at `/controller-secrets`. An
+attacker who steals the service account token of an instance Pod therefore
+cannot read those Secrets through the Kubernetes API server.
+
+The custom monitoring queries, which can be large, are not part of this
+bundle. The operator copies the `ConfigMap` and `Secret` objects listed in
+`.spec.monitoring`, together with the
+[default set of metrics](monitoring.md#default-set-of-metrics), into a second
+Secret named `<cluster>-monitoring-bundle`, mounted at `/controller-monitoring`
+in the same way. Keeping them apart means the size of the queries does not
+count against the size limit of the secrets bundle.
+
+Both bundles are readable by the user running the instance manager and
+PostgreSQL, so anything running in the instance Pod as that user, such as a
+shell opened through `pods/exec`, can read their content.
+
+The operator keeps the bundle up to date whenever one of the objects it
+contains changes, and the instance manager reconciles again as soon as it sees
+the mounted bundle change, without restarting PostgreSQL. As kubelet
+synchronizes the content of a mounted Secret periodically, the change is
+visible in the Pod after a delay that can reach a few minutes, depending on the
+kubelet configuration and the load of the node. For example, after you update
+the password of a managed role in its Secret, the operator updates the bundle
+immediately, but the new password is applied to PostgreSQL only once the
+Pod sees the new content of the bundle.
+
+:::info[Important]
+    The bundle is a regular Kubernetes Secret, and counts toward the same
+    1 MiB size limit. Each Secret is stored encoded twice, so the content of the
+    Secrets it contains should stay well below that limit.
+:::
+
 For transparency, the permissions associated with the service account are defined in the
 [roles.go](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/pkg/specs/roles.go)
 file. For example, to retrieve the permissions of a generic `mypg` cluster in the
@@ -681,15 +724,10 @@ kubectl get rolebinding -n myns mypg -o yaml
 Below we provide a quick summary of the permissions associated with the service
 account for generic Kubernetes resources.
 
-`configmaps`
-: The instance manager can only read config maps that are related to the same
-  cluster, such as custom monitoring queries
-
-`secrets`
-: The instance manager can only read secrets that are related to the same
-  cluster, namely: streaming replication user, application user, super user,
-  LDAP authentication user, client CA, server CA, server certificate, backup
-  credentials, custom monitoring queries
+`configmaps` and `secrets`
+: The instance manager has no permissions on them. It reads the ones related
+  to its own cluster from the [secrets bundle](#secrets-bundle) and from the
+  monitoring bundle mounted in the Pod.
 
 `events`
 : The instance manager can create an event for the cluster, informing the

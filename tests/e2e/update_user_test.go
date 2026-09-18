@@ -79,7 +79,8 @@ var _ = Describe("Update user and superuser password", Label(tests.LabelServiceC
 			const newPassword = "eeh2Zahohx"
 
 			secretsasserts.AssertUpdateSecret(env, namespace, clusterName, appSecretName, "password", newPassword, 30)
-			pgasserts.AssertConnection(env, namespace, rwService, postgres.AppDBName, postgres.AppUser, newPassword)
+			pgasserts.AssertConnectionWithin(env, namespace, rwService, postgres.AppDBName, postgres.AppUser, newPassword,
+				SecretMountSyncTimeout)
 		})
 
 		By("fail updating user application password with wrong user in secret", func() {
@@ -123,7 +124,8 @@ var _ = Describe("Update user and superuser password", Label(tests.LabelServiceC
 
 			const newPassword = "fi6uCae7"
 			secretsasserts.AssertUpdateSecret(env, namespace, clusterName, superUserSecretName, "password", newPassword, 30)
-			pgasserts.AssertConnection(env, namespace, rwService, postgres.PostgresDBName, postgres.PostgresUser, newPassword)
+			pgasserts.AssertConnectionWithin(env, namespace, rwService, postgres.PostgresDBName, postgres.PostgresUser,
+				newPassword, SecretMountSyncTimeout)
 		})
 	})
 })
@@ -208,7 +210,8 @@ var _ = Describe("Enable superuser password", Label(tests.LabelServiceConnectivi
 				clusterName, namespace, apiv1.SuperUserSecretSuffix,
 			)
 			Expect(err).ToNot(HaveOccurred())
-			pgasserts.AssertConnection(env, namespace, rwService, postgres.PostgresDBName, superUser, superUserPass)
+			pgasserts.AssertConnectionWithin(env, namespace, rwService, postgres.PostgresDBName, superUser, superUserPass,
+				SecretMountSyncTimeout)
 		})
 
 		By("disable superuser access", func() {

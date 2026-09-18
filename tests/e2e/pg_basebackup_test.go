@@ -92,13 +92,14 @@ var _ = Describe("Bootstrap with pg_basebackup", Label(tests.LabelRecovery), fun
 			By("update user application password for dst cluster and verify connectivity", func() {
 				const newPassword = "eeh2Zahohx"
 				secretsasserts.AssertUpdateSecret(env, namespace, dstClusterName, secretName, "password", newPassword, 30)
-				pgasserts.AssertApplicationDatabaseConnection(env,
+				pgasserts.AssertApplicationDatabaseConnectionWithin(env,
 					namespace,
 					dstClusterName,
 					appUser,
 					postgres.AppDBName,
 					newPassword,
-					secretName)
+					secretName,
+					SecretMountSyncTimeout)
 			})
 
 			By("checking data have been copied correctly", func() {

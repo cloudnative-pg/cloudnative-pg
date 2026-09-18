@@ -21,7 +21,6 @@ package specs
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -173,15 +172,42 @@ var _ = Describe("Roles", func() {
 		serviceAccount := CreateRole(RoleOptions{Cluster: cluster})
 		Expect(serviceAccount.Name).To(Equal(cluster.Name))
 		Expect(serviceAccount.Namespace).To(Equal(cluster.Namespace))
-		Expect(serviceAccount.Rules).To(HaveLen(18))
+		Expect(serviceAccount.Rules).To(HaveLen(16))
 	})
 
-	It("should contain every secret of the origin backup and backup configuration of every external cluster", func() {
+	It("does not grant any RBAC on secrets or configmaps: they're only read from the mounted bundle", func() {
 		serviceAccount := CreateRole(RoleOptions{Cluster: cluster, BackupOrigin: backupOrigin})
-		Expect(serviceAccount.Name).To(Equal(cluster.Name))
-		Expect(serviceAccount.Namespace).To(Equal(cluster.Namespace))
-		Expect(serviceAccount.Rules[0].ResourceNames).To(ConsistOf("thisTest", "testConfigMapKeySelector"))
-		Expect(serviceAccount.Rules[1].ResourceNames).To(ConsistOf(
+		for _, rule := range serviceAccount.Rules {
+			Expect(rule.Resources).NotTo(ContainElement("secrets"))
+			Expect(rule.Resources).NotTo(ContainElement("configmaps"))
+		}
+	})
+
+	It("grants the read access to the secrets and configmaps of the cluster to the Pods that don't use the bundles",
+		func() {
+			serviceAccount := CreateRole(RoleOptions{
+				Cluster:                          cluster,
+				BackupOrigin:                     backupOrigin,
+				ReadAccessToSecretsAndConfigMaps: true,
+			})
+
+			rules := map[string][]string{}
+			for _, rule := range serviceAccount.Rules {
+				for _, resource := range rule.Resources {
+					if resource == "secrets" || resource == "configmaps" {
+						Expect(rule.Verbs).To(ConsistOf("get", "watch"))
+						rules[resource] = rule.ResourceNames
+					}
+				}
+			}
+
+			Expect(rules).To(HaveLen(2))
+			Expect(rules["configmaps"]).To(ConsistOf("thisTest", "testConfigMapKeySelector"))
+			Expect(rules["secrets"]).To(ContainElements("testSuperUserSecretName", "testSecretKeySelector"))
+		})
+
+	It("should contain every secret of the origin backup and backup configuration of every external cluster", func() {
+		Expect(GetInvolvedSecretNames(RoleOptions{Cluster: cluster, BackupOrigin: backupOrigin})).To(ConsistOf(
 			"testReplicationTLSSecret",
 			"testClientCASecret",
 			"testServerCASecret",
@@ -189,7 +215,6 @@ var _ = Describe("Roles", func() {
 			"testSecretBootstrapRecovery",
 			"testSuperUserSecretName",
 			"testLDAPBindPasswordSecret",
-			"testSecretKeySelector",
 			"testS3Secret",
 			"testS3Access",
 			"testS3Region",
@@ -308,7 +333,7 @@ var _ = Describe("Secrets", func() {
 	})
 
 	It("should contain default secrets only", func() {
-		Expect(getInvolvedSecretNames(RoleOptions{Cluster: cluster})).To(Equal([]string{
+		Expect(GetInvolvedSecretNames(RoleOptions{Cluster: cluster})).To(Equal([]string{
 			"thisTest-app",
 			"thisTest-ca",
 			"thisTest-replication",
@@ -318,7 +343,7 @@ var _ = Describe("Secrets", func() {
 	})
 
 	It("should created an ordered string list with the backup secrets", func() {
-		Expect(getInvolvedSecretNames(RoleOptions{Cluster: cluster, BackupOrigin: backup})).To(Equal([]string{
+		Expect(GetInvolvedSecretNames(RoleOptions{Cluster: cluster, BackupOrigin: backup})).To(Equal([]string{
 			"aws-status-secret-test",
 			"aws-status-sse-c-key-test",
 			"azure-storage-key-secret-test",
@@ -347,7 +372,7 @@ var _ = Describe("Secrets", func() {
 			},
 		}
 
-		Expect(getInvolvedSecretNames(RoleOptions{Cluster: cluster})).To(
+		Expect(GetInvolvedSecretNames(RoleOptions{Cluster: cluster})).To(
 			ContainElement("recovery-backup-endpoint-ca-test"))
 	})
 })
@@ -434,15 +459,9 @@ var _ = Describe("Database Roles", func() {
 		serviceAccount := CreateRole(RoleOptions{Cluster: cluster, Roles: crdRoles})
 		Expect(serviceAccount.Name).To(Equal(cluster.Name))
 		Expect(serviceAccount.Namespace).To(Equal(cluster.Namespace))
-		var secretsPolicy rbacv1.PolicyRule
-		for _, policy := range serviceAccount.Rules {
-			if len(policy.Resources) > 0 && policy.Resources[0] == "secrets" {
-				secretsPolicy = policy
-			}
-		}
 		// The instance manager needs to read the Secrets the operator generates
 		// too, or it cannot apply the password it did not choose.
-		Expect(secretsPolicy.ResourceNames).To(ContainElements(
+		Expect(GetInvolvedSecretNames(RoleOptions{Cluster: cluster, Roles: crdRoles})).To(ContainElements(
 			"my_secret1", "my_secret3", "my_secret5", "role7-password", "my_secret8"))
 	})
 })

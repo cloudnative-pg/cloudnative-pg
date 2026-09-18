@@ -45,37 +45,18 @@ type RoleOptions struct {
 	// the instance manager permissions to read the secrets that
 	// contain the roles' password.
 	Roles []apiv1.DatabaseRole
+
+	// ReadAccessToSecretsAndConfigMaps grants the instance manager read
+	// access to the Secrets and ConfigMaps of the cluster through the API
+	// server. The Pods created by previous versions of the operator read them
+	// from there, instead of from the bundles, and need it until they are
+	// replaced.
+	ReadAccessToSecretsAndConfigMaps bool
 }
 
 // CreateRole create a role with the permissions needed by the instance manager
 func CreateRole(opts RoleOptions) rbacv1.Role {
 	rules := []rbacv1.PolicyRule{
-		{
-			APIGroups: []string{
-				"",
-			},
-			Resources: []string{
-				"configmaps",
-			},
-			Verbs: []string{
-				"get",
-				"watch",
-			},
-			ResourceNames: getInvolvedConfigMapNames(opts.Cluster),
-		},
-		{
-			APIGroups: []string{
-				"",
-			},
-			Resources: []string{
-				"secrets",
-			},
-			Verbs: []string{
-				"get",
-				"watch",
-			},
-			ResourceNames: getInvolvedSecretNames(opts),
-		},
 		{
 			APIGroups: []string{
 				apiv1.SchemeGroupVersion.Group,
@@ -309,6 +290,10 @@ func CreateRole(opts RoleOptions) rbacv1.Role {
 		},
 	}
 
+	if opts.ReadAccessToSecretsAndConfigMaps {
+		rules = append(getSecretsAndConfigMapsReadRules(opts), rules...)
+	}
+
 	return rbacv1.Role{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: opts.Cluster.Namespace,
@@ -321,7 +306,10 @@ func CreateRole(opts RoleOptions) rbacv1.Role {
 	}
 }
 
-func getInvolvedSecretNames(opts RoleOptions) []string {
+// GetInvolvedSecretNames returns the deduplicated, sorted list of Secret
+// names referenced by the Cluster (directly, or through the backup origin
+// and CRD roles carried in opts) that the instance manager needs access to.
+func GetInvolvedSecretNames(opts RoleOptions) []string {
 	involvedSecretNames := []string{
 		opts.Cluster.GetReplicationSecretName(),
 		opts.Cluster.GetClientCASecretName(),
@@ -330,12 +318,6 @@ func getInvolvedSecretNames(opts RoleOptions) []string {
 		opts.Cluster.GetApplicationSecretName(),
 		opts.Cluster.GetSuperuserSecretName(),
 		opts.Cluster.GetLDAPSecretName(),
-	}
-
-	if opts.Cluster.Spec.Monitoring != nil {
-		for _, secretName := range opts.Cluster.Spec.Monitoring.CustomQueriesSecret {
-			involvedSecretNames = append(involvedSecretNames, secretName.Name)
-		}
 	}
 
 	if bootstrap := opts.Cluster.Spec.Bootstrap; bootstrap != nil && bootstrap.Recovery != nil &&
@@ -351,20 +333,36 @@ func getInvolvedSecretNames(opts RoleOptions) []string {
 	return cleanupResourceList(involvedSecretNames)
 }
 
-func getInvolvedConfigMapNames(cluster *apiv1.Cluster) []string {
-	involvedConfigMapNames := []string{
-		cluster.Name,
-	}
+// getSecretsAndConfigMapsReadRules returns the rules granting the read access
+// to the Secrets and ConfigMaps of the cluster that the Pods of the previous
+// versions of the operator need
+func getSecretsAndConfigMapsReadRules(opts RoleOptions) []rbacv1.PolicyRule {
+	configMapNames := []string{opts.Cluster.Name}
+	secretNames := GetInvolvedSecretNames(opts)
 
-	if cluster.Spec.Monitoring != nil {
-		// If custom queries are used, the instance manager need privileges to read those
-		// entries
-		for _, configMapName := range cluster.Spec.Monitoring.CustomQueriesConfigMap {
-			involvedConfigMapNames = append(involvedConfigMapNames, configMapName.Name)
+	if monitoring := opts.Cluster.Spec.Monitoring; monitoring != nil {
+		for _, configMap := range monitoring.CustomQueriesConfigMap {
+			configMapNames = append(configMapNames, configMap.Name)
+		}
+		for _, secret := range monitoring.CustomQueriesSecret {
+			secretNames = append(secretNames, secret.Name)
 		}
 	}
 
-	return cleanupResourceList(involvedConfigMapNames)
+	return []rbacv1.PolicyRule{
+		{
+			APIGroups:     []string{""},
+			Resources:     []string{"configmaps"},
+			Verbs:         []string{"get", "watch"},
+			ResourceNames: cleanupResourceList(configMapNames),
+		},
+		{
+			APIGroups:     []string{""},
+			Resources:     []string{"secrets"},
+			Verbs:         []string{"get", "watch"},
+			ResourceNames: cleanupResourceList(secretNames),
+		},
+	}
 }
 
 // cleanupResourceList returns a new list with the same elements as resourceList, where
