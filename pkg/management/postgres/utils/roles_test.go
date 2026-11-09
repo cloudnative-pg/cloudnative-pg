@@ -85,14 +85,11 @@ var _ = Describe("Credentials management functions", func() {
 			"eCIyo2QEZvwlcMThm1zwQDPnw0jOHlCapCE+QFpHsGs=:" +
 			"YKhSEcd4QiX3SBzmtTOHHA/9yaTBGJWAMMw7+92OyHM="
 
-		mock.ExpectBegin()
-		mock.ExpectExec("SET LOCAL log_statement = 'none'").
-			WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec("SET LOCAL log_min_error_statement = 'PANIC'").
-			WillReturnResult(sqlmock.NewResult(0, 0))
+		expectSuppressedLogging(mock)
 		mock.ExpectExec(fmt.Sprintf("ALTER ROLE \"testuser\" WITH PASSWORD '%s'", scramHash)).
 			WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectCommit()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 		Expect(SetUserPassword(ctx, "testuser", scramHash, false, db)).To(Succeed())
 	})
 
@@ -101,32 +98,33 @@ var _ = Describe("Credentials management functions", func() {
 			"eCIyo2QEZvwlcMThm1zwQDPnw0jOHlCapCE+QFpHsGs=:" +
 			"YKhSEcd4QiX3SBzmtTOHHA/9yaTBGJWAMMw7+92OyHM="
 
-		mock.ExpectBegin()
-		mock.ExpectExec("SET LOCAL log_statement = 'none'").
-			WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec("SET LOCAL log_min_error_statement = 'PANIC'").
-			WillReturnResult(sqlmock.NewResult(0, 0))
+		expectSuppressedLogging(mock)
 		dbError := errors.New("kaboom")
 		mock.ExpectExec(fmt.Sprintf("ALTER ROLE \"testuser\" WITH PASSWORD '%s'", scramHash)).
 			WillReturnError(dbError)
 		mock.ExpectRollback()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 		err := SetUserPassword(ctx, "testuser", scramHash, false, db)
 		Expect(err).To(HaveOccurred())
 		Expect(err).To(MatchError(dbError))
 	})
 
 	It("SCRAM-encodes a plaintext password before sending it", func(ctx context.Context) {
-		regexDB, regexMock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherRegexp))
+		// The shared helper expects literal statements, the password one is a regexp
+		literalOrRegexp := sqlmock.QueryMatcherFunc(func(expectedSQL, actualSQL string) error {
+			if err := sqlmock.QueryMatcherEqual.Match(expectedSQL, actualSQL); err == nil {
+				return nil
+			}
+			return sqlmock.QueryMatcherRegexp.Match(expectedSQL, actualSQL)
+		})
+		regexDB, regexMock, err := sqlmock.New(sqlmock.QueryMatcherOption(literalOrRegexp))
 		Expect(err).ToNot(HaveOccurred())
 
-		regexMock.ExpectBegin()
-		regexMock.ExpectExec("SET LOCAL log_statement = 'none'").
-			WillReturnResult(sqlmock.NewResult(0, 0))
-		regexMock.ExpectExec("SET LOCAL log_min_error_statement = 'PANIC'").
-			WillReturnResult(sqlmock.NewResult(0, 0))
+		expectSuppressedLogging(regexMock)
 		regexMock.ExpectExec(`ALTER ROLE "testuser" WITH PASSWORD 'SCRAM-SHA-256\$.+'`).
 			WillReturnResult(sqlmock.NewResult(0, 0))
 		regexMock.ExpectCommit()
+		regexMock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 		regexMock.ExpectClose()
 
 		Expect(SetUserPassword(ctx, "testuser", "hunter2", false, regexDB)).To(Succeed())
@@ -137,14 +135,30 @@ var _ = Describe("Credentials management functions", func() {
 	It("forwards the password literal unchanged when passthrough is enabled", func(ctx context.Context) {
 		const cleartext = "hunter2"
 
-		mock.ExpectBegin()
-		mock.ExpectExec("SET LOCAL log_statement = 'none'").
-			WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec("SET LOCAL log_min_error_statement = 'PANIC'").
-			WillReturnResult(sqlmock.NewResult(0, 0))
+		expectSuppressedLogging(mock)
 		mock.ExpectExec(fmt.Sprintf("ALTER ROLE \"testuser\" WITH PASSWORD '%s'", cleartext)).
 			WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectCommit()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 		Expect(SetUserPassword(ctx, "testuser", cleartext, true, db)).To(Succeed())
 	})
 })
+
+// expectSuppressedLogging expects the statements that ExecWithSuppressedLogging
+// runs before the statement it protects
+func expectSuppressedLogging(mock sqlmock.Sqlmock) {
+	mock.ExpectExec("SET log_transaction_sample_rate = 0").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectBegin()
+	for _, setting := range []string{
+		"SET LOCAL log_statement = 'none'",
+		"SET LOCAL log_min_error_statement = 'PANIC'",
+		"SET LOCAL log_min_duration_statement = -1",
+		"SET LOCAL log_min_duration_sample = -1",
+		"SET LOCAL debug_print_parse = off",
+		"SET LOCAL debug_print_rewritten = off",
+		"SELECT pg_catalog.set_config('debug_print_raw_parse', 'off', true) " +
+			"FROM pg_catalog.pg_settings WHERE name = 'debug_print_raw_parse'",
+	} {
+		mock.ExpectExec(setting).WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+}
