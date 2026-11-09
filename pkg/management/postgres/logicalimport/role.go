@@ -41,7 +41,8 @@ type roleManager struct {
 	cluster     *apiv1.Cluster
 }
 
-// Role a result from pg_authid table
+// Role a result from pg_authid table. Rolpassword is never serialized,
+// so that logging a Role cannot leak the password
 type Role struct {
 	Oid            string  `json:"oid,omitempty"`
 	Rolname        string  `json:"rolname,omitempty"`
@@ -54,7 +55,7 @@ type Role struct {
 	Rolbypassrls   bool    `json:"rolbypassrls,omitempty"`
 	IsCurrentUser  bool    `json:"is_current_user,omitempty"`
 	Rolconnlimit   int     `json:"rolconnlimit,omitempty"`
-	Rolpassword    *string `json:"rolpassword,omitempty"`
+	Rolpassword    *string `json:"-"`
 	Rolvaliduntil  *string `json:"rolvaliduntil,omitempty"`
 	RolComment     *string `json:"rolcomment,omitempty"`
 }
@@ -83,8 +84,14 @@ func (rs *roleManager) importRoles(ctx context.Context, roles []Role) error {
 	}
 	for _, role := range roles {
 		query := rs.createSQLStatement(role)
+		// Log the statement before appending the password, so the log never holds it
 		contextLogger.Info("executing import role query", "query", query)
-		_, err := db.Exec(query)
+		if role.Rolpassword != nil {
+			query += fmt.Sprintf(" PASSWORD %s", pq.QuoteLiteral(*role.Rolpassword))
+			err = utils.ExecWithSuppressedLogging(ctx, db, query)
+		} else {
+			_, err = db.Exec(query)
+		}
 		if err != nil {
 			contextLogger.Error(err, "error while importing the role")
 
@@ -127,9 +134,6 @@ func (rs *roleManager) createSQLStatement(role Role) string {
 		query += fmt.Sprintf("VALID UNTIL %s ", pq.QuoteLiteral(*role.Rolvaliduntil))
 	}
 
-	if role.Rolpassword != nil {
-		query += fmt.Sprintf("PASSWORD %s ", pq.QuoteLiteral(*role.Rolpassword))
-	}
 	query += fmt.Sprintf("CONNECTION LIMIT %d", role.Rolconnlimit)
 
 	return query
