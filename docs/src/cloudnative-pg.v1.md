@@ -838,6 +838,26 @@ Database is the Schema for the databases API
 | `status` _[DatabaseStatus](#databasestatus)_ | Most recently observed status of the Database. This data may not be up to<br />date. Populated by the system. Read-only.<br />More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status |  |  |  |
 
 
+#### DatabaseCreationStrategy
+
+_Underlying type:_ _string_
+
+DatabaseCreationStrategy is the strategy PostgreSQL uses to copy the
+template when creating a database, mapped to the `STRATEGY` parameter of
+`CREATE DATABASE`.
+
+
+
+_Appears in:_
+
+- [DatabaseSpec](#databasespec)
+
+| Field | Description |
+| --- | --- |
+| `wal_log` | DatabaseCreationStrategyWalLog copies the template block by block,<br />writing each block to the write-ahead log. This is the PostgreSQL default.<br /> |
+| `file_copy` | DatabaseCreationStrategyFileCopy copies the template at the file level,<br />as configured by the `file_copy_method` PostgreSQL setting.<br /> |
+
+
 #### DatabaseObjectSpec
 
 
@@ -1104,6 +1124,7 @@ _Appears in:_
 | `name` _string_ | The name of the database to create inside PostgreSQL. This setting cannot be changed. | True |  |  |
 | `owner` _string_ | Maps to the `OWNER` parameter of `CREATE DATABASE`.<br />Maps to the `OWNER TO` command of `ALTER DATABASE`.<br />The role name of the user who owns the database inside PostgreSQL. | True |  |  |
 | `template` _string_ | Maps to the `TEMPLATE` parameter of `CREATE DATABASE`. This setting<br />cannot be changed. The name of the template from which to create<br />this database. |  |  |  |
+| `strategy` _[DatabaseCreationStrategy](#databasecreationstrategy)_ | Maps to the `STRATEGY` parameter of `CREATE DATABASE`. This setting<br />cannot be changed. How the template is copied: `wal_log` (the<br />PostgreSQL default) or `file_copy`. Available from PostgreSQL 15. |  |  | Enum: [wal_log file_copy] <br /> |
 | `encoding` _string_ | Maps to the `ENCODING` parameter of `CREATE DATABASE`. This setting<br />cannot be changed. Character set encoding to use in the database. |  |  |  |
 | `locale` _string_ | Maps to the `LOCALE` parameter of `CREATE DATABASE`. This setting<br />cannot be changed. Sets the default collation order and character<br />classification in the new database. |  |  |  |
 | `localeProvider` _string_ | Maps to the `LOCALE_PROVIDER` parameter of `CREATE DATABASE`. This<br />setting cannot be changed. This option sets the locale provider for<br />databases created in the new cluster. Available from PostgreSQL 16. |  |  |  |

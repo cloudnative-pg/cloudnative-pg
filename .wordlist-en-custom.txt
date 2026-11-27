@@ -142,6 +142,9 @@ DataDurabilityLevel
 DataDurabilityLevelPreferred
 DataDurabilityLevelRequired
 DataSource
+DatabaseCreationStrategy
+DatabaseCreationStrategyFileCopy
+DatabaseCreationStrategyWalLog
 DatabaseObjectSpec
 DatabaseObjectStatus
 DatabasePermissionStatus
@@ -914,6 +917,7 @@ dataDurability
 databackupconfiguration
 databaseReclaimPolicy
 databaseRoleReclaimPolicy
+databasecreationstrategy
 databaseobjectspec
 databaseobjectstatus
 databasepermissionsspec

@@ -138,6 +138,23 @@ var _ = Describe("Managed Database SQL", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
+		It("should create a new Database with a creation strategy", func(ctx SpecContext) {
+			database.Spec.Template = "myTemplate"
+			database.Spec.Strategy = apiv1.DatabaseCreationStrategyFileCopy
+
+			expectedValue := sqlmock.NewResult(0, 1)
+			expectedQuery := fmt.Sprintf(
+				"CREATE DATABASE %s OWNER %s TEMPLATE %s STRATEGY %s",
+				pgx.Identifier{database.Spec.Name}.Sanitize(), pgx.Identifier{database.Spec.Owner}.Sanitize(),
+				pgx.Identifier{database.Spec.Template}.Sanitize(),
+				pgx.Identifier{string(database.Spec.Strategy)}.Sanitize(),
+			)
+			dbMock.ExpectExec(expectedQuery).WillReturnResult(expectedValue)
+
+			err = createDatabase(ctx, db, database)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
 		It("should create a new Database with builtin locale", func(ctx SpecContext) {
 			database.Spec.LocaleProvider = "builtin"
 			database.Spec.BuiltinLocale = "C"
