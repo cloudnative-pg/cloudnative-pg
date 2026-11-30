@@ -628,13 +628,8 @@ func setupExtensionEnvironment(cluster *apiv1.Cluster) error {
 			"error", err.Error())
 	}
 
-	// Put the TARGET (new) extension paths FIRST. pg_upgrade drives both the old and new
-	// servers under a single LD_LIBRARY_PATH (it cannot be scoped per invoked server), and a
-	// newer dependency is an ABI-superset of the older within its soname (e.g. libgeos_c.so.1
-	// across the GEOS 3.x series), so preferring the newer copy satisfies both servers. With
-	// source-first ordering the older library shadowed the newer one, breaking the new
-	// server's extension load with "undefined symbol" during a major upgrade that also changes
-	// the extension version.
+	// Target paths go first. pg_upgrade runs both servers under one LD_LIBRARY_PATH, and a
+	// newer library is an ABI superset within its soname, so the target copy works for both.
 	libPaths := slices.Concat(
 		extensions.CollectLibraryPaths(newExtensions, postgresConfig.UpgradeTargetExtensionsBaseDirectory),
 		extensions.CollectLibraryPaths(oldExtensions, postgresConfig.ExtensionsBaseDirectory),
