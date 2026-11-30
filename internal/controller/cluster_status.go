@@ -812,13 +812,13 @@ func (r *ClusterReconciler) RegisterPhase(ctx context.Context,
 	phase string,
 	reason string,
 ) error {
-	return status.PatchWithOptimisticLock(
-		ctx,
-		r.Client,
-		cluster,
-		status.SetPhase(phase, reason),
-		status.SetClusterReadyCondition,
-	)
+	txs := []status.Transaction{status.SetPhase(phase, reason)}
+	// A patch refreshed the cluster with a newer generation, so this loop did
+	// not evaluate all of it: skip Ready, the next loop sets it.
+	if phase != apiv1.PhaseHealthy || status.IsReconciledGeneration(ctx, cluster) {
+		txs = append(txs, status.SetClusterReadyCondition)
+	}
+	return status.PatchWithOptimisticLock(ctx, r.Client, cluster, txs...)
 }
 
 // updateClusterStatusThatRequiresInstancesState updates all the cluster status fields that require the instances status
