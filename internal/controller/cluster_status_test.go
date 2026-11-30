@@ -201,6 +201,27 @@ var _ = Describe("cluster_status unit tests", func() {
 		})
 	})
 
+	It("does not set the Ready condition when an in-place primary restart completes", func() {
+		ctx := context.Background()
+		namespace := newFakeNamespace(env.client)
+		cluster := newFakeCNPGCluster(env.client, namespace, func(cluster *apiv1.Cluster) {
+			cluster.Status.Phase = apiv1.PhaseInplaceDeletePrimaryRestart
+			cluster.Status.ReadyInstances = cluster.Spec.Instances
+			cluster.Status.CurrentPrimary = cluster.Name + "-1"
+		})
+
+		result, err := env.clusterReconciler.handleSwitchover(
+			ctx, cluster, &managedResources{}, postgres.PostgresqlStatusList{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result).To(BeNil())
+
+		remoteCluster := &apiv1.Cluster{}
+		err = env.client.Get(ctx, types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}, remoteCluster)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(remoteCluster.Status.Phase).To(Equal(apiv1.PhaseHealthy))
+		Expect(meta.FindStatusCondition(remoteCluster.Status.Conditions, string(apiv1.ConditionClusterReady))).To(BeNil())
+	})
+
 	It("makes sure that getManagedResources works correctly", func() {
 		ctx := context.Background()
 		crReconciler := &ClusterReconciler{
