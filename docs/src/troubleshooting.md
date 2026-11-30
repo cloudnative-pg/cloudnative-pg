@@ -505,12 +505,6 @@ last WAL archival process has been terminated correctly, it is set to `False` ot
 and the primary instance is ready. This condition can be used in scripts to wait for
 the cluster to be created.
 
-Both the `Ready` condition and `status.observedGeneration` record the
-`metadata.generation` that the `Ready` status refers to. When
-`status.observedGeneration` is lower than `metadata.generation`, the latest
-change to the cluster specification is not yet reflected in the `Ready`
-condition.
-
 ### How to wait for a particular condition
 
 - Backup:

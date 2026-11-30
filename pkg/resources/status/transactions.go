@@ -56,7 +56,6 @@ func SetClusterReadyCondition(cluster *apiv1.Cluster) {
 	}
 
 	meta.SetStatusCondition(&cluster.Status.Conditions, condition)
-	cluster.Status.ObservedGeneration = condition.ObservedGeneration
 }
 
 // SetPhase is a transaction that sets the cluster phase and reason

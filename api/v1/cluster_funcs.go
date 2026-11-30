@@ -1686,7 +1686,6 @@ func (cluster *Cluster) SetAdmissionError(msg string) {
 			Message:            "Cluster Is Not Ready",
 			ObservedGeneration: cluster.Generation,
 		})
-		cluster.Status.ObservedGeneration = cluster.Generation
 		return
 	}
 
