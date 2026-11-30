@@ -627,17 +627,19 @@ func setupExtensionEnvironment(cluster *apiv1.Cluster) error {
 			"error", err.Error())
 	}
 
+	// Target paths go first. pg_upgrade runs both servers under one LD_LIBRARY_PATH, and a
+	// newer library is an ABI superset within its soname, so the target copy works for both.
 	libPaths := slices.Concat(
-		extensions.CollectLibraryPaths(oldExtensions, postgresConfig.ExtensionsBaseDirectory),
 		extensions.CollectLibraryPaths(newExtensions, postgresConfig.UpgradeTargetExtensionsBaseDirectory),
+		extensions.CollectLibraryPaths(oldExtensions, postgresConfig.ExtensionsBaseDirectory),
 	)
 	if len(libPaths) > 0 {
 		envMap["LD_LIBRARY_PATH"] = extensions.AppendPaths(envMap["LD_LIBRARY_PATH"], libPaths)
 	}
 
 	binPaths := slices.Concat(
-		extensions.CollectBinPaths(oldExtensions, postgresConfig.ExtensionsBaseDirectory),
 		extensions.CollectBinPaths(newExtensions, postgresConfig.UpgradeTargetExtensionsBaseDirectory),
+		extensions.CollectBinPaths(oldExtensions, postgresConfig.ExtensionsBaseDirectory),
 	)
 	if len(binPaths) > 0 {
 		envMap["PATH"] = extensions.AppendPaths(envMap["PATH"], binPaths)
