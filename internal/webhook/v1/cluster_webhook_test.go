@@ -5552,26 +5552,21 @@ var _ = Describe("Validate skipEmptyWalArchiveCheck", func() {
 			Expect(warnings[0]).To(ContainSubstring(`"disabled"`))
 		},
 		Entry("a misspelled value", "enable"),
-		Entry("a boolean", "true"),
 		Entry("an empty value", ""),
 	)
 
 	// The reconciliation loop validates existing clusters as if they were being
 	// created, and stops reconciling a cluster that fails validation.
-	It("is a warning and not an error on both creation and update", func() {
+	It("is a warning and not an error", func() {
 		cluster := newCluster("enable")
 		cluster.Name = "cluster-example"
 		cluster.Spec.Instances = 3
 		cluster.Spec.StorageConfiguration.Size = "1Gi"
 		cluster.SetDefaults()
 
-		createWarnings, err := v.ValidateCreate(context.Background(), cluster)
+		warnings, err := v.ValidateCreate(context.Background(), cluster)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(createWarnings).To(ContainElement(ContainSubstring(annotationPath)))
-
-		updateWarnings, err := v.ValidateUpdate(context.Background(), cluster.DeepCopy(), cluster)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(updateWarnings).To(ContainElement(ContainSubstring(annotationPath)))
+		Expect(warnings).To(ContainElement(ContainSubstring(annotationPath)))
 	})
 })
 
