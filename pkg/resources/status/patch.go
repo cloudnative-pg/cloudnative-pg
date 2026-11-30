@@ -93,15 +93,14 @@ func observedGeneration(ctx context.Context, cluster *apiv1.Cluster) int64 {
 	return cluster.Generation
 }
 
-// IsReconciledGeneration reports whether the cluster still has the generation
-// set by WithReconciledGeneration, that is no patch refreshed it with a newer
-// generation since then
+// IsReconciledGeneration reports whether no patch refreshed the cluster with a
+// newer generation than the one set by WithReconciledGeneration.
 func IsReconciledGeneration(ctx context.Context, cluster *apiv1.Cluster) bool {
 	return observedGeneration(ctx, cluster) == cluster.Generation
 }
 
 // KeepReconciledGeneration makes PatchWithOptimisticLock record the generation
-// of the current Ready condition, for writers that reconcile no generation
+// of the current Ready condition, for writers that do not evaluate the spec.
 func KeepReconciledGeneration(ctx context.Context, cluster *apiv1.Cluster) context.Context {
 	if ready := meta.FindStatusCondition(cluster.Status.Conditions, string(apiv1.ConditionClusterReady)); ready != nil {
 		return WithReconciledGeneration(ctx, ready.ObservedGeneration)
@@ -146,11 +145,10 @@ func PatchWithOptimisticLock(
 	return nil
 }
 
-// withGeneration runs the transactions as if the cluster had the given
-// generation, so that the conditions they set record the generation the caller
-// evaluated rather than a newer one the fresh read may already see. The live
-// generation is restored afterwards, so a patch that changes nothing else is
-// still detected as a no-op.
+// withGeneration runs the transactions with the given generation, so the
+// conditions record the generation the caller evaluated, not a newer one from
+// the fresh read. The live generation is restored afterwards, so a patch that
+// changes nothing else is still a no-op.
 func withGeneration(generation int64, txs []Transaction) Transaction {
 	return func(cluster *apiv1.Cluster) {
 		liveGeneration := cluster.Generation

@@ -433,8 +433,8 @@ func (r *InstanceReconciler) restartPrimaryInplaceIfRequested(
 			return true, err
 		}
 
-		// The operator pauses while the primary restarts in-place, so it
-		// reconciled no generation newer than the Ready condition reports
+		// The instance manager does not evaluate the spec: keep the generation
+		// the operator recorded, so a newer one is not reported as reconciled.
 		return true, clusterstatus.PatchWithOptimisticLock(
 			clusterstatus.KeepReconciledGeneration(ctx, cluster),
 			r.client,

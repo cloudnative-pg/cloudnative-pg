@@ -803,9 +803,8 @@ func (r *ClusterReconciler) handleSwitchover(
 		contextLogger.Info("All instances ready, will proceed",
 			"currentPrimary", cluster.Status.CurrentPrimary,
 			"targetPrimary", cluster.Status.TargetPrimary)
-		// The loop goes on and finalizeReconciliation sets the Ready condition
-		// at the end: setting it here would claim this generation was
-		// reconciled before reconcileResources looked at it
+		// Only the phase: the loop goes on, and the Ready condition is set at
+		// the end, after reconcileResources has evaluated the generation.
 		if err := status.PatchWithOptimisticLock(
 			ctx, r.Client, cluster, status.SetPhase(apiv1.PhaseHealthy, ""),
 		); err != nil {

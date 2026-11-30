@@ -813,9 +813,8 @@ func (r *ClusterReconciler) RegisterPhase(ctx context.Context,
 	reason string,
 ) error {
 	txs := []status.Transaction{status.SetPhase(phase, reason)}
-	// A patch that refreshed the cluster with a newer generation means part
-	// of this loop evaluated that generation: the cluster is not marked as
-	// ready, the next loop, triggered by the generation change, does it
+	// A patch refreshed the cluster with a newer generation, so this loop did
+	// not evaluate all of it: skip Ready, the next loop sets it.
 	if phase != apiv1.PhaseHealthy || status.IsReconciledGeneration(ctx, cluster) {
 		txs = append(txs, status.SetClusterReadyCondition)
 	}

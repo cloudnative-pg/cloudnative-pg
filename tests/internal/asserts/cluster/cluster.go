@@ -482,8 +482,7 @@ func AssertNewPrimary(env *environment.TestingEnvironment, namespace, clusterNam
 
 // AssertClusterReadinessConditionIsReached waits until the cluster's
 // ConditionClusterReady condition reaches the provided status for the
-// current spec generation, so a condition carried over from an earlier
-// generation is not accepted.
+// current spec generation, so a stale condition is not accepted.
 func AssertClusterReadinessConditionIsReached(
 	env *environment.TestingEnvironment,
 	namespace, clusterName string,

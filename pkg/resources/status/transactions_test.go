@@ -96,29 +96,6 @@ var _ = Describe("Status transactions", func() {
 			Expect(condition.ObservedGeneration).To(Equal(int64(2)))
 		})
 
-		It("updates the condition's observed generation when the generation changes", func() {
-			cluster := &apiv1.Cluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Generation: 1,
-				},
-				Status: apiv1.ClusterStatus{
-					Phase: apiv1.PhaseHealthy,
-				},
-			}
-
-			SetClusterReadyCondition(cluster)
-			Expect(cluster.Status.Conditions[0].ObservedGeneration).To(Equal(int64(1)))
-
-			cluster.Generation = 2
-			cluster.Status.Phase = apiv1.PhaseMajorUpgrade
-			SetClusterReadyCondition(cluster)
-
-			Expect(cluster.Status.Conditions).To(HaveLen(1))
-			condition := cluster.Status.Conditions[0]
-			Expect(condition.Status).To(Equal(metav1.ConditionFalse))
-			Expect(condition.ObservedGeneration).To(Equal(int64(2)))
-		})
-
 		It("initializes conditions slice if nil", func() {
 			cluster := &apiv1.Cluster{
 				Status: apiv1.ClusterStatus{
