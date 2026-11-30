@@ -403,8 +403,10 @@ func (r *InstanceReconciler) restartPrimaryInplaceIfRequested(
 			return true, err
 		}
 
+		// The instance manager does not evaluate the spec: keep the generation
+		// the operator recorded, so a newer one is not reported as reconciled.
 		return true, clusterstatus.PatchWithOptimisticLock(
-			ctx,
+			clusterstatus.KeepReconciledGeneration(ctx, cluster),
 			r.client,
 			cluster,
 			clusterstatus.SetPhase(apiv1.PhaseHealthy, "Primary instance restarted in-place"),
