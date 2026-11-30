@@ -7539,6 +7539,13 @@ spec:
                       password secret version for each managed role
                     type: object
                 type: object
+              observedGeneration:
+                description: |-
+                  The `metadata.generation` recorded by the latest update of the
+                  `Ready` condition. Consumers should read it together with that
+                  condition
+                format: int64
+                type: integer
               onlineUpdateEnabled:
                 description: OnlineUpdateEnabled shows if the online upgrade is enabled
                   inside the cluster

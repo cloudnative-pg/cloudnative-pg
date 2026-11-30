@@ -1937,6 +1937,7 @@ var _ = Describe("Cluster admission error", func() {
 		Expect(readyCondition).NotTo(BeNil())
 		Expect(readyCondition.Status).To(Equal(metav1.ConditionFalse))
 		Expect(readyCondition.ObservedGeneration).To(Equal(int64(4)))
+		Expect(cluster.Status.ObservedGeneration).To(Equal(readyCondition.ObservedGeneration))
 	})
 })
 

@@ -72,6 +72,29 @@ var _ = Describe("Status transactions", func() {
 			Expect(condition.ObservedGeneration).To(Equal(int64(5)))
 		})
 
+		DescribeTable("mirrors the Ready condition's observed generation in the status",
+			func(phase string, generation int64, readyStatus metav1.ConditionStatus) {
+				cluster := &apiv1.Cluster{
+					ObjectMeta: metav1.ObjectMeta{
+						Generation: generation,
+					},
+					Status: apiv1.ClusterStatus{
+						Phase: phase,
+					},
+				}
+
+				SetClusterReadyCondition(cluster)
+
+				Expect(cluster.Status.Conditions).To(HaveLen(1))
+				condition := cluster.Status.Conditions[0]
+				Expect(condition.Status).To(Equal(readyStatus))
+				Expect(condition.ObservedGeneration).To(Equal(generation))
+				Expect(cluster.Status.ObservedGeneration).To(Equal(condition.ObservedGeneration))
+			},
+			Entry("when the cluster is ready", apiv1.PhaseHealthy, int64(3), metav1.ConditionTrue),
+			Entry("when the cluster is not ready", apiv1.PhaseMajorUpgrade, int64(5), metav1.ConditionFalse),
+		)
+
 		It("refreshes the observed generation when the status does not change", func() {
 			cluster := &apiv1.Cluster{
 				ObjectMeta: metav1.ObjectMeta{
@@ -94,6 +117,7 @@ var _ = Describe("Status transactions", func() {
 			condition := cluster.Status.Conditions[0]
 			Expect(condition.Status).To(Equal(metav1.ConditionTrue))
 			Expect(condition.ObservedGeneration).To(Equal(int64(2)))
+			Expect(cluster.Status.ObservedGeneration).To(Equal(condition.ObservedGeneration))
 		})
 
 		It("updates the condition's observed generation when the generation changes", func() {

@@ -499,6 +499,8 @@ func AssertClusterReadinessConditionIsReached(
 			g.Expect(cond).ToNot(BeNil(), "the Ready condition is not reported")
 			g.Expect(cond.Status).To(BeEquivalentTo(conditionStatus))
 			g.Expect(cond.ObservedGeneration).To(Equal(cluster.Generation), "the Ready condition is stale")
+			g.Expect(cluster.Status.ObservedGeneration).To(Equal(cond.ObservedGeneration),
+				"status.observedGeneration does not match the Ready condition")
 		}, timeout, 2).Should(Succeed())
 	})
 }

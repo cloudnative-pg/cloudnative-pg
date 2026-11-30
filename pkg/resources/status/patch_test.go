@@ -108,6 +108,7 @@ var _ = Describe("PatchWithOptimisticLock", func() {
 		Expect(condition).ToNot(BeNil())
 		Expect(condition.Status).To(Equal(metav1.ConditionTrue))
 		Expect(condition.ObservedGeneration).To(Equal(int64(1)))
+		Expect(cluster.Status.ObservedGeneration).To(Equal(condition.ObservedGeneration))
 	})
 
 	It("records the reconciled generation when the cluster was reloaded mid-loop", func(ctx SpecContext) {
@@ -133,6 +134,7 @@ var _ = Describe("PatchWithOptimisticLock", func() {
 		condition := meta.FindStatusCondition(cluster.Status.Conditions, string(apiv1.ConditionClusterReady))
 		Expect(condition).ToNot(BeNil())
 		Expect(condition.ObservedGeneration).To(Equal(int64(1)))
+		Expect(cluster.Status.ObservedGeneration).To(Equal(condition.ObservedGeneration))
 	})
 
 	It("keeps the generation of the Ready condition for writers that reconcile no generation",
@@ -172,5 +174,6 @@ var _ = Describe("PatchWithOptimisticLock", func() {
 			Expect(condition).ToNot(BeNil())
 			Expect(condition.Status).To(Equal(metav1.ConditionTrue))
 			Expect(condition.ObservedGeneration).To(Equal(int64(1)))
+			Expect(cluster.Status.ObservedGeneration).To(Equal(condition.ObservedGeneration))
 		})
 })

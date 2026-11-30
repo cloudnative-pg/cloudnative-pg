@@ -1137,6 +1137,12 @@ type ClusterStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
+	// The `metadata.generation` recorded by the latest update of the
+	// `Ready` condition. Consumers should read it together with that
+	// condition
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
 	// List of instance names in the cluster
 	// +optional
 	InstanceNames []string `json:"instanceNames,omitempty"`

@@ -251,6 +251,7 @@ var _ = Describe("finalizeReconciliation", func() {
 			Expect(cli.Get(ctx, k8client.ObjectKeyFromObject(cluster), &fresh)).To(Succeed())
 			Expect(fresh.Status.Phase).To(Equal(apiv1.PhaseHealthy))
 			Expect(meta.FindStatusCondition(fresh.Status.Conditions, string(apiv1.ConditionClusterReady))).To(BeNil())
+			Expect(fresh.Status.ObservedGeneration).To(BeZero())
 		})
 
 	It("does not register PhaseHealthy when post-reconcile returns an error", func(ctx SpecContext) {
