@@ -38,6 +38,12 @@ var _ = Describe("cluster default configuration", func() {
 		Expect(cluster.Spec.Bootstrap.InitDB.Owner).To(Equal("app"))
 	})
 
+	It("defaults smartShutdownTimeout to 180", func() {
+		cluster := Cluster{}
+		cluster.Default()
+		Expect(cluster.Spec.SmartShutdownTimeout).To(HaveValue(BeEquivalentTo(180)))
+	})
+
 	It("defaults the owner user with the database name", func() {
 		cluster := Cluster{
 			Spec: ClusterSpec{
