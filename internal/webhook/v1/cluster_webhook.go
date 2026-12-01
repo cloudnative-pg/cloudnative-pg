@@ -1207,7 +1207,9 @@ func (v *ClusterCustomValidator) validateFailoverQuorum(r *apiv1.Cluster) field.
 // validateFailoverQuorumChange rejects an update that introduces the "*"
 // wildcard in the standby names of a cluster using failover quorum.
 func (v *ClusterCustomValidator) validateFailoverQuorumChange(r, old *apiv1.Cluster) field.ErrorList {
-	if !hasFailoverQuorumWildcard(r) || hasFailoverQuorumWildcard(old) {
+	// A cluster that has not been running yet is already rejected by
+	// validateFailoverQuorum.
+	if !r.IsInitialized() || !hasFailoverQuorumWildcard(r) || hasFailoverQuorumWildcard(old) {
 		return nil
 	}
 

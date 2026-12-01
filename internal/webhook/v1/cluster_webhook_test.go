@@ -7167,6 +7167,12 @@ var _ = Describe("failoverQuorum validation", func() {
 			Expect(v.validateClusterChanges(running([]string{"*"}, true), running([]string{"*"}, false))).
 				To(HaveLen(1))
 		})
+
+		It("reports the error once on a cluster that has not been running yet", func() {
+			updated := newCluster([]string{"*"}, nil, true)
+			Expect(v.validateClusterChanges(updated, newCluster(nil, nil, true))).To(BeEmpty())
+			Expect(v.validate(updated)).To(ContainElement(HaveField("Field", "spec.postgresql.synchronous")))
+		})
 	})
 })
 
