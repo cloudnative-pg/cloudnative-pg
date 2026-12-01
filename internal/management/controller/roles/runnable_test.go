@@ -1194,3 +1194,20 @@ var _ = DescribeTable("getPassword test",
 		false,
 	),
 )
+
+var _ = DescribeTable("parseRoleError",
+	func(pgErr *pgconn.PgError, expectedCause string) {
+		roleErr, err := parseRoleError(pgErr, "provisioner", roleUpdateMemberships)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(roleErr.Cause).To(Equal(expectedCause))
+	},
+	Entry("uses the detail of a dependent_objects_still_exist error",
+		&pgconn.PgError{Code: "2BP01", Message: "role cannot be dropped", Detail: "owner of database app"},
+		"owner of database app"),
+	Entry("falls back to the message of a dependent_objects_still_exist error without detail",
+		&pgconn.PgError{Code: "2BP01", Message: "dependent privileges exist"},
+		"dependent privileges exist"),
+	Entry("uses the message of an undefined_object error",
+		&pgconn.PgError{Code: "42704", Message: `role "poets" does not exist`, Detail: "ignored"},
+		`role "poets" does not exist`),
+)
