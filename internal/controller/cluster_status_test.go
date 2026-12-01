@@ -183,26 +183,45 @@ var _ = Describe("cluster_status unit tests", func() {
 	)
 
 	// A canceled switchover leaves a marker as current primary, and the old
-	// primary as target: it is the instance that can start again.
-	It("keeps the target of a canceled switchover when no instance is ready", func(ctx SpecContext) {
-		namespace := newFakeNamespace(env.client)
-		cluster := newFakeCNPGCluster(env.client, namespace)
-		pods := generateFakeClusterPods(env.client, cluster, true)
-		for i := range pods {
-			pods[i].Status.Conditions = nil
-		}
+	// primary as target. An old primary that can start again stays the target.
+	// One whose Pod is gone gives the target up.
+	DescribeTable("resetUnavailableTargetPrimary with a canceled switchover",
+		func(ctx SpecContext, replicaReady bool, changePods podsChange, expectReset bool) {
+			namespace := newFakeNamespace(env.client)
+			cluster := newFakeCNPGCluster(env.client, namespace)
+			pods := generateFakeClusterPods(env.client, cluster, true)
+			for i := range pods {
+				// pods[0] is the old primary, pods[1] the replica
+				if i != 1 || !replicaReady {
+					pods[i].Status.Conditions = nil
+				}
+			}
 
-		oldPrimary := pods[0].Name
-		cluster.Status.CurrentPrimary = apiv1.CanceledSwitchoverMarker
-		cluster.Status.TargetPrimary = oldPrimary
-		cluster.Status.ReadyInstances = utils.CountReadyPods(utils.FilterActivePods(pods))
-		Expect(cluster.Status.ReadyInstances).To(BeZero())
+			target := pods[0].Name
+			if changePods != nil {
+				pods = changePods(pods)
+			}
+			cluster.Status.CurrentPrimary = apiv1.CanceledSwitchoverMarker
+			cluster.Status.TargetPrimary = target
+			cluster.Status.ReadyInstances = utils.CountReadyPods(utils.FilterActivePods(pods))
 
-		env.clusterReconciler.resetUnavailableTargetPrimary(ctx, cluster,
-			&managedResources{instances: corev1.PodList{Items: pods}})
+			env.clusterReconciler.resetUnavailableTargetPrimary(ctx, cluster,
+				&managedResources{instances: corev1.PodList{Items: pods}})
 
-		Expect(cluster.Status.TargetPrimary).To(Equal(oldPrimary))
-	})
+			if expectReset {
+				target = apiv1.CanceledSwitchoverMarker
+			}
+			Expect(cluster.Status.TargetPrimary).To(Equal(target))
+		},
+		Entry("keeps the old primary when no instance is ready", false, nil, false),
+		Entry("keeps the old primary when a replica is ready", true, nil, false),
+		Entry("gives up an old primary being deleted when a replica is ready", true,
+			changePrimary(func(pod *corev1.Pod) { pod.DeletionTimestamp = &metav1.Time{Time: time.Now()} }), true),
+		Entry("gives up a missing old primary when a replica is ready", true,
+			func(pods []corev1.Pod) []corev1.Pod { return pods[1:] }, true),
+		Entry("gives up a missing old primary when no instance is ready", false,
+			func(pods []corev1.Pod) []corev1.Pod { return pods[1:] }, true),
+	)
 
 	It("makes sure RegisterPhase works correctly", func() {
 		const phaseReason = "testing"
