@@ -277,7 +277,7 @@ var _ = Describe("reconcilePrimary", func() {
 	// A switchover is canceled while its target promotes: the promotion goes
 	// on with the Cluster read before it, and must not undo the cancel when
 	// it reports itself as the current primary.
-	It("keeps a switchover that was canceled while it promoted, and shuts down", func(ctx SpecContext) {
+	It("keeps a switchover that was canceled while it promoted, and then shuts down", func(ctx SpecContext) {
 		// A switchover from oldPrimary to this pod is in progress
 		cluster := &apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName},
@@ -294,16 +294,20 @@ var _ = Describe("reconcilePrimary", func() {
 			WithPodName(podName).
 			WithClusterName(clusterName)
 		pgInstance.PgData = GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(pgInstance.PgData, "standby.signal"), nil, 0o600)).To(Succeed())
+		standbySignal := filepath.Join(pgInstance.PgData, "standby.signal")
+		Expect(os.WriteFile(standbySignal, nil, 0o600)).To(Succeed())
 
 		r := &InstanceReconciler{
 			client:               fakeClient,
 			instance:             pgInstance,
 			primaryLeaseAcquirer: &fakeLeaseAcquirer{},
 			waitWalReceiverDown:  func(context.Context) error { return nil },
-			// What `kubectl cnpg promote --force` writes to cancel the
-			// switchover, while PostgreSQL is promoting
+			// PostgreSQL promotes, and meanwhile `kubectl cnpg promote
+			// --force` cancels the switchover
 			promoteInstance: func(ctx context.Context) error {
+				if err := os.Remove(standbySignal); err != nil {
+					return err
+				}
 				var current apiv1.Cluster
 				if err := fakeClient.Get(ctx, client.ObjectKeyFromObject(cluster), &current); err != nil {
 					return err
@@ -315,6 +319,22 @@ var _ = Describe("reconcilePrimary", func() {
 			},
 		}
 
+		storedStatus := func() apiv1.ClusterStatus {
+			var stored apiv1.Cluster
+			Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
+			return stored.Status
+		}
+
+		By("promoting with the Cluster read before the cancel")
+		readCluster, err := r.GetCluster(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = r.reconcilePrimary(ctx, readCluster)
+
+		Expect(storedStatus().CurrentPrimary).To(Equal(apiv1.CanceledSwitchoverMarker))
+		Expect(storedStatus().TargetPrimary).To(Equal(oldPrimary))
+		Expect(apierrors.IsConflict(err)).To(BeTrue(), "got: %v", err)
+
+		By("reconciling again, with the Cluster read after the cancel")
 		// The lifecycle manager receives the shutdown request and, once
 		// PostgreSQL is down, the context of the reconciliation is cancelled
 		reconcileCtx, cancel := context.WithCancel(ctx)
@@ -329,16 +349,16 @@ var _ = Describe("reconcilePrimary", func() {
 			}
 		}()
 
-		readCluster, err := r.GetCluster(reconcileCtx)
+		readCluster, err = r.GetCluster(reconcileCtx)
 		Expect(err).ToNot(HaveOccurred())
-		_, err = r.reconcilePrimary(reconcileCtx, readCluster)
+		result, err := r.reconcilePrimary(reconcileCtx, readCluster)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.IsZero()).To(BeTrue())
 
-		var stored apiv1.Cluster
-		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
-		Expect(stored.Status.CurrentPrimary).To(Equal(apiv1.CanceledSwitchoverMarker))
-		Expect(stored.Status.TargetPrimary).To(Equal(oldPrimary))
-
-		Expect(apierrors.IsConflict(err)).To(BeTrue(), "got: %v", err)
+		restarted, err := r.reconcileOldPrimary(reconcileCtx, readCluster, false)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(restarted).To(BeTrue())
 		Expect(requested).To(Receive(BeEquivalentTo("ShutDownFastImmediate")))
+		Expect(storedStatus().CurrentPrimary).To(Equal(apiv1.CanceledSwitchoverMarker))
 	})
 })

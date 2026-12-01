@@ -1377,17 +1377,11 @@ func (r *InstanceReconciler) reconcilePrimary(ctx context.Context, cluster *apiv
 
 		// An update carries the resource version, so it is refused when the
 		// Cluster changed after this reconciliation read it, as it does when
-		// the switchover is canceled while this instance is promoting. What
-		// this instance knows about the Cluster is then outdated: it shuts
-		// down, and when it starts again it takes its role from the Cluster
-		// it reads then.
+		// the switchover is canceled while this instance is promoting. The
+		// next reconciliation reads the Cluster again: if this instance is
+		// still the target it reports itself, otherwise reconcileOldPrimary
+		// shuts it down.
 		if err := r.client.Status().Update(ctx, cluster); err != nil {
-			contextLogger.Error(err, "Cannot set myself as the current primary, shutting down the instance")
-			r.Instance().RequestFastImmediateShutdown()
-
-			// As in reconcileOldPrimary, this context is cancelled when the
-			// lifecycle manager has processed the shutdown request.
-			<-ctx.Done()
 			return reconcile.Result{}, err
 		}
 
