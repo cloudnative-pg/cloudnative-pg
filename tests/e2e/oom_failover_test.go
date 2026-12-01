@@ -138,8 +138,14 @@ var _ = Describe("Failover after an OOM", Serial, Label(tests.LabelSelfHealing),
 			sql = "SELECT ('x' || substr(pg_catalog.pg_walfile_name(" +
 				"pg_catalog.pg_current_wal_lsn()), 1, 8))::bit(32)::int"
 		}
-		tli, err := strconv.Atoi(query(podName, sql))
-		Expect(err).ToNot(HaveOccurred())
+		// A replica that is reconnecting to the primary has no WAL receiver
+		// row for a moment, so the answer is empty: retry until it parses.
+		var tli int
+		Eventually(func(g Gomega) {
+			var err error
+			tli, err = strconv.Atoi(query(podName, sql))
+			g.Expect(err).ToNot(HaveOccurred(), "no timeline reported by %v yet", podName)
+		}, RetryTimeout, PollingTime).Should(Succeed())
 		return tli
 	}
 
