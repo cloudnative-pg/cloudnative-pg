@@ -81,6 +81,16 @@ var _ = Describe("replication LSN helpers", func() {
 			Expect(count).To(Equal(2))
 		})
 
+		It("compares the standby names ignoring their case", func(ctx context.Context) {
+			mock.ExpectQuery(`lower\(application_name COLLATE "C"\) IN \(SELECT lower\(name COLLATE "C"\)`).
+				WithArgs(sqlmock.AnyArg(), "0/5000060").
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+			count, err := countStandbysFlushedAtLeast(ctx, db, []string{"C-2"}, "0/5000060")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(count).To(Equal(1))
+		})
+
 		It("wraps the query errors", func(ctx context.Context) {
 			mock.ExpectQuery("FROM pg_catalog.pg_stat_replication").
 				WillReturnError(errors.New("boom"))

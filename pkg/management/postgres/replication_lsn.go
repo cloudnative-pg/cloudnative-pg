@@ -83,12 +83,16 @@ func countStandbysFlushedAtLeast(
 	// The standbys are matched by application name only. PostgreSQL does not
 	// look at the role a synchronous standby connects with, and a listed
 	// standby that is not an instance of this cluster can use any role.
+	// The names are compared ignoring their case: PostgreSQL waits for a
+	// standby whose application name differs from the listed one only by
+	// case. The C collation keeps the comparison independent of the locale
+	// of the database, where lower() can map a letter to a different one.
 	var count int
 	if err := db.QueryRowContext(
 		ctx,
-		`SELECT count(DISTINCT application_name)
+		`SELECT count(DISTINCT lower(application_name COLLATE "C"))
 		FROM pg_catalog.pg_stat_replication
-		WHERE application_name = ANY($1)
+		WHERE lower(application_name COLLATE "C") IN (SELECT lower(name COLLATE "C") FROM unnest($1::text[]) AS name)
 		  AND state = 'streaming'
 		  AND flush_lsn >= $2::pg_catalog.pg_lsn`,
 		pq.Array(standbyNames),
