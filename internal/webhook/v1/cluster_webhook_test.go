@@ -7132,7 +7132,7 @@ var _ = Describe("failoverQuorum validation", func() {
 			Status: metav1.ConditionTrue,
 		}}
 
-		DescribeTable("rejects a cluster that has not been running yet",
+		DescribeTable("rejects the wildcard on a cluster that is not initialized",
 			func(pre, post []string) {
 				Expect(v.validateFailoverQuorum(newCluster(pre, post, false))).To(BeEmpty())
 				Expect(v.validateFailoverQuorum(newCluster(pre, post, true))).To(HaveLen(1))
@@ -7141,7 +7141,7 @@ var _ = Describe("failoverQuorum validation", func() {
 			Entry("in standbyNamesPost", nil, []string{"*"}),
 		)
 
-		It("accepts a running cluster and warns about it", func() {
+		It("accepts the wildcard on an initialized cluster and warns about it", func() {
 			cluster := newCluster([]string{"*"}, nil, true)
 			cluster.Status.Conditions = initialized
 
@@ -7168,7 +7168,7 @@ var _ = Describe("failoverQuorum validation", func() {
 				To(HaveLen(1))
 		})
 
-		It("reports the error once on a cluster that has not been running yet", func() {
+		It("reports the wildcard error once on a cluster that is not initialized", func() {
 			updated := newCluster([]string{"*"}, nil, true)
 			errs := append(v.validate(updated), v.validateClusterChanges(updated, newCluster(nil, nil, true))...)
 			var wildcardErrs field.ErrorList

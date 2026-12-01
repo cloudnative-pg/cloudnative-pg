@@ -1194,9 +1194,8 @@ func (v *ClusterCustomValidator) validateFailoverQuorum(r *apiv1.Cluster) field.
 		result = append(result, err)
 	}
 
-	// The reconciliation loop validates existing clusters too, and would stop
-	// reconciling a cluster that already runs with the wildcard: that cluster
-	// gets an admission warning instead.
+	// Initialized clusters only get a warning: the reconciler validates them
+	// too and would stop reconciling them.
 	if hasFailoverQuorumWildcard(r) && !r.IsInitialized() {
 		result = append(result, failoverQuorumWildcardError(cfg))
 	}
@@ -1207,8 +1206,7 @@ func (v *ClusterCustomValidator) validateFailoverQuorum(r *apiv1.Cluster) field.
 // validateFailoverQuorumChange rejects an update that introduces the "*"
 // wildcard in the standby names of a cluster using failover quorum.
 func (v *ClusterCustomValidator) validateFailoverQuorumChange(r, old *apiv1.Cluster) field.ErrorList {
-	// A cluster that has not been running yet is already rejected by
-	// validateFailoverQuorum.
+	// Not initialized yet: validateFailoverQuorum already rejects it.
 	if !r.IsInitialized() || !hasFailoverQuorumWildcard(r) || hasFailoverQuorumWildcard(old) {
 		return nil
 	}
@@ -1217,9 +1215,7 @@ func (v *ClusterCustomValidator) validateFailoverQuorumChange(r, old *apiv1.Clus
 }
 
 // hasFailoverQuorumWildcard is true when failover quorum is enabled and the
-// user-defined standby names contain "*". PostgreSQL lets any standby match
-// that entry, so the standbys that can acknowledge a commit are not known and
-// the failover quorum cannot be computed.
+// user-defined standby names contain "*".
 func hasFailoverQuorumWildcard(r *apiv1.Cluster) bool {
 	if !r.IsFailoverQuorumActive() {
 		return false
@@ -1239,8 +1235,6 @@ func failoverQuorumWildcardError(cfg *apiv1.SynchronousReplicaConfiguration) *fi
 	)
 }
 
-// getFailoverQuorumWildcardWarnings warns about failover quorum used with the
-// "*" wildcard in the standby names.
 func getFailoverQuorumWildcardWarnings(r *apiv1.Cluster) admission.Warnings {
 	if !hasFailoverQuorumWildcard(r) {
 		return nil
