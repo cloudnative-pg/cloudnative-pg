@@ -395,6 +395,10 @@ Or you can use the instance node number to promote:
 kubectl cnpg promote CLUSTER INSTANCE
 ```
 
+When no switchover or failover is in progress, the instance to promote must
+be ready: after a switchover, the previous primary can be promoted again
+only once it has rejoined the cluster as a replica.
+
 While a switchover is in progress, the command does not change its target.
 The only allowed action is to cancel it, by promoting the current primary
 back. This needs the `--force` flag:
