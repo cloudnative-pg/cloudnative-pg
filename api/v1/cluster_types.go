@@ -353,7 +353,6 @@ type ClusterSpec struct {
 	// The time in seconds that controls the window of time reserved for the smart shutdown of Postgres to complete.
 	// Make sure you reserve enough time for the operator to request a fast shutdown of Postgres
 	// (that is: `stopDelay` - `smartShutdownTimeout`). Default is 180 seconds.
-	// +kubebuilder:default:=180
 	// +optional
 	SmartShutdownTimeout *int32 `json:"smartShutdownTimeout,omitempty"`
 
@@ -1346,6 +1345,9 @@ const (
 	// DefaultPgCtlTimeoutForPromotion is the default for the pg_ctl timeout when a promotion is performed.
 	// It is greater than one year in seconds, big enough to simulate an infinite timeout
 	DefaultPgCtlTimeoutForPromotion = 40000000
+
+	// DefaultSmartShutdownTimeout is the default time reserved for the smart shutdown of Postgres to complete.
+	DefaultSmartShutdownTimeout = 180
 
 	// DefaultMaxSwitchoverDelay is the default for the pg_ctl timeout in seconds when a primary PostgreSQL instance
 	// is gracefully shutdown during a switchover.
