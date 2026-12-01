@@ -6546,4 +6546,70 @@ var _ = Describe("failoverQuorum validation", func() {
 		errList := v.validateFailoverQuorum(cluster)
 		Expect(errList).To(HaveLen(1))
 	})
+
+	Context("with the wildcard in the standby names", func() {
+		newCluster := func(pre, post []string, failoverQuorum bool) *apiv1.Cluster {
+			return &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					Instances: 3,
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Synchronous: &apiv1.SynchronousReplicaConfiguration{
+							Number:           2,
+							StandbyNamesPre:  pre,
+							StandbyNamesPost: post,
+							FailoverQuorum:   failoverQuorum,
+						},
+					},
+				},
+			}
+		}
+
+		DescribeTable("rejects the wildcard on a cluster that is not initialized",
+			func(pre, post []string) {
+				Expect(v.validateFailoverQuorum(newCluster(pre, post, false))).To(BeEmpty())
+				Expect(v.validateFailoverQuorum(newCluster(pre, post, true))).To(HaveLen(1))
+			},
+			Entry("in standbyNamesPre", []string{"*"}, nil),
+			Entry("in standbyNamesPost", nil, []string{"*"}),
+		)
+
+		It("accepts the wildcard on an initialized cluster and warns about it", func() {
+			cluster := newCluster([]string{"*"}, nil, true)
+			cluster.Status.LatestGeneratedNode = 1
+
+			Expect(v.validateFailoverQuorum(cluster)).To(BeEmpty())
+			Expect(v.getAdmissionWarnings(cluster)).To(ContainElement(ContainSubstring(`"*"`)))
+			Expect(v.getAdmissionWarnings(newCluster([]string{"*"}, nil, false))).
+				ToNot(ContainElement(ContainSubstring(`"*"`)))
+		})
+
+		It("rejects an update that introduces it", func() {
+			running := func(pre []string, failoverQuorum bool) *apiv1.Cluster {
+				cluster := newCluster(pre, nil, failoverQuorum)
+				cluster.Status.LatestGeneratedNode = 1
+				return cluster
+			}
+
+			Expect(v.validateClusterChanges(running([]string{"*"}, true), running([]string{"*"}, true))).
+				To(BeEmpty())
+			Expect(v.validateClusterChanges(running([]string{"*"}, false), running(nil, true))).
+				To(BeEmpty())
+			Expect(v.validateClusterChanges(running([]string{"*"}, true), running(nil, true))).
+				To(HaveLen(1))
+			Expect(v.validateClusterChanges(running([]string{"*"}, true), running([]string{"*"}, false))).
+				To(HaveLen(1))
+		})
+
+		It("reports the wildcard error once on a cluster that is not initialized", func() {
+			updated := newCluster([]string{"*"}, nil, true)
+			errs := append(v.validate(updated), v.validateClusterChanges(updated, newCluster(nil, nil, true))...)
+			var wildcardErrs field.ErrorList
+			for _, err := range errs {
+				if strings.Contains(err.Detail, `"*"`) {
+					wildcardErrs = append(wildcardErrs, err)
+				}
+			}
+			Expect(wildcardErrs).To(HaveLen(1))
+		})
+	})
 })

@@ -228,6 +228,7 @@ func (v *ClusterCustomValidator) validateClusterChanges(r, old *apiv1.Cluster) (
 		v.validateReplicationSlotsChange,
 		v.validateWALLevelChange,
 		v.validateReplicaClusterChange,
+		v.validateFailoverQuorumChange,
 	}
 	for _, validate := range validations {
 		allErrs = append(allErrs, validate(r, old)...)
@@ -1036,7 +1037,57 @@ func (v *ClusterCustomValidator) validateFailoverQuorum(r *apiv1.Cluster) field.
 		result = append(result, err)
 	}
 
+	// Initialized clusters only get a warning, so they can still be updated.
+	if hasFailoverQuorumWildcard(r) && r.Status.LatestGeneratedNode == 0 {
+		result = append(result, failoverQuorumWildcardError(cfg))
+	}
+
 	return result
+}
+
+// validateFailoverQuorumChange rejects an update that introduces the "*"
+// wildcard in the standby names of a cluster using failover quorum.
+func (v *ClusterCustomValidator) validateFailoverQuorumChange(r, old *apiv1.Cluster) field.ErrorList {
+	// Not initialized yet: validateFailoverQuorum already rejects it.
+	if r.Status.LatestGeneratedNode == 0 || !hasFailoverQuorumWildcard(r) || hasFailoverQuorumWildcard(old) {
+		return nil
+	}
+
+	return field.ErrorList{failoverQuorumWildcardError(r.Spec.PostgresConfiguration.Synchronous)}
+}
+
+// hasFailoverQuorumWildcard is true when failover quorum is enabled and the
+// user-defined standby names contain "*".
+func hasFailoverQuorumWildcard(r *apiv1.Cluster) bool {
+	if !r.IsFailoverQuorumActive() {
+		return false
+	}
+
+	cfg := r.Spec.PostgresConfiguration.Synchronous
+	return slices.Contains(cfg.StandbyNamesPre, "*") || slices.Contains(cfg.StandbyNamesPost, "*")
+}
+
+func failoverQuorumWildcardError(cfg *apiv1.SynchronousReplicaConfiguration) *field.Error {
+	return field.Invalid(
+		field.NewPath("spec", "postgresql", "synchronous"),
+		cfg,
+		"Invalid failoverQuorum configuration: \"*\" is not allowed in "+
+			"spec.postgresql.synchronous.standbyNamesPre and spec.postgresql.synchronous.standbyNamesPost, "+
+			"because PostgreSQL lets any standby match it and the failover quorum cannot be computed.",
+	)
+}
+
+func getFailoverQuorumWildcardWarnings(r *apiv1.Cluster) admission.Warnings {
+	if !hasFailoverQuorumWildcard(r) {
+		return nil
+	}
+
+	return admission.Warnings{
+		"spec.postgresql.synchronous lists \"*\" in standbyNamesPre or standbyNamesPost with " +
+			"failoverQuorum enabled. PostgreSQL lets any standby match \"*\", so the failover quorum " +
+			"cannot be computed and a failover can promote an instance that misses acknowledged " +
+			"transactions. Remove \"*\" as soon as possible.",
+	}
 }
 
 // postgresParameterNameRegex matches a valid PostgreSQL configuration
@@ -2626,7 +2677,8 @@ func (v *ClusterCustomValidator) getAdmissionWarnings(r *apiv1.Cluster) admissio
 	list = append(list, getSharedBuffersWarnings(r)...)
 	list = append(list, getMonitoringFieldsWarnings(r)...)
 	list = append(list, getDeprecatedMonitoringFieldsWarnings(r)...)
-	return append(list, getSkipEmptyWalArchiveCheckWarnings(r)...)
+	list = append(list, getSkipEmptyWalArchiveCheckWarnings(r)...)
+	return append(list, getFailoverQuorumWildcardWarnings(r)...)
 }
 
 func getMonitoringFieldsWarnings(r *apiv1.Cluster) admission.Warnings {
