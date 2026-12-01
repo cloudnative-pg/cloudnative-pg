@@ -1195,6 +1195,56 @@ var _ = DescribeTable("getPassword test",
 	),
 )
 
+var _ = Describe("GetRoleMembershipDiff", func() {
+	var (
+		db   *sql.DB
+		mock sqlmock.Sqlmock
+	)
+	creator := DatabaseRole{Name: "provisioner"}
+
+	BeforeEach(func() {
+		var err error
+		db, mock, err = sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(func() {
+			Expect(mock.ExpectationsWereMet()).To(Succeed())
+		})
+	})
+
+	// The membership query only returns what the operator may have granted,
+	// so the ADMIN grant that PostgreSQL records when a CREATEROLE role creates
+	// a role, and the grants made through it, never reach the diff.
+	It("does not revoke the memberships the operator did not grant", func(ctx context.Context) {
+		managedOnly := sqlmock.NewRows([]string{"inroles"}).AddRow(nil)
+		mock.ExpectQuery(expectedMembershipStmt).WithArgs("provisioner").WillReturnRows(managedOnly)
+
+		toGrant, toRevoke, err := GetRoleMembershipDiff(ctx, db, nil, creator)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(toGrant).To(BeEmpty())
+		Expect(toRevoke).To(BeEmpty())
+	})
+
+	It("grants a desired membership that exists only as a grant the operator does not manage", func(ctx context.Context) {
+		managedOnly := sqlmock.NewRows([]string{"inroles"}).AddRow(nil)
+		mock.ExpectQuery(expectedMembershipStmt).WithArgs("provisioner").WillReturnRows(managedOnly)
+
+		toGrant, toRevoke, err := GetRoleMembershipDiff(ctx, db, []string{"app_pkg_1"}, creator)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(toGrant).To(ConsistOf("app_pkg_1"))
+		Expect(toRevoke).To(BeEmpty())
+	})
+
+	It("still revokes the memberships the operator granted that are not in the spec", func(ctx context.Context) {
+		managedOnly := sqlmock.NewRows([]string{"inroles"}).AddRow([]byte(`{"stale","kept"}`))
+		mock.ExpectQuery(expectedMembershipStmt).WithArgs("provisioner").WillReturnRows(managedOnly)
+
+		toGrant, toRevoke, err := GetRoleMembershipDiff(ctx, db, []string{"kept", "wanted"}, creator)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(toGrant).To(ConsistOf("wanted"))
+		Expect(toRevoke).To(ConsistOf("stale"))
+	})
+})
+
 var _ = DescribeTable("parseRoleError",
 	func(pgErr *pgconn.PgError, expectedCause string) {
 		roleErr, err := parseRoleError(pgErr, "provisioner", roleUpdateMemberships)
