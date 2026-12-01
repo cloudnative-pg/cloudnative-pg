@@ -64,6 +64,12 @@ func (r *Cluster) setDefaults(preserveUserSettings bool) {
 		r.Spec.ImageName = configuration.Current.PostgresImageName
 	}
 
+	// Defaulting smartShutdownTimeout here and not in the CRD, because
+	// operators of different versions can share the same CRD
+	if r.Spec.SmartShutdownTimeout == nil {
+		r.Spec.SmartShutdownTimeout = ptr.To[int32](DefaultSmartShutdownTimeout)
+	}
+
 	// Defaulting the bootstrap method if not specified
 	if r.Spec.Bootstrap == nil {
 		r.Spec.Bootstrap = &BootstrapConfiguration{}

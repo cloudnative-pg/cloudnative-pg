@@ -761,7 +761,7 @@ func (cluster *Cluster) GetSmartShutdownTimeout() int32 {
 	if cluster.Spec.SmartShutdownTimeout != nil {
 		return *cluster.Spec.SmartShutdownTimeout
 	}
-	return 0
+	return DefaultSmartShutdownTimeout
 }
 
 // GetRestartTimeout is used to have a timeout for operations that involve
