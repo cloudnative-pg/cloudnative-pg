@@ -123,6 +123,8 @@ func (instance *Instance) RequestCheckpoint(ctx context.Context) error {
 // pointer read before requesting a checkpoint. The redo location is used
 // because it is where a checkpoint starts: the checkpoint that was already
 // running when the request was made started before it, and it doesn't count.
+// Before PostgreSQL 17 it can count, when no WAL was written since it
+// started: see the limits listed by the caller of this function.
 func (instance *Instance) HasCheckpointStartedAtOrAfter(ctx context.Context, lsn string) (bool, error) {
 	db, err := instance.GetSuperUserDB()
 	if err != nil {

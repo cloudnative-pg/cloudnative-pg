@@ -317,6 +317,14 @@ func (r *InstanceReconciler) captureFailoverQuorum(
 //   - If the request fails with an error other than the timeout, we can't
 //     know whether it was received. It is made again, and PostgreSQL may run
 //     an extra checkpoint.
+//   - Before PostgreSQL 17, the redo location of a checkpoint is the WAL
+//     insert position at its start. A checkpoint that was already running
+//     when we read the position has that same redo location if no WAL was
+//     written in between, and after a timeout it is taken for the one we
+//     requested. The checkpointer applies a reload that was pending during
+//     that checkpoint only after it, so the standbys can be considered
+//     effective slightly too early. From PostgreSQL 17 a checkpoint writes
+//     a record at its start, and the two positions differ.
 func (r *InstanceReconciler) ensureSyncStandbysEffective(ctx context.Context) (bool, error) {
 	contextLogger := log.FromContext(ctx)
 
