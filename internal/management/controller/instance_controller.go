@@ -1382,6 +1382,12 @@ func (r *InstanceReconciler) reconcilePrimary(ctx context.Context, cluster *apiv
 		// still the target it reports itself, otherwise reconcileOldPrimary
 		// shuts it down.
 		if err := r.client.Status().Update(ctx, cluster); err != nil {
+			if apierrors.IsConflict(err) {
+				// The Cluster changes while a switchover is in progress, so
+				// this is expected
+				contextLogger.Debug("Conflict error while setting myself as the current primary", "error", err)
+				return reconcile.Result{RequeueAfter: time.Second}, nil
+			}
 			return reconcile.Result{}, err
 		}
 

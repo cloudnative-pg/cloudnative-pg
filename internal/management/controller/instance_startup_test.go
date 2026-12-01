@@ -24,8 +24,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -328,11 +328,12 @@ var _ = Describe("reconcilePrimary", func() {
 		By("promoting with the Cluster read before the cancel")
 		readCluster, err := r.GetCluster(ctx)
 		Expect(err).ToNot(HaveOccurred())
-		_, err = r.reconcilePrimary(ctx, readCluster)
+		result, err := r.reconcilePrimary(ctx, readCluster)
 
 		Expect(storedStatus().CurrentPrimary).To(Equal(apiv1.CanceledSwitchoverMarker))
 		Expect(storedStatus().TargetPrimary).To(Equal(oldPrimary))
-		Expect(apierrors.IsConflict(err)).To(BeTrue(), "got: %v", err)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(time.Second))
 
 		By("reconciling again, with the Cluster read after the cancel")
 		// The lifecycle manager receives the shutdown request and, once
@@ -351,7 +352,7 @@ var _ = Describe("reconcilePrimary", func() {
 
 		readCluster, err = r.GetCluster(reconcileCtx)
 		Expect(err).ToNot(HaveOccurred())
-		result, err := r.reconcilePrimary(reconcileCtx, readCluster)
+		result, err = r.reconcilePrimary(reconcileCtx, readCluster)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(result.IsZero()).To(BeTrue())
 
