@@ -140,9 +140,16 @@ func (r *InstanceReconciler) updateFailoverQuorumObject(
 		return false, nil
 	}
 
-	desired, err := r.getDesiredFailoverQuorumStatus(ctx)
-	if err != nil {
-		return false, err
+	// The designated primary of a replica cluster is in recovery: it
+	// acknowledges no transaction and has no WAL insert position to read.
+	// The status stays empty, and the protocol runs when the cluster is
+	// promoted.
+	var desired apiv1.FailoverQuorumStatus
+	if !cluster.IsReplica() {
+		var err error
+		if desired, err = r.getDesiredFailoverQuorumStatus(ctx); err != nil {
+			return false, err
+		}
 	}
 
 	if equality.Semantic.DeepEqual(desired, apiv1.FailoverQuorumStatus{}) {
