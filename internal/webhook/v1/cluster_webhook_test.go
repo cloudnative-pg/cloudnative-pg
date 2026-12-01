@@ -7170,8 +7170,14 @@ var _ = Describe("failoverQuorum validation", func() {
 
 		It("reports the error once on a cluster that has not been running yet", func() {
 			updated := newCluster([]string{"*"}, nil, true)
-			Expect(v.validateClusterChanges(updated, newCluster(nil, nil, true))).To(BeEmpty())
-			Expect(v.validate(updated)).To(ContainElement(HaveField("Field", "spec.postgresql.synchronous")))
+			errs := append(v.validate(updated), v.validateClusterChanges(updated, newCluster(nil, nil, true))...)
+			var wildcardErrs field.ErrorList
+			for _, err := range errs {
+				if strings.Contains(err.Detail, `"*"`) {
+					wildcardErrs = append(wildcardErrs, err)
+				}
+			}
+			Expect(wildcardErrs).To(HaveLen(1))
 		})
 	})
 })
