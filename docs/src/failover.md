@@ -459,6 +459,14 @@ takes precedence over the `Cluster` spec option:
     future release.
 :::
 
+:::warning
+    The `*` wildcard cannot be listed in `standbyNamesPre` or `standbyNamesPost`
+    together with failover quorum: PostgreSQL lets any standby match it, so the
+    operator cannot tell which standbys acknowledged a commit. The admission
+    webhook rejects it on new clusters and on updates that introduce it, and
+    warns about clusters that already use it.
+:::
+
 ### How it works
 
 Before promoting a replica to primary, the operator performs a quorum check,
