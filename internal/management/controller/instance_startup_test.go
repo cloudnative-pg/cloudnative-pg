@@ -25,8 +25,10 @@ import (
 	"os"
 	"path/filepath"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -34,6 +36,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/internal/controller"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -260,5 +263,82 @@ var _ = Describe("yielding the primary lease when not the target", func() {
 
 		Expect(r.handlePromotion(ctx, cluster)).To(MatchError(ContainSubstring("lease not held")))
 		Expect(r.promotionRequested).To(BeFalse())
+	})
+})
+
+var _ = Describe("reconcilePrimary", func() {
+	const (
+		namespace   = "default"
+		clusterName = "cluster-example"
+		podName     = clusterName + "-2"
+		oldPrimary  = clusterName + "-1"
+	)
+
+	// A switchover is canceled while its target promotes: the promotion goes
+	// on with the Cluster read before it, and must not undo the cancel when
+	// it reports itself as the current primary.
+	It("keeps a switchover that was canceled while it promoted, and shuts down", func(ctx SpecContext) {
+		// A switchover from oldPrimary to this pod is in progress
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName},
+			Status:     apiv1.ClusterStatus{TargetPrimary: podName, CurrentPrimary: oldPrimary},
+		}
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+			WithObjects(cluster).
+			WithStatusSubresource(cluster).
+			Build()
+
+		pgInstance := postgres.NewInstance().
+			WithNamespace(namespace).
+			WithPodName(podName).
+			WithClusterName(clusterName)
+		pgInstance.PgData = GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(pgInstance.PgData, "standby.signal"), nil, 0o600)).To(Succeed())
+
+		r := &InstanceReconciler{
+			client:               fakeClient,
+			instance:             pgInstance,
+			primaryLeaseAcquirer: &fakeLeaseAcquirer{},
+			waitWalReceiverDown:  func(context.Context) error { return nil },
+			// What `kubectl cnpg promote --force` writes to cancel the
+			// switchover, while PostgreSQL is promoting
+			promoteInstance: func(ctx context.Context) error {
+				var current apiv1.Cluster
+				if err := fakeClient.Get(ctx, client.ObjectKeyFromObject(cluster), &current); err != nil {
+					return err
+				}
+				return status.PatchWithOptimisticLock(ctx, fakeClient, &current, func(cluster *apiv1.Cluster) {
+					cluster.Status.CurrentPrimary = apiv1.CanceledSwitchoverMarker
+					cluster.Status.TargetPrimary = oldPrimary
+				})
+			},
+		}
+
+		// The lifecycle manager receives the shutdown request and, once
+		// PostgreSQL is down, the context of the reconciliation is cancelled
+		reconcileCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		requested := make(chan postgres.InstanceCommand, 1)
+		go func() {
+			select {
+			case command := <-pgInstance.GetInstanceCommandChan():
+				requested <- command
+				cancel()
+			case <-reconcileCtx.Done():
+			}
+		}()
+
+		readCluster, err := r.GetCluster(reconcileCtx)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = r.reconcilePrimary(reconcileCtx, readCluster)
+
+		var stored apiv1.Cluster
+		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
+		Expect(stored.Status.CurrentPrimary).To(Equal(apiv1.CanceledSwitchoverMarker))
+		Expect(stored.Status.TargetPrimary).To(Equal(oldPrimary))
+
+		Expect(apierrors.IsConflict(err)).To(BeTrue(), "got: %v", err)
+		Expect(requested).To(Receive(BeEquivalentTo("ShutDownFastImmediate")))
 	})
 })
