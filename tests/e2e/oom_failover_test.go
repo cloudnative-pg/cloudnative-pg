@@ -337,6 +337,9 @@ var _ = Describe("Failover after an OOM", Serial, Label(tests.LabelSelfHealing),
 		})
 
 		By("having every instance on the same timeline", func() {
+			// We expect a single failover here, so the timeline is the one
+			// following the old one. A second promotion is a different
+			// problem and should be reported.
 			expected := oldTimeline + 1
 			podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
 			Expect(err).ToNot(HaveOccurred())
