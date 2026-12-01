@@ -222,9 +222,21 @@ var _ = Describe("yielding the primary lease when not the target", func() {
 		Expect(acquirer.yields).To(BeZero())
 	})
 
+	// handlePromotion reads the Cluster again before promoting: this pod has
+	// to be its target primary
+	storeAsTarget := func() {
+		cluster.Status.TargetPrimary = podName
+		r.client = fake.NewClientBuilder().
+			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+			WithObjects(cluster).
+			WithStatusSubresource(cluster).
+			Build()
+	}
+
 	It("marks the promotion as requested before promoting, and keeps it when the promotion fails",
 		func(ctx SpecContext) {
 			makeReplica()
+			storeAsTarget()
 			// The pod is already the current primary, so handlePromotion does
 			// not wait for the WAL receiver through a database connection.
 			cluster.Status.CurrentPrimary = podName
@@ -241,6 +253,7 @@ var _ = Describe("yielding the primary lease when not the target", func() {
 
 	It("marks the promotion on the primary lease before promoting", func(ctx SpecContext) {
 		makeReplica()
+		storeAsTarget()
 		cluster.Status.CurrentPrimary = podName
 		var markedAtPromote int
 		r.promoteInstance = func(context.Context) error {
@@ -254,6 +267,7 @@ var _ = Describe("yielding the primary lease when not the target", func() {
 
 	It("does not promote when the promotion cannot be marked on the primary lease", func(ctx SpecContext) {
 		makeReplica()
+		storeAsTarget()
 		cluster.Status.CurrentPrimary = podName
 		acquirer.markErr = errors.New("lease not held")
 		r.promoteInstance = func(context.Context) error {

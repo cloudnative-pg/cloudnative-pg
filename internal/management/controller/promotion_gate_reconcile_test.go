@@ -24,12 +24,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/record"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -93,6 +98,35 @@ var _ = Describe("promoteAfterGate", func() {
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName},
 			Status:     apiv1.ClusterStatus{TargetPrimary: podName, CurrentPrimary: oldPrimary},
 		}
+		r.client = fake.NewClientBuilder().
+			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+			WithObjects(cluster).
+			WithStatusSubresource(cluster).
+			Build()
+	})
+
+	// The Cluster is read before waiting for the primary lease and for the WAL
+	// receiver. A switchover canceled in the meantime must not promote this pod.
+	It("does not promote when the switchover was canceled while it waited", func(ctx SpecContext) {
+		// What `kubectl cnpg promote --force` writes to cancel the switchover
+		r.waitWalReceiverDown = func(ctx context.Context) error {
+			var current apiv1.Cluster
+			if err := r.client.Get(ctx, client.ObjectKeyFromObject(cluster), &current); err != nil {
+				return err
+			}
+			return status.PatchWithOptimisticLock(ctx, r.client, &current, func(cluster *apiv1.Cluster) {
+				cluster.Status.CurrentPrimary = apiv1.CanceledSwitchoverMarker
+				cluster.Status.TargetPrimary = oldPrimary
+			})
+		}
+
+		result, err := r.promoteAfterGate(ctx, cluster)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(time.Second))
+
+		Expect(promoted).To(BeEmpty())
+		Expect(acquirer.marks).To(BeZero())
+		Expect(r.promotionRequested).To(BeFalse())
 	})
 
 	When("the replica has all the data of the previous primary", func() {

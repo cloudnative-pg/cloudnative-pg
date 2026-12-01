@@ -178,7 +178,7 @@ func (r *InstanceReconciler) promoteAfterGate(
 	}
 
 	cluster.LogTimestampsWithMessage(ctx, "Setting myself as primary")
-	return reconcile.Result{}, r.handlePromotion(ctx, cluster)
+	return handleErrNextLoop(r.handlePromotion(ctx, cluster))
 }
 
 // checkPromotionGate decides, and logs, whether this replica can promote. It

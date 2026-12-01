@@ -1431,6 +1431,19 @@ func (r *InstanceReconciler) handlePromotion(ctx context.Context, cluster *apiv1
 		}
 	}
 
+	// The Cluster was read before waiting for the primary lease and for the
+	// WAL receiver. A switchover canceled in the meantime must not promote
+	// this instance: once promoted, it can only be shut down.
+	latestCluster, err := r.GetCluster(ctx)
+	if err != nil {
+		return fmt.Errorf("while reading the Cluster before promoting: %w", err)
+	}
+	if latestCluster.Status.TargetPrimary != r.instance.GetPodName() {
+		contextLogger.Info("I'm not the target primary anymore, not promoting my instance",
+			"targetPrimary", latestCluster.Status.TargetPrimary)
+		return controller.ErrNextLoop
+	}
+
 	contextLogger.Info("I'm the target primary, applying WALs and promoting my instance")
 
 	if err := r.primaryLeaseAcquirer.MarkPromoting(ctx); err != nil {
