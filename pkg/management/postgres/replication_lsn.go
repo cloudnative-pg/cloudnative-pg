@@ -25,8 +25,6 @@ import (
 	"fmt"
 
 	"github.com/lib/pq"
-
-	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 )
 
 // GetCurrentWALInsertLSN returns the current WAL insert position of the
@@ -82,17 +80,18 @@ func countStandbysFlushedAtLeast(
 		return 0, nil
 	}
 
+	// The standbys are matched by application name only. PostgreSQL does not
+	// look at the role a synchronous standby connects with, and a listed
+	// standby that is not an instance of this cluster can use any role.
 	var count int
 	if err := db.QueryRowContext(
 		ctx,
 		`SELECT count(DISTINCT application_name)
 		FROM pg_catalog.pg_stat_replication
 		WHERE application_name = ANY($1)
-		  AND usename = $2
 		  AND state = 'streaming'
-		  AND flush_lsn >= $3::pg_catalog.pg_lsn`,
+		  AND flush_lsn >= $2::pg_catalog.pg_lsn`,
 		pq.Array(standbyNames),
-		apiv1.StreamingReplicationUser,
 		lsn,
 	).Scan(&count); err != nil {
 		return 0, fmt.Errorf("while counting the standbys that flushed LSN %s: %w", lsn, err)

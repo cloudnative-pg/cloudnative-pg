@@ -71,9 +71,9 @@ var _ = Describe("replication LSN helpers", func() {
 			Expect(count).To(BeZero())
 		})
 
-		It("returns the number of aligned standbys", func(ctx context.Context) {
+		It("returns the number of aligned standbys, whatever role they connect with", func(ctx context.Context) {
 			mock.ExpectQuery("FROM pg_catalog.pg_stat_replication").
-				WithArgs(sqlmock.AnyArg(), "streaming_replica", "0/5000060").
+				WithArgs(sqlmock.AnyArg(), "0/5000060").
 				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
 
 			count, err := countStandbysFlushedAtLeast(ctx, db, []string{"c-2", "c-3", "c-4"}, "0/5000060")
