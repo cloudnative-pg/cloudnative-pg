@@ -1288,13 +1288,9 @@ func (instance *Instance) WaitForConfigReload(ctx context.Context) (*postgres.Po
 // and extracts the parameters that were used to compute the synchronous_standby_names
 // GUC.
 //
-// It returns (nil, nil) when synchronous replication is not configured:
-// the metadata parameter is empty, or PostgreSQL has never seen it. The
-// latter happens with "preferred" data durability while no replica is
-// healthy, as the operator then writes neither synchronous_standby_names
-// nor the metadata parameter. SHOW fails on a parameter PostgreSQL does not
-// know, so we read it with current_setting and missing_ok, which yields
-// NULL instead.
+// It returns (nil, nil) when the parameter is empty or was never set, as with
+// "preferred" data durability and no healthy replica. SHOW would fail there,
+// so we use current_setting with missing_ok.
 func (instance *Instance) GetSynchronousReplicationMetadata(
 	ctx context.Context,
 ) (*postgres.SynchronousStandbyNamesConfig, error) {
