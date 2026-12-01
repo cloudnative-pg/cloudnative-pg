@@ -1287,6 +1287,10 @@ func (instance *Instance) WaitForConfigReload(ctx context.Context) (*postgres.Po
 // GetSynchronousReplicationMetadata reads the current PostgreSQL configuration
 // and extracts the parameters that were used to compute the synchronous_standby_names
 // GUC.
+//
+// It returns (nil, nil) when the parameter is empty or was never set, as with
+// "preferred" data durability and no healthy replica. SHOW would fail there,
+// so we use current_setting with missing_ok.
 func (instance *Instance) GetSynchronousReplicationMetadata(
 	ctx context.Context,
 ) (*postgres.SynchronousStandbyNamesConfig, error) {
@@ -1297,9 +1301,11 @@ func (instance *Instance) GetSynchronousReplicationMetadata(
 
 	var metadata string
 	row := db.QueryRowContext(
-		ctx, fmt.Sprintf("SHOW %s", postgres.CNPGSynchronousStandbyNamesMetadata))
-	err = row.Scan(&metadata)
-	if err != nil {
+		ctx,
+		"SELECT COALESCE(current_setting($1, true), '')",
+		postgres.CNPGSynchronousStandbyNamesMetadata,
+	)
+	if err := row.Scan(&metadata); err != nil {
 		return nil, err
 	}
 
