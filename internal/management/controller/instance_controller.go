@@ -1375,13 +1375,15 @@ func (r *InstanceReconciler) reconcilePrimary(ctx context.Context, cluster *apiv
 		cluster.Status.CurrentPrimary = r.instance.GetPodName()
 		cluster.Status.CurrentPrimaryTimestamp = pgTime.GetCurrentTimestamp()
 
-		// An update carries the resource version, so it is refused when the
+		// The patch carries the resource version, so it is refused when the
 		// Cluster changed after this reconciliation read it, as it does when
 		// the switchover is canceled while this instance is promoting. The
 		// next reconciliation reads the Cluster again: if this instance is
 		// still the target it reports itself, otherwise reconcileOldPrimary
 		// shuts it down.
-		if err := r.client.Status().Update(ctx, cluster); err != nil {
+		if err := r.client.Status().Patch(
+			ctx, cluster, client.MergeFromWithOptions(oldCluster, client.MergeFromWithOptimisticLock{}),
+		); err != nil {
 			if apierrors.IsConflict(err) {
 				// The Cluster changes while a switchover is in progress, so
 				// this is expected
