@@ -243,15 +243,16 @@ imports:
           Publications are Disabled (metrics and logging): the built-in
           Prometheus exporter runs on every instance (port 9187) and the
           server process cannot be disabled. It connects through the local Unix
-          socket as the dedicated `cnpg_metrics_exporter` role, authenticated via
-          a fixed peer rule, and never as the `postgres` superuser. The role is
-          a member of `pg_monitor`, so no role switch takes place, and queries
-          run in read-only transactions with a pinned `search_path`. Results are
-          cached for a configurable TTL (default 30s). Custom monitoring
-          queries can be added via ConfigMaps and Secrets; they run with the
-          privileges of `cnpg_metrics_exporter`, which are limited to those of
-          `pg_monitor` plus any additional grants, so ConfigMap/Secret RBAC in
-          the cluster namespace still decides which queries are executed.
+          socket as the dedicated `cnpg_metrics_exporter` role, authenticated
+          via a fixed peer rule, and never as the `postgres` superuser. The
+          role is a member of `pg_monitor`, so no role switch takes place, and
+          queries run in read-only transactions with a pinned `search_path`.
+          Results are cached for a configurable TTL (default 30s). Custom
+          monitoring queries can be added via ConfigMaps and Secrets; they run
+          with the privileges of `cnpg_metrics_exporter`, which are limited to
+          those of `pg_monitor` plus any additional grants, so ConfigMap/Secret
+          RBAC in the cluster namespace still decides which queries are
+          executed.
           PostgreSQL logging is always active via
           the logpipe streaming to stdout in JSON format. Users can
           configure log verbosity via PostgreSQL parameters (log_statement,
@@ -289,10 +290,10 @@ imports:
           details including WAL counts, replication status, backup history,
           database names, PostgreSQL version, and cluster topology. Optional
           TLS can be enabled for both the operator and the instance metrics
-          endpoints, but authentication is not available. Users are responsible for
-          deploying NetworkPolicies to restrict access and for implementing
-          authentication at the network or proxy layer if metrics are
-          exposed beyond the cluster.
+          endpoints, but authentication is not available. Users are
+          responsible for deploying NetworkPolicies to restrict access and for
+          implementing authentication at the network or proxy layer if metrics
+          are exposed beyond the cluster.
 
 threats:
   - id: CNPG.TH01
@@ -409,7 +410,8 @@ threats:
       `FailoverQuorum` custom resources. Instance managers use per-cluster
       service accounts with namespace-scoped RBAC roles, though some
       resources (backups, databases, database roles, publications,
-      subscriptions) are not restricted by name and can be accessed across clusters in the same namespace.
+      subscriptions) are not restricted by name and can be accessed across
+      clusters in the same namespace.
       Users are responsible for restricting network access to the operator
       pod, monitoring service account token usage, and considering
       namespace isolation to limit blast radius.
@@ -427,7 +429,7 @@ threats:
           - reference-id: CCC.Core.CP06
 
   - id: CNPG.TH06
-    title: Namespace Write Access Escalates to Superuser and Secret Access
+    title: Namespace Write Access Implies Superuser and Secret Access
     group: access-control
     description: |
       The operator reconciles PostgreSQL as the superuser, so write access
@@ -445,13 +447,12 @@ threats:
       any Secret in the namespace whose name is known. Admission webhook
       validation is advisory: setting the `cnpg.io/validation` annotation to
       `disabled` on a Cluster bypasses it, and DatabaseRole has no admission
-      webhook at all. This is the documented trust model, not a privilege
-      escalation, but it makes RBAC on these resources the actual security
-      boundary. Users are responsible for granting write access to Cluster
-      and DatabaseRole resources only to principals trusted with superuser
-      access and with read access to every Secret in the namespace, and for
-      relying on Kubernetes admission control, not the operator webhooks, to
-      enforce Pod security policies.
+      webhook at all. This is the documented trust model, and it makes RBAC
+      on these resources the actual security boundary. Users are responsible
+      for granting write access to Cluster and DatabaseRole resources only to
+      principals trusted with superuser access and with read access to every
+      Secret in the namespace, and for relying on Kubernetes admission
+      control, not the operator webhooks, to enforce Pod security policies.
     capabilities:
       - reference-id: CNPG.CAPABILITIES
         entries:

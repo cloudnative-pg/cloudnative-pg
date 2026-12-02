@@ -203,8 +203,8 @@ capabilities:
     description: |
       The operator manages declarative databases, publications,
       subscriptions, and database roles as dedicated CRDs, and managed
-      roles within the Cluster spec. These are reconciled continuously to match the
-      desired state.
+      roles within the Cluster spec. These are reconciled continuously to
+      match the desired state.
 
   - id: CNPG.CP05
     title: Pod Security Hardening
