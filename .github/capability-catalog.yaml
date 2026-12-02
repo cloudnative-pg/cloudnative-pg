@@ -77,7 +77,8 @@ imports:
         remarks: |
           Log Publication: Database log publication via stdout in JSON format.
           No log is stored on volumes. Each component logs on a different channel
-          (e.g. audit logs are on a different channel).
+          (e.g. audit logs are on a different channel). Logs can optionally also
+          be exported over OTLP to an OpenTelemetry Collector.
       - reference-id: CCC.Core.CP11
         remarks: |
           Backup: PostgreSQL continuous online backup support through
@@ -175,6 +176,11 @@ capabilities:
       split-brain. Planned switchovers allow graceful primary transitions
       with minimal downtime. Failover quorum prevents promotion unless
       it is guaranteed that the promoted instance has all committed data.
+      A primary that loses contact with the cluster shuts itself down based
+      on the age of its last primary lease renewal, a switchover to a replica
+      that is missing WAL is held back until the data arrives, and a replica
+      that diverged from the primary's timeline fails its readiness probe so
+      that it leaves the read services and is not promoted.
 
   - id: CNPG.CP02
     title: Admission Webhooks
@@ -248,4 +254,5 @@ capabilities:
     description: |
       The ScheduledBackup CRD provides cron-based backup scheduling,
       supporting object store backups via CNPG-I plugins or the
-      built-in barman-cloud integration, and volume snapshot backups.
+      deprecated built-in barman-cloud integration (removed in 1.32.0), and
+      volume snapshot backups.
