@@ -133,7 +133,7 @@ the operator-generated rules are disabled.
       requiredDuringSchedulingIgnoredDuringExecution:
       - labelSelector:
           matchExpressions:
-          - key: postgresql
+          - key: cnpg.io/cluster
             operator: Exists
             values: []
         topologyKey: "kubernetes.io/hostname"
