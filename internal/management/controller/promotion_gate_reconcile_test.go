@@ -105,8 +105,6 @@ var _ = Describe("promoteAfterGate", func() {
 			Build()
 	})
 
-	// The Cluster is read before waiting for the primary lease and for the WAL
-	// receiver. A switchover canceled in the meantime must not promote this pod.
 	It("does not promote when the switchover was canceled while it waited", func(ctx SpecContext) {
 		// What `kubectl cnpg promote --force` writes to cancel the switchover
 		r.waitWalReceiverDown = func(ctx context.Context) error {

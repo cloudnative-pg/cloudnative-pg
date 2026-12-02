@@ -1375,24 +1375,16 @@ func (r *InstanceReconciler) reconcilePrimary(ctx context.Context, cluster *apiv
 		cluster.Status.CurrentPrimary = r.instance.GetPodName()
 		cluster.Status.CurrentPrimaryTimestamp = pgTime.GetCurrentTimestamp()
 
-		// The patch carries the resource version, so it is refused when the
-		// Cluster changed after this reconciliation read it, as it does when
-		// the switchover is canceled while this instance is promoting. The
-		// next reconciliation reads the Cluster again: if this instance is
-		// still the target it reports itself, otherwise reconcileOldPrimary
-		// shuts it down.
+		// The resource version makes the patch fail if the Cluster changed since
+		// it was read, for example when the switchover was canceled while this
+		// instance promoted. The next reconciliation reads it again: a target
+		// reports itself, any other instance is shut down by reconcileOldPrimary.
 		if err := r.client.Status().Patch(
 			ctx, cluster, client.MergeFromWithOptions(oldCluster, client.MergeFromWithOptimisticLock{}),
 		); err != nil {
 			if apierrors.IsConflict(err) {
-				// The Cluster changes while a switchover is in progress, so
-				// this is expected
-				contextLogger.Info(
-					"Conflict error while setting myself as the current primary",
-					"attemptedCurrentPrimary", cluster.Status.CurrentPrimary,
-					"attemptedCurrentPrimaryTimestamp", cluster.Status.CurrentPrimaryTimestamp,
-					"readTargetPrimary", cluster.Status.TargetPrimary,
-				)
+				// Expected during a switchover: the Cluster changes meanwhile
+				contextLogger.Info("Conflict while setting myself as the current primary, retrying")
 				return reconcile.Result{RequeueAfter: time.Second}, nil
 			}
 			return reconcile.Result{}, err
@@ -1438,9 +1430,9 @@ func (r *InstanceReconciler) handlePromotion(ctx context.Context, cluster *apiv1
 		}
 	}
 
-	// The Cluster was read before waiting for the primary lease and for the
-	// WAL receiver. A switchover canceled in the meantime must not promote
-	// this instance: once promoted, it can only be shut down.
+	// A switchover may have been canceled during the waits above. A promoted
+	// instance can only be shut down. A cancel after this check is caught by
+	// the patch in reconcilePrimary.
 	latestCluster, err := r.GetCluster(ctx)
 	if err != nil {
 		return fmt.Errorf("while reading the Cluster before promoting: %w", err)

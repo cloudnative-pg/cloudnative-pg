@@ -351,7 +351,7 @@ var _ = Describe("reconcilePrimary", func() {
 
 		By("reconciling again, with the Cluster read after the cancel")
 		// The lifecycle manager receives the shutdown request and, once
-		// PostgreSQL is down, the context of the reconciliation is cancelled
+		// PostgreSQL is down, the context of the reconciliation is canceled
 		reconcileCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		requested := make(chan postgres.InstanceCommand, 1)
