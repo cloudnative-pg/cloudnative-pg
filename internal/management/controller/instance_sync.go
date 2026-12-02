@@ -333,11 +333,11 @@ func (r *InstanceReconciler) ensureSyncStandbysEffective(ctx context.Context) (b
 	}
 
 	if r.checkpointRequestedAtLSN != "" {
-		started, err := r.instance.HasCheckpointStartedAtOrAfter(ctx, r.checkpointRequestedAtLSN)
+		completed, err := r.instance.HasCheckpointCompletedWithRedoAtOrAfter(ctx, r.checkpointRequestedAtLSN)
 		if err != nil {
 			return false, err
 		}
-		if !started {
+		if !completed {
 			return false, nil
 		}
 

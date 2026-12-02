@@ -118,23 +118,26 @@ func (instance *Instance) RequestCheckpoint(ctx context.Context) error {
 	return requestCheckpoint(ctx, db)
 }
 
-// HasCheckpointStartedAtOrAfter returns true if the last completed checkpoint
-// started at or after the passed LSN, that is a position of the WAL insert
-// pointer read before requesting a checkpoint. The redo location is used
-// because it is where a checkpoint starts: the checkpoint that was already
-// running when the request was made started before it, and it doesn't count.
-// Before PostgreSQL 17 it can count, when no WAL was written since it
+// HasCheckpointCompletedWithRedoAtOrAfter returns true if the last completed
+// checkpoint has its redo location at or after the passed LSN, that is a
+// position of the WAL insert pointer read before requesting a checkpoint.
+// The redo location is where a checkpoint starts: the checkpoint that was
+// already running when the request was made started before it, and it doesn't
+// count. Before PostgreSQL 17 it can count, when no WAL was written since it
 // started: see the limits listed by the caller of this function.
-func (instance *Instance) HasCheckpointStartedAtOrAfter(ctx context.Context, lsn string) (bool, error) {
+func (instance *Instance) HasCheckpointCompletedWithRedoAtOrAfter(
+	ctx context.Context,
+	lsn string,
+) (bool, error) {
 	db, err := instance.GetSuperUserDB()
 	if err != nil {
 		return false, err
 	}
 
-	return hasCheckpointStartedAtOrAfter(ctx, db, lsn)
+	return hasCheckpointCompletedWithRedoAtOrAfter(ctx, db, lsn)
 }
 
-func hasCheckpointStartedAtOrAfter(ctx context.Context, db *sql.DB, lsn string) (bool, error) {
+func hasCheckpointCompletedWithRedoAtOrAfter(ctx context.Context, db *sql.DB, lsn string) (bool, error) {
 	var result bool
 	if err := db.QueryRowContext(
 		ctx,

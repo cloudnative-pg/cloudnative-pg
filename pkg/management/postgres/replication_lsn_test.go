@@ -114,31 +114,31 @@ var _ = Describe("replication LSN helpers", func() {
 		})
 	})
 
-	Describe("hasCheckpointStartedAtOrAfter", func() {
+	Describe("hasCheckpointCompletedWithRedoAtOrAfter", func() {
 		It("returns the comparison made by the database", func(ctx context.Context) {
 			mock.ExpectQuery("FROM pg_catalog.pg_control_checkpoint").
 				WithArgs("0/5000060").
-				WillReturnRows(sqlmock.NewRows([]string{"started"}).AddRow(true))
+				WillReturnRows(sqlmock.NewRows([]string{"completed"}).AddRow(true))
 
-			started, err := hasCheckpointStartedAtOrAfter(ctx, db, "0/5000060")
+			completed, err := hasCheckpointCompletedWithRedoAtOrAfter(ctx, db, "0/5000060")
 			Expect(err).ToNot(HaveOccurred())
-			Expect(started).To(BeTrue())
+			Expect(completed).To(BeTrue())
 		})
 
 		It("returns false when the last checkpoint is older", func(ctx context.Context) {
 			mock.ExpectQuery("FROM pg_catalog.pg_control_checkpoint").
 				WithArgs("0/5000060").
-				WillReturnRows(sqlmock.NewRows([]string{"started"}).AddRow(false))
+				WillReturnRows(sqlmock.NewRows([]string{"completed"}).AddRow(false))
 
-			started, err := hasCheckpointStartedAtOrAfter(ctx, db, "0/5000060")
+			completed, err := hasCheckpointCompletedWithRedoAtOrAfter(ctx, db, "0/5000060")
 			Expect(err).ToNot(HaveOccurred())
-			Expect(started).To(BeFalse())
+			Expect(completed).To(BeFalse())
 		})
 
 		It("wraps the query errors", func(ctx context.Context) {
 			mock.ExpectQuery("FROM pg_catalog.pg_control_checkpoint").WillReturnError(errors.New("boom"))
 
-			_, err := hasCheckpointStartedAtOrAfter(ctx, db, "0/5000060")
+			_, err := hasCheckpointCompletedWithRedoAtOrAfter(ctx, db, "0/5000060")
 			Expect(err).To(MatchError(ContainSubstring("boom")))
 		})
 	})
