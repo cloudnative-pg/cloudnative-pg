@@ -30,9 +30,10 @@ import (
 // GetCurrentWALInsertLSN returns the current WAL insert position of the
 // primary instance.
 //
-// The insert position is used (instead of the write position) because it is
-// never lower than the commit record of any transaction that has already
-// started to commit, even if that record has not been written yet.
+// The insert position is never lower than a commit record already inserted in
+// the WAL, flushed or not. The standby check caps it to the flush position,
+// which covers only the flushed ones: see CountStandbysFlushedAtLeast before
+// changing either side.
 func (instance *Instance) GetCurrentWALInsertLSN(ctx context.Context) (string, error) {
 	db, err := instance.GetSuperUserDB()
 	if err != nil {
@@ -48,10 +49,14 @@ func (instance *Instance) GetCurrentWALInsertLSN(ctx context.Context) (string, e
 // lower.
 //
 // The cap matters when the last WAL record ends exactly on a page boundary:
-// the insert position is then after the header of the next page, a position
-// that a standby reaches only when more WAL is written. Every transaction
-// acknowledged before the LSN was read is flushed on the primary, so the
-// standbys don't need to go beyond its flush position.
+// the insert position is then after the header of the next page, and a
+// standby reaches it only when more WAL is written, which may never happen on
+// an idle cluster.
+//
+// The cap is safe. A backend checks if it must wait for the standbys only
+// after it flushed its commit record. The ones that skipped the wait did so
+// before the LSN was read, so their records are below the flush position of
+// the primary. The others wait for the standbys.
 func (instance *Instance) CountStandbysFlushedAtLeast(
 	ctx context.Context,
 	standbyNames []string,
@@ -94,6 +99,8 @@ func countStandbysFlushedAtLeast(
 	// standby whose application name differs from the listed one only by
 	// case. The C collation keeps the comparison independent of the locale
 	// of the database, where lower() can map a letter to a different one.
+	// Only streaming standbys count (and stopping ones, at shutdown):
+	// PostgreSQL does not use the others for synchronous replication.
 	var count int
 	if err := db.QueryRowContext(
 		ctx,

@@ -59,7 +59,9 @@ const failoverQuorumRequeueDelay = time.Second
 // failoverQuorumCheckpointTimeout is how long a reconciliation loop waits for
 // the checkpoint requested to make the synchronous standbys effective. The
 // checkpoint is not interrupted when the timeout expires: it is waited for in
-// the following loops, without requesting it again.
+// the following loops, without requesting it again. The checkpoint can take
+// tens of seconds and the loop does nothing else while it waits, so the value
+// is a compromise, not a measured one.
 const failoverQuorumCheckpointTimeout = 15 * time.Second
 
 // updateFailoverQuorumObject keeps the FailoverQuorum object in line with the
@@ -67,67 +69,48 @@ const failoverQuorumCheckpointTimeout = 15 * time.Second
 // the primary, at every reconciliation loop, after the configuration has been
 // loaded.
 //
-// # The invariant
-//
 // A published status lists some standbys and a number k. It tells the operator
-// that every transaction acknowledged to a client is present on at least k of
-// the listed standbys, and the operator relies on it to decide that a failover
-// can't lose acknowledged transactions. An empty status promises nothing, and
-// the operator refuses any failover.
+// that every acknowledged transaction is on at least k of the listed standbys,
+// so a failover can't lose it. An empty status promises nothing, and the
+// operator refuses any failover.
 //
-// # The protocol
+// The status is published only after these steps:
 //
-// The status is not published as soon as the configuration changes, but only
-// after these steps:
-//
-//  1. Reset. The object is emptied before the configuration is reloaded,
-//     because while the new configuration is being applied we can't tell
-//     which standbys the transactions wait for. This is done by the
-//     reconciliation loop right before the reload. It is emptied again when
-//     a change is detected and we start waiting (captureFailoverQuorum), to
-//     not leave a status that refers to the previous configuration.
-//  2. Reload. PostgreSQL loads the new configuration, and the reconciliation
-//     loop waits for that to happen.
-//  3. Checkpoint. Loading the configuration is not enough to make committing
-//     backends wait for the standbys (see ensureSyncStandbysEffective), so a
-//     checkpoint is requested to make sure they do. This is skipped when we
-//     already know it is the case (syncStandbysEffective), and the request is
-//     made once, even if the checkpoint takes long (checkpointRequestedAtLSN).
-//  4. Align. The current WAL insert position is read, and we wait until at
-//     least NumSync of the listed standbys have flushed it. Not all of them:
-//     k is what the invariant needs. While waiting, the object stays empty
-//     and the caller is asked to run another loop.
+//  1. Reset. Reconcile empties the object (resetFailoverQuorumObject) before
+//     it reloads the configuration, because while it is being applied we
+//     can't tell which standbys the transactions wait for. It is emptied
+//     again when a change is detected (captureFailoverQuorum), to not leave a
+//     status of the previous configuration.
+//  2. Reload. PostgreSQL loads the new configuration, and the loop waits for
+//     that to happen.
+//  3. Checkpoint. Committing backends may not wait for the standbys yet (see
+//     ensureSyncStandbysEffective), so a checkpoint is requested. It is
+//     skipped when we already know they wait (syncStandbysEffective), and it
+//     is requested once even if it takes long (checkpointRequestedAtLSN).
+//  4. Align. The WAL insert position is read, and we wait until at least
+//     NumSync of the listed standbys have flushed it. Not all of them: k is
+//     enough. While waiting, the object stays empty and the caller is asked
+//     to run another loop.
 //  5. Publish. The status is written.
 //
-// # Why each step exists
+// Steps 1 and 5 bracket the time in which we don't know if the promise holds.
 //
-// Steps 1 and 5 bracket the period in which the invariant is not known to
-// hold. Without them the operator could trust a status describing a
-// configuration that is not in force.
-//
-// Step 4 exists because the transactions acknowledged under the previous
+// Step 4 is needed because the transactions acknowledged under the previous
 // configuration were acknowledged by a different set of standbys. A standby
 // that is catching up, for example with a newly promoted primary, lacks some
-// of them, and promoting it would lose them. Once at least k of the listed
-// standbys have the WAL up to a given position, every transaction committed
-// before it is on at least k of them. The transactions committed after it
-// are on k of them because they wait for the standbys.
+// of them. Once k standbys have the WAL up to a position, every transaction
+// committed before it is on k of them, and the ones committed after it wait
+// for the standbys. Step 4 needs no client writes: on an idle primary the
+// standbys already have the position, or reach it by streaming (the check is
+// capped to the flush position of the primary, see
+// CountStandbysFlushedAtLeast).
 //
-// That last statement is true only when the position is read after step 3.
-// Until the checkpointer has applied the configuration, committing backends
-// return without waiting for the standbys, even if they are listed. The
-// commits that returned that way can be anywhere in the WAL before that
-// moment, and a position read earlier would not cover them. Once the
-// configuration is in force, all the following commits wait, and the
-// position read afterwards covers everything before them.
+// The position must be read after step 3. Before that, commits can return
+// without waiting for the standbys, and they can be anywhere in the WAL before
+// that moment: an earlier position would not cover them.
 //
-// Step 3 exists because backends don't read synchronous_standby_names: they
-// look at a flag in shared memory that only the checkpointer updates, and it
-// can take as long as a checkpoint to do it. ensureSyncStandbysEffective
-// describes the details, including the limits of what we can guarantee.
-//
-// The returned boolean is true when the caller should schedule another
-// reconciliation loop to check again.
+// The returned boolean is true when the caller should run another loop to
+// check again.
 func (r *InstanceReconciler) updateFailoverQuorumObject(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
@@ -258,55 +241,38 @@ func (r *InstanceReconciler) captureFailoverQuorum(
 // synchronous standbys, committing backends really wait for them. It returns
 // false when this is not guaranteed yet and the caller should retry.
 //
-// # Why a checkpoint is needed
-//
 // Committing backends don't read synchronous_standby_names. SyncRepWaitForLSN
 // returns immediately when the sync_standbys_status flag in shared memory has
 // SYNC_STANDBY_INIT set and SYNC_STANDBY_DEFINED unset, whatever the setting
-// says.
-//
-// Only the checkpointer updates that flag, in UpdateSharedMemoryConfig, which
-// calls SyncRepUpdateSyncStandbysDefined. It does so when it starts, in
-// ProcessCheckpointerInterrupts after each checkpoint, and in
-// CheckpointWriteDelay, but there only if the checkpoint is neither fast nor
-// behind schedule.
-//
-// A reload reaches the checkpointer through the postmaster:
-// process_pm_reload_request loads the configuration in the postmaster and then
-// forwards SIGHUP to its children with SignalChildren. The handler in the
-// checkpointer only sets ConfigReloadPending.
-//
-// An idle checkpointer, or one running a paced checkpoint that is on
-// schedule, applies the reload promptly. A checkpoint that is behind schedule
-// or fast doesn't until it ends, which was measured at 51 seconds in the
-// discussion below. During that time commits return without waiting for the
-// standbys, even if they are listed.
-//
+// says. Only the checkpointer updates the flag (UpdateSharedMemoryConfig,
+// SyncRepUpdateSyncStandbysDefined): when it starts, after each checkpoint
+// (ProcessCheckpointerInterrupts) and during one (CheckpointWriteDelay), but
+// there only if the checkpoint is neither fast nor behind schedule. So a fast
+// checkpoint, or one behind schedule, applies a pending reload only when it
+// ends, which can take as long as a checkpoint. Until then commits return
+// without waiting for the standbys, even if they are listed.
 // Walsenders are not affected: they reload on their own
-// (WalSndHandleConfigReload and SyncRepInitConfig) and decide which standbys
-// count with their own copy of the setting. The flag is the only part that
-// depends on the checkpointer. See the "sync_standbys_defined and
-// pg_stat_replication" thread on pgsql-hackers (October 2025):
+// (WalSndHandleConfigReload, SyncRepInitConfig) and decide which standbys
+// count from their own copy of the setting. The flag is the only part that
+// depends on the checkpointer. See the
+// "sync_standbys_defined and pg_stat_replication" thread on pgsql-hackers
+// (October 2025):
 // https://www.postgresql.org/message-id/CANwKhkMTkckNSoz0kUYFvaMDA_6g2uuABcvhoowu64e9e%2Bop%3DA%40mail.gmail.com
 //
-// # What we do
-//
 // There is no way to observe the flag, so we request a checkpoint. It is
-// fast, and it completes only after a checkpoint that started after the
-// request. The checkpointer applies a pending reload before starting a
-// checkpoint, so when it completes the flag is in force.
-//
-// The flag stays set for the whole PostgreSQL run, until synchronous
+// fast, and the checkpointer applies a pending reload before starting one, so
+// when it completes the flag is in force. The command returns only after a
+// checkpoint that started after the request. The flag stays set until synchronous
 // replication is disabled, so the checkpoint is requested only when we don't
-// know that it is. A restarted postmaster starts from the configuration on
-// disk, and the checkpointer applies it when it starts, with no reload
-// pending.
+// know the flag is set. After a PostgreSQL restart the checkpointer applies the
+// configuration on disk when it starts, with no reload pending. What we know
+// is kept in memory: after an instance manager restart the checkpoint is
+// requested again.
 //
-// The checkpoint can take long, and requesting it again while the requested
-// one is running makes PostgreSQL run yet another checkpoint. So it is
-// requested once: if the request times out, the next loops check if a
-// checkpoint started after it was requested has completed, looking at the
-// redo location of the last checkpoint.
+// Requesting a checkpoint while another one runs makes PostgreSQL run yet
+// another. So it is requested once: after a timeout, the next loops check if a
+// checkpoint that started after the request has completed, looking at the redo
+// location of the last checkpoint.
 //
 // # Limits
 //
@@ -314,6 +280,10 @@ func (r *InstanceReconciler) captureFailoverQuorum(
 //     requested, because the postmaster forwards it asynchronously. We wait
 //     for the new configuration to be loaded before requesting the checkpoint,
 //     which makes this very unlikely, but it is not excluded.
+//   - Walsenders reload asynchronously too: one could use the previous
+//     configuration for a few milliseconds after the reload. When a checkpoint
+//     is requested, the position is read after it and covers this window.
+//     When the checkpoint is skipped, nothing does.
 //   - If the request fails with an error other than the timeout, we can't
 //     know whether it was received. It is made again, and PostgreSQL may run
 //     an extra checkpoint.
@@ -397,6 +367,8 @@ func (r *InstanceReconciler) getDesiredFailoverQuorumStatus(
 	}
 
 	desired.Method = metadata.Method
+	// A new primary changes this field, which makes the status differ from
+	// the published one and starts the protocol after a promotion.
 	desired.Primary = r.instance.GetPodName()
 	desired.StandbyNumber = metadata.NumSync
 
@@ -459,9 +431,8 @@ type pendingFailoverQuorum struct {
 
 	// lsn is the WAL insert position of the primary, taken after the
 	// configuration backing `desired` became effective (see
-	// ensureSyncStandbysEffective). Every transaction
-	// acknowledged under a previous configuration has its commit record
-	// before this position.
+	// ensureSyncStandbysEffective). Every transaction acknowledged under a
+	// previous configuration has its commit record before it.
 	lsn string
 }
 
@@ -475,8 +446,8 @@ const (
 
 	// failoverQuorumActionCapture means that a change has just been detected
 	// (or the desired status changed while waiting): the caller must reset
-	// the published status, record the current WAL insert LSN as the new
-	// pending state and evaluate the decision again.
+	// the published status, record the WAL insert LSN as the new pending
+	// state once the standbys are effective, and evaluate the decision again.
 	failoverQuorumActionCapture
 
 	// failoverQuorumActionWait means that not enough standbys reached the
@@ -492,13 +463,9 @@ const (
 // decideFailoverQuorumAction decides what to do with the FailoverQuorum
 // status given the desired and the published ones.
 //
-// Publishing a status listing a set S of standbys with a number k tells the
-// operator that every acknowledged transaction is present on at least k
-// members of S. That holds for the transactions committed after the new
-// synchronous replication configuration became effective, but the ones
-// acknowledged before it were acknowledged by a different set of standbys.
-// The status is thus published only when at least k members of S have flushed
-// the WAL up to the position taken when the change was detected.
+// The status is published only when at least k of the desired standbys have
+// flushed the WAL up to the pending position, taken once the new configuration
+// is in force (see updateFailoverQuorumObject).
 //
 // The `aligned` parameter is the number of members of `desired.StandbyNames`
 // that have flushed `pending.lsn`. It is ignored when there is no pending

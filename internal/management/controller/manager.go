@@ -90,7 +90,10 @@ type InstanceReconciler struct {
 	// syncStandbysEffective is true when we know that backends wait for the
 	// synchronous standbys. It is reset when synchronous replication is
 	// disabled or when this instance doesn't manage the FailoverQuorum object.
-	// Written and read only by Reconcile.
+	// Written and read only by Reconcile. It is cleared only when a loop sees
+	// synchronous replication disabled: a reload that updateFailoverQuorumObject
+	// does not see, for example because Reconcile fails after it, can disable
+	// synchronous replication unnoticed.
 	syncStandbysEffective bool
 
 	// checkpointRequestedAtLSN is the WAL insert LSN read right before

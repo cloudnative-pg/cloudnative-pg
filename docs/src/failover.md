@@ -511,23 +511,27 @@ checks. It is used to track the latest known configuration of the synchronous
 replication.
 
 :::info[Important]
-    Users should not modify the `FailoverQuorum` resource directly. During
-    PostgreSQL configuration changes, when it is not possible to determine the
-    configuration, the `FailoverQuorum` resource will be reset, preventing any
-    failover until the new configuration is applied.
+    Users should not modify the `FailoverQuorum` resource directly.
 
-    Even after the new configuration is applied, the primary lists the
-    synchronous replicas in the `FailoverQuorum` resource only when at least
-    as many of them as the configured synchronous number have received and
-    flushed all the WAL generated up to that point. Until then, for example
-    while the replicas are catching up with a newly promoted primary, the
-    resource stays empty and no failover is allowed.
+    The primary empties the resource before it reloads the PostgreSQL
+    configuration, and after a promotion, because it cannot tell which
+    replicas the transactions wait for. No failover is allowed while the
+    resource is empty. The primary fills it again in this order:
 
-    PostgreSQL may apply a change to the synchronous replication
-    configuration to committing transactions only after the checkpoint in
-    progress ends. When this can happen, the primary requests a checkpoint
-    before listing the replicas, to make sure the transactions it
-    acknowledges wait for them.
+    1. It reloads the configuration, if it changed.
+    2. It requests a checkpoint, unless it already did so since synchronous
+       replication was enabled. PostgreSQL may apply the new configuration
+       to committing transactions only when the checkpoint in progress
+       ends. Before that, a transaction can be acknowledged without waiting
+       for the replicas.
+    3. It reads its current WAL position.
+    4. Every second, it checks how many of the synchronous replicas have
+       flushed that position, for example while they catch up with a newly
+       promoted primary. When there are at least as many as the configured
+       synchronous number, it lists them in the resource.
+
+    The wait does not need write traffic: on an idle cluster the replicas
+    already have that position.
 :::
 
 The `FailoverQuorum` resource works in conjunction with PostgreSQL synchronous
