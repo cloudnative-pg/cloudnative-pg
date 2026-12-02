@@ -285,7 +285,7 @@ var _ = Describe("decidePromotion", func() {
 			decision := failover(position(utils.PgDataStateShutDown, "0/8000000", 2), replica("0/7FFFF00", 2))
 			Expect(decision.Details).To(ContainElements("possiblyMissingBytes", uint64(0x100)))
 			Expect(decision.Message).To(ContainSubstring("stopped cleanly"))
-			Expect(decision.Message).ToNot(ContainSubstring("did not stop cleanly"))
+			Expect(decision.Message).ToNot(ContainSubstring("did not publish a final position"))
 		})
 	})
 })

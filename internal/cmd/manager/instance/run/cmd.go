@@ -479,6 +479,16 @@ func runSubCommand( //nolint: gocyclo,gocognit
 		return makeUnretryableError(err)
 	}
 
+	// PostgreSQL is down: publish its final position with the release of the
+	// primary lease before anything else. A replica that takes over the lease
+	// once it expires cannot tell this primary stopped cleanly if the final
+	// position is not there, so nothing slow, as the probe of the WAL disk
+	// space below, must stand in the way. The deferred Release is a no-op after
+	// this one, and it still covers the early returns.
+	if releaseErr := leaseRunnable.Release(context.Background()); releaseErr != nil {
+		contextLogger.Error(releaseErr, "failed to release primary lease")
+	}
+
 	contextLogger.Info("Checking for free disk space for WALs after PostgreSQL finished")
 	hasDiskSpaceForWals, err := instance.CheckHasDiskSpaceForWAL(ctx)
 	if err != nil {
