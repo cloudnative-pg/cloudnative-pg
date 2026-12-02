@@ -83,9 +83,10 @@ func Promote(ctx context.Context, cli client.Client,
 		return fmt.Errorf("new primary node %s not found in namespace %s: %w", serverName, namespace, err)
 	}
 
-	// A switchover stops the current primary as soon as the target changes.
-	// A target that is not ready cannot take its place: a former primary
-	// that has not rejoined yet waits for the primary that was just stopped.
+	// A switchover stops the current primary as soon as the target changes,
+	// so the target must be able to take over right away. An instance that is
+	// not ready (still starting, not yet replicating, or a former primary that
+	// has not rejoined) cannot, and the cluster would be left without a primary.
 	if currentPrimary == targetPrimary && !utils.IsPodReady(pod) {
 		return fmt.Errorf("%s is not ready and cannot be promoted", serverName)
 	}
