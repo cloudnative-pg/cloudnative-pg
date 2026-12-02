@@ -66,7 +66,10 @@ type PrimaryLeaseAcquirer interface {
 // the one of this PostgreSQL instance. Also, the configuration in the
 // ConfigMap is applied when needed.
 type InstanceReconciler struct {
-	client        ctrl.Client
+	client ctrl.Client
+	// apiReader reads without the cache, for decisions that a stale cache
+	// must not take. Nil means client.
+	apiReader     ctrl.Reader
 	instance      *postgres.Instance
 	runningImages *stringset.Data
 
@@ -145,6 +148,19 @@ func NewInstanceReconciler(
 		admission:             admission,
 		recorder:              recorder,
 	}
+}
+
+// SetAPIReader sets a reader without the cache, for the checks before a fence is lifted
+func (r *InstanceReconciler) SetAPIReader(reader ctrl.Reader) {
+	r.apiReader = reader
+}
+
+// uncachedReader returns the reader without the cache, or the client
+func (r *InstanceReconciler) uncachedReader() ctrl.Reader {
+	if r.apiReader != nil {
+		return r.apiReader
+	}
+	return r.client
 }
 
 // GetInitializedCondition returns the condition that can be checked in order to

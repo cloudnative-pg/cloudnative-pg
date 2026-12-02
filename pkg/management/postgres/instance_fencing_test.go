@@ -201,7 +201,7 @@ var _ = Describe("lifting the fence of an instance", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		done := make(chan error, 1)
-		go func() { done <- NewInstance().RequestAndWaitFencingOff(ctx, time.Second) }()
+		go func() { done <- NewInstance().RequestAndWaitFencingOff(ctx, time.Second, nil) }()
 		Eventually(done, 5*time.Second).Should(Receive(HaveOccurred()))
 	})
 
