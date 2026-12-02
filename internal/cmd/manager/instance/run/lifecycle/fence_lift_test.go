@@ -88,11 +88,14 @@ wait_for() {
 
 	// start runs Start for the former primary cluster-1, while cluster-2 is
 	// the target primary
-	start := func(ctx context.Context) {
+	start := func(ctx context.Context, holdAt ...string) {
 		bin := GinkgoT().TempDir()
 		events = GinkgoT().TempDir()
 		pgData := filepath.Join(GinkgoT().TempDir(), "pgdata")
 		Expect(os.MkdirAll(filepath.Join(pgData, "pg_wal", "archive_status"), 0o700)).To(Succeed())
+		if len(holdAt) > 0 {
+			Expect(os.WriteFile(filepath.Join(events, "hold-at"), []byte(holdAt[0]), 0o600)).To(Succeed())
+		}
 		writeScript(bin, "pg_controldata", waitFor+`
 while ! mkdir "$LIFECYCLE_EVENTS/ctl-lock" 2>/dev/null; do sleep 0.01; done
 echo >> "$LIFECYCLE_EVENTS/ctl-calls"
@@ -155,18 +158,58 @@ rm -f "$LIFECYCLE_EVENTS/pid"
 		})
 	}
 
+	// startHeld starts with the first pg_controldata call, the free space
+	// check of the start, held until "release" exists
+	startHeld := func(ctx context.Context) {
+		start(ctx, "1")
+	}
+
 	// fence stops PostgreSQL with a fence, lift lifts the fence
 	fence := func() {
 		Eventually(lines("starts"), 10*time.Second).Should(Equal(1))
-		instance.RequestFencingOn()
+		instance.RequestFencingOn(context.Background())
 		Eventually(exists("exit"), 10*time.Second).Should(BeTrue())
 	}
 	lift := func(ctx context.Context) {
 		go func() {
 			defer close(lifted)
-			_ = instance.RequestAndWaitFencingOff(ctx, 2*time.Second)
+			_ = instance.RequestAndWaitFencingOff(ctx, 2*time.Second, nil)
 		}()
 	}
+
+	// pendingStart fences the instance while its first start waits in the
+	// free space check, and then lifts the fence
+	pendingStart := func(ctx context.Context) {
+		Eventually(exists("held"), 10*time.Second).Should(BeTrue())
+		Expect(instance.RequestFencingOn(ctx)).To(BeTrue())
+		Eventually(instance.IsFenced, 10*time.Second).Should(BeTrue())
+		lift(ctx)
+	}
+
+	It("keeps the fence and exits when the fence is lifted during a pending start", func(ctx SpecContext) {
+		startHeld(ctx)
+		pendingStart(ctx)
+		// The exit waits for the start, which goes on now and must not start
+		// the postmaster
+		Consistently(returned, 6*time.Second).ShouldNot(Receive())
+		touch("release")
+
+		Eventually(returned, 15*time.Second).Should(Receive(BeNil()))
+		Expect(lines("starts")()).To(Equal(0))
+	})
+
+	It("does not exit when the fence is set again during the pending start", func(ctx SpecContext) {
+		startHeld(ctx)
+		pendingStart(ctx)
+		Consistently(returned, 6*time.Second).ShouldNot(Receive())
+		// The reconciler sees the fence again: the lift is revoked
+		instance.ObserveFence()
+		touch("release")
+
+		Consistently(returned, 5*time.Second).ShouldNot(Receive())
+		Expect(lines("starts")()).To(Equal(0))
+		Expect(instance.IsFenced()).To(BeTrue())
+	})
 
 	It("exits instead of starting the former primary again", func(ctx SpecContext) {
 		start(ctx)
