@@ -86,8 +86,8 @@ activities:
   endpoints, and any removed or deprecated feature (for example, the native
   Barman Cloud support). Run `make validate-gemara` and send the changes in a
   PR against `main`, to be approved by the maintainers. For a patch release,
-  update the catalogs only if one of the changes being released alters what
-  they state, and make sure the PR is backported to the release branches.
+  update the catalogs on the release branch only if one of the changes being
+  released alters what they state.
 
 - **Documentation on website:** Remember that after the release, you will
   need to update the documentation in the

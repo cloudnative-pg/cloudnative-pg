@@ -59,13 +59,15 @@ imports:
           the end user. CloudNativePG also supports mTLS authentication via
           certificates, which must be protected by the end user. Users are
           responsible for managing `pg_hba` rules and protecting credentials.
-          New clusters and new databases are closed by default: `CONNECT` is
-          revoked from `PUBLIC` on the `postgres` and `template1` databases, on the
-          application database of a cluster bootstrapped with `initdb`, and on
-          every database created from a Database resource, so other roles must
-          own the database or be granted `CONNECT`. Existing databases are not
-          changed, and these grants are not re-applied, so users remain
-          responsible for reviewing database-level `CONNECT` privileges.
+          Clusters bootstrapped with `initdb` or import are closed by default:
+          `CONNECT` is revoked from `PUBLIC` on `template1`, on `postgres`
+          (unless `allowPublicConnectToPostgres` is true) and on the
+          application database. The same applies to every database created
+          from a Database resource, so other roles must own the database or be
+          granted `CONNECT`. Clusters created by recovery or pg_basebackup keep
+          the privileges of the source. Existing databases are not changed and
+          the grants are not re-applied, so users remain responsible for
+          reviewing database-level `CONNECT` privileges.
       - reference-id: CCC.Core.TH02
         remarks: |
           Data is Intercepted in Transit: TLS is forced on as a fixed
@@ -97,9 +99,9 @@ imports:
           to arbitrary PostgreSQL endpoints. WAL archiving sends data to
           object stores configured via CNPG-I plugins or the deprecated
           built-in barman-cloud integration (.spec.backup), removed in 1.32.0.
-          Users are responsible
-          for verifying that replication targets, object store destinations,
-          and external cluster endpoints are trusted and properly secured.
+          Users are responsible for verifying that replication targets, object
+          store destinations, and external cluster endpoints are trusted and
+          properly secured.
       - reference-id: CCC.Core.TH05
         remarks: |
           Interference with Replication Processes: streaming replication is
@@ -109,8 +111,9 @@ imports:
           is a fixed operator-controlled parameter that cannot be overridden
           by users. WAL archiving is handled via CNPG-I plugins (the
           in-tree Barman Cloud code is deprecated, 1.31 is the last minor
-          release that includes it, and it is removed in 1.32.0), which manage TLS and credentials stored in
-          Kubernetes secrets. Plugins may implement different backup and
+          release that includes it, and it is removed in 1.32.0), which
+          manage TLS and credentials stored in Kubernetes secrets. Plugins
+          may implement different backup and
           archiving strategies. The operator detects replication lag and
           failures via continuous monitoring and pod readiness probes,
           triggering automatic failover when the primary
@@ -127,12 +130,16 @@ imports:
           priority-based) achieves RPO=0 when enabled. Failover quorum
           prevents promotion unless it is guaranteed that the promoted
           instance has all committed data. The operator uses two-phase failover
-          with fencing to prevent split-brain. A primary lease makes an
-          isolated primary shut itself down within seconds, a switchover to a
-          replica that is missing data is held back, and a replica that
-          diverged from the new timeline is taken out of service. The operator
-          uses pg_rewind to realign demoted primaries with the new timeline (pg_rewind can fail, in
-          which case a full re-clone is needed; pg_rewind requires
+          with fencing to prevent split-brain. The primary isolation check
+          (enabled by default, not for single-instance clusters) stops a
+          primary that cannot renew its lease and cannot reach a peer, after
+          the lease renew deadline (10 seconds by default). A planned
+          switchover to a replica that is missing data is held back until the
+          data arrives; failovers are not. A replica that diverged from the
+          new timeline fails its readiness probe and is fenced (in replica
+          clusters it only fails readiness). The operator uses pg_rewind to
+          realign demoted primaries with the new timeline (pg_rewind can
+          fail, in which case a full re-clone is needed; pg_rewind requires
           wal_log_hints, which is enabled by default but can be overridden
           by users, breaking this recovery path). A primary Pod Disruption
           Budget is always created; a replica PDB is only created for clusters
@@ -153,11 +160,11 @@ imports:
           instance manager, operator) are streamed directly to stdout in JSON
           format with no intermediate spool on any volume; they can also be
           pushed over OTLP to an OpenTelemetry Collector when the
-          `OTEL_EXPORTER_OTLP_ENDPOINT` variable is set, and the standard output
-          is unchanged. The operator
-          suppresses password logging during credential operations (CREATE/ALTER
-          ROLE). No built-in log integrity mechanisms such as checksums or
-          signatures are provided. Users are responsible for deploying log
+          `OTEL_EXPORTER_OTLP_ENDPOINT` variable is set, and the standard
+          output is unchanged. The operator suppresses password logging
+          during credential operations (CREATE/ALTER ROLE). No built-in log
+          integrity mechanisms such as checksums or signatures are provided.
+          Users are responsible for deploying log
           aggregation with tamper-evident storage, encrypting logs in transit
           and at rest (including TLS and authentication headers on the OTLP
           connection), and controlling access via Kubernetes RBAC on the
@@ -182,8 +189,9 @@ imports:
           operator, and logs exported over OTLP carry the same content to the
           collector, whose access control and storage are outside the
           operator's control, as are any OTLP authentication headers set in
-          the environment of the operator or of the Cluster. Separate log channels exist for PostgreSQL, PGAudit, WAL
-          archiving, and instance management, all emitted as JSON to stdout.
+          the environment of the operator or of the Cluster. Separate log
+          channels exist for PostgreSQL, PGAudit, WAL archiving, and instance
+          management, all emitted as JSON to stdout.
           Users are responsible for restricting pods/log RBAC permissions,
           tuning log_statement and pgaudit settings to control what is logged,
           and securing centralized log aggregation backends.

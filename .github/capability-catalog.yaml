@@ -176,11 +176,13 @@ capabilities:
       split-brain. Planned switchovers allow graceful primary transitions
       with minimal downtime. Failover quorum prevents promotion unless
       it is guaranteed that the promoted instance has all committed data.
-      A primary that loses contact with the cluster shuts itself down based
-      on the age of its last primary lease renewal, a switchover to a replica
-      that is missing WAL is held back until the data arrives, and a replica
-      that diverged from the primary's timeline fails its readiness probe so
-      that it leaves the read services and is not promoted.
+      A primary that cannot renew its lease and cannot reach a peer is
+      stopped by the primary isolation check (enabled by default, not for
+      single-instance clusters). A planned switchover to a replica that is
+      missing WAL is held back until the data arrives; failovers are not. A
+      replica that diverged from the primary's timeline fails its readiness
+      probe, so it leaves the read services, and the operator fences it so it
+      is not promoted.
 
   - id: CNPG.CP02
     title: Admission Webhooks
