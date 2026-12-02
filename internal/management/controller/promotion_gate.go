@@ -311,7 +311,7 @@ func decideAfterFailover(input promotionGateInput, leasePosition *utils.LeasePos
 		"replicaTimeline", input.Replica.Timeline,
 	}
 
-	message := "The previous primary did not publish a final position before the primary lease was taken over, " +
+	message := "The previous primary did not leave a final position on the primary lease, " +
 		"proceeding with the promotion"
 	if leasePosition.State == utils.PgDataStateShutDown {
 		message = "The previous primary stopped cleanly, but a failover is not held back, " +

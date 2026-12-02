@@ -220,6 +220,7 @@ var _ = Describe("decidePromotion", func() {
 				decision := decide(position(state, "0/8000000", 2), replica("0/7FFFF00", 2))
 				Expect(decision.Verdict).To(Equal(promotionProceed))
 				Expect(decision.Level).To(Equal(promotionLogWarning))
+				Expect(decision.Message).To(ContainSubstring("did not leave a final position"))
 				Expect(decision.Details).To(ContainElements(
 					"writer", "cluster-example-2",
 					"state", state,
@@ -285,7 +286,7 @@ var _ = Describe("decidePromotion", func() {
 			decision := failover(position(utils.PgDataStateShutDown, "0/8000000", 2), replica("0/7FFFF00", 2))
 			Expect(decision.Details).To(ContainElements("possiblyMissingBytes", uint64(0x100)))
 			Expect(decision.Message).To(ContainSubstring("stopped cleanly"))
-			Expect(decision.Message).ToNot(ContainSubstring("did not publish a final position"))
+			Expect(decision.Message).ToNot(ContainSubstring("did not leave a final position"))
 		})
 	})
 })

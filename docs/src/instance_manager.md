@@ -460,8 +460,8 @@ PostgreSQL is restarted without deleting the Pod.
 During a switchover, the shutdown procedure slightly differs from the general
 case. The instance manager of the former primary first issues a `CHECKPOINT`,
 then initiates a **fast** shutdown of PostgreSQL before the designated new
-primary is promoted, ensuring that all data are safely available on the new
-primary.
+primary is promoted, so that the data can reach it. See
+[When a switchover can lose data](failover.md#when-a-switchover-can-lose-data).
 
 For this reason, the `.spec.switchoverDelay`, expressed in seconds, controls
 the  time given to the former primary to shut down gracefully and archive all

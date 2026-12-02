@@ -175,8 +175,8 @@ described in [Promotion held back](#promotion-held-back).
 
 #### Promotion held back
 
-During a switchover, the previous primary shuts down cleanly and leaves its
-final position on the lease. The replica that is about to become the primary
+During a switchover, the previous primary normally shuts down cleanly and leaves
+its final position on the lease. The replica that is about to become the primary
 compares its own position with it. If the replica is missing some of that WAL,
 it does not promote yet, so that no transactions are lost. The cluster has no
 primary in the meantime, and the promotion goes ahead as soon as the missing WAL
@@ -207,6 +207,53 @@ new primary is missing stay on the previous timeline and cannot follow it.
 See [Rebuilding a Diverged Replica](failure_modes.md#rebuilding-a-diverged-replica)
 to bring them back.
 :::
+
+#### When a switchover can lose data
+
+The check described above works only when the previous primary leaves its final
+position on the lease (state `shut down`). The replica then knows exactly what
+it must have received before it promotes.
+
+When the final position is missing, the replica cannot check anything. It
+promotes without waiting, as in a failover. If the WAL reached the replica,
+nothing is lost. If some of it exists only on the previous primary, that data is
+lost. This happens, for example, when:
+
+- the shutdown checkpoint does not complete within `.spec.switchoverDelay`, so
+  an immediate shutdown is issued before PostgreSQL reaches the `shut down`
+  state
+- the previous primary does not publish its final position before the new
+  primary takes the lease over, which happens about
+  `.spec.primaryLease.leaseDurationSeconds` (15 seconds by default) after the
+  last lease renewal, for example on very slow storage. The new primary then
+  treats the previous primary as failed
+
+A timeout after the shutdown checkpoint, while the WAL is still being sent or
+archived, does not remove the check. The replica is compared with the final
+position and, if it is behind, the promotion is held back until the missing WAL
+arrives or you act, as described in [Promotion held back](#promotion-held-back).
+
+This case does not raise a `PromotionHeldBack` event. The trace is a warning in
+the log of the instance manager of the new primary, for example:
+
+```text
+The previous primary did not leave a final position on the primary lease, proceeding with the promotion
+```
+
+Removing the `cnpg.io/position` annotation, as described in
+[Promotion held back](#promotion-held-back), also skips the check. It is logged
+at the info level, as "The primary lease has no position of the previous
+primary".
+
+When the positions can be compared, the log line also shows at least how much
+WAL the new primary is missing (`possiblyMissingBytes`). The real amount can be
+larger, and the value can be 0.
+
+The WAL archive is the only source the promotion waits for. Synchronous
+replication reduces the risk, but the promotion does not check it, and the new
+primary is not necessarily the synchronous standby that has the data. The
+[failover quorum](#failover-quorum-quorum-based-failover) applies to failovers
+only, not to a switchover.
 
 ### Tuning the primary lease
 
