@@ -552,8 +552,10 @@ func (r *InstanceReconciler) reconcileFencing(ctx context.Context, cluster *apiv
 		if err := r.uncachedReader().Get(ctx, client.ObjectKeyFromObject(cluster), &current); err != nil ||
 			current.IsInstanceFenced(r.instance.GetPodName()) ||
 			current.Status.TargetPrimary != cluster.Status.TargetPrimary {
-			// The fence stays until a reconcile sees the same Cluster twice
+			// The fence stays until a reconcile sees the same Cluster twice. An
+			// earlier lift that the lifecycle may still handle is revoked too.
 			contextLogger.Info("The Cluster changed before the fence was lifted, keeping the fence", "error", err)
+			r.instance.ObserveFence()
 			return &reconcile.Result{RequeueAfter: time.Second}
 		}
 		timeout := time.Second * time.Duration(cluster.GetMaxStartDelay())
