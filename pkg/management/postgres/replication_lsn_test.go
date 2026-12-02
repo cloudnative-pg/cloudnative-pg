@@ -91,6 +91,16 @@ var _ = Describe("replication LSN helpers", func() {
 			Expect(count).To(Equal(1))
 		})
 
+		It("caps the LSN to compare with the flush position of the primary", func(ctx context.Context) {
+			mock.ExpectQuery(`flush_lsn >= LEAST\(\$2::pg_catalog.pg_lsn, pg_catalog.pg_current_wal_flush_lsn\(\)\)`).
+				WithArgs(sqlmock.AnyArg(), "0/5000060").
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+			count, err := countStandbysFlushedAtLeast(ctx, db, []string{"c-2"}, "0/5000060")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(count).To(Equal(1))
+		})
+
 		It("wraps the query errors", func(ctx context.Context) {
 			mock.ExpectQuery("FROM pg_catalog.pg_stat_replication").
 				WillReturnError(errors.New("boom"))

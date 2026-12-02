@@ -44,7 +44,14 @@ func (instance *Instance) GetCurrentWALInsertLSN(ctx context.Context) (string, e
 
 // CountStandbysFlushedAtLeast returns how many of the given standbys are
 // streaming from this primary and have durably flushed the WAL up to the
-// passed LSN (included).
+// passed LSN (included), or up to the primary's own flush position if that is
+// lower.
+//
+// The cap matters when the last WAL record ends exactly on a page boundary:
+// the insert position is then after the header of the next page, a position
+// that a standby reaches only when more WAL is written. Every transaction
+// acknowledged before the LSN was read is flushed on the primary, so the
+// standbys don't need to go beyond its flush position.
 func (instance *Instance) CountStandbysFlushedAtLeast(
 	ctx context.Context,
 	standbyNames []string,
@@ -94,7 +101,7 @@ func countStandbysFlushedAtLeast(
 		FROM pg_catalog.pg_stat_replication
 		WHERE lower(application_name COLLATE "C") IN (SELECT lower(name COLLATE "C") FROM unnest($1::text[]) AS name)
 		  AND state = 'streaming'
-		  AND flush_lsn >= $2::pg_catalog.pg_lsn`,
+		  AND flush_lsn >= LEAST($2::pg_catalog.pg_lsn, pg_catalog.pg_current_wal_flush_lsn())`,
 		pq.Array(standbyNames),
 		lsn,
 	).Scan(&count); err != nil {
