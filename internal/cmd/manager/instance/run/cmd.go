@@ -466,7 +466,17 @@ func runSubCommand( //nolint: gocyclo,gocognit
 	}
 
 	contextLogger.Info("starting controller-runtime manager")
-	if err := mgr.Start(onlineUpgradeCtx); err != nil {
+	err = mgr.Start(onlineUpgradeCtx)
+
+	// Release the primary lease as soon as the manager stops, also on error, so
+	// that nothing avoidable, like the WAL space probe below, delays the final
+	// position. The deferred Release retries if this one failed and covers the
+	// early returns.
+	if releaseErr := leaseRunnable.Release(context.Background()); releaseErr != nil {
+		contextLogger.Error(releaseErr, "failed to release primary lease")
+	}
+
+	if err != nil {
 		contextLogger.Error(err, "unable to run controller-runtime manager")
 		if errors.Is(err, postgres.ErrNoFreeWALSpace) {
 			return makeUnretryableError(postgres.ErrNoFreeWALSpace)
@@ -477,16 +487,6 @@ func runSubCommand( //nolint: gocyclo,gocognit
 			return makeUnretryableError(fmt.Errorf("%w: %w", postgres.ErrNoFreeWALSpace, err))
 		}
 		return makeUnretryableError(err)
-	}
-
-	// PostgreSQL is down: publish its final position with the release of the
-	// primary lease before anything else. A replica that takes over the lease
-	// once it expires cannot tell this primary stopped cleanly if the final
-	// position is not there, so nothing slow, as the probe of the WAL disk
-	// space below, must stand in the way. The deferred Release is a no-op after
-	// this one, and it still covers the early returns.
-	if releaseErr := leaseRunnable.Release(context.Background()); releaseErr != nil {
-		contextLogger.Error(releaseErr, "failed to release primary lease")
 	}
 
 	contextLogger.Info("Checking for free disk space for WALs after PostgreSQL finished")

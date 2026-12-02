@@ -312,9 +312,9 @@ func (r *Runnable) Yield(ctx context.Context) {
 // holder (including if the lease does not exist yet).
 // Callers must pass a fresh (non-cancelled) context; the previous run context
 // is already cancelled by the time this is called.
-// When invoked from the defer in cmd.go, controller-runtime has already waited
-// for all runnables (including PostgresLifecycle) to finish, so PostgreSQL is
-// down and releasing the lease lets a replica promote at once.
+// When invoked from cmd.go, controller-runtime has already waited for all
+// runnables (including PostgresLifecycle) to finish, so PostgreSQL is down and
+// releasing the lease lets a replica promote at once.
 //
 // An in-place instance-manager online upgrade is the exception: PostgresLifecycle
 // keeps PostgreSQL running while InstanceManagerIsUpgrading is set, so this
@@ -326,7 +326,7 @@ func (r *Runnable) Yield(ctx context.Context) {
 //
 // This guard is reliable on a successful upgrade because reloadInstanceManager
 // replaces the process with syscall.Exec, which discards the deferred reset of
-// InstanceManagerIsUpgrading: the flag therefore stays set whenever this defer
+// InstanceManagerIsUpgrading: the flag therefore stays set whenever Release
 // can still run. Only a failed exec resets it, and there the operator's
 // online-upgrade failover delay covers the pod restart.
 func (r *Runnable) Release(ctx context.Context) error {
@@ -697,7 +697,7 @@ func (r *Runnable) preAcquire(ctx context.Context) error {
 //
 //  1. Clean shutdown: ctx is cancelled (e.g. manager shutting down). le.Run
 //     returns because it detects ctx.Done(). We return nil; Release() will be
-//     called by the deferred shutdown path in cmd.go.
+//     called by cmd.go right after the manager stops.
 //
 //  2. Transient renewal failure: the primary cannot reach the Kubernetes API
 //     server for renewDeadline (10s by default) and le.Run returns, but the
