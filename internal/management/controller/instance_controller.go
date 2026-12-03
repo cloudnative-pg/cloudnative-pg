@@ -251,6 +251,12 @@ func (r *InstanceReconciler) Reconcile(
 			// We should be waiting for WAL recovery to reach the LSN in the token
 			return reconcile.Result{RequeueAfter: 10 * time.Second}, nil
 		}
+
+		// The Cluster changed while we were promoting, or we are not the
+		// target primary anymore: read it again in the next loop
+		if apierrors.IsConflict(err) || errors.Is(err, controller.ErrNextLoop) {
+			return reconcile.Result{RequeueAfter: time.Second}, nil
+		}
 	}
 
 	restarted, err := r.reconcileOldPrimary(ctx, cluster, false)
@@ -1319,7 +1325,17 @@ func (r *InstanceReconciler) reconcilePrimary(ctx context.Context, cluster *apiv
 		cluster.Status.CurrentPrimary = r.instance.GetPodName()
 		cluster.Status.CurrentPrimaryTimestamp = pgTime.GetCurrentTimestamp()
 
-		if err := r.client.Status().Patch(ctx, cluster, client.MergeFrom(oldCluster)); err != nil {
+		// The resource version makes the patch fail if the Cluster changed since
+		// it was read, for example when the switchover was canceled while this
+		// instance promoted. The next reconciliation reads it again: a target
+		// reports itself, any other instance is shut down by reconcileOldPrimary.
+		if err := r.client.Status().Patch(
+			ctx, cluster, client.MergeFromWithOptions(oldCluster, client.MergeFromWithOptimisticLock{}),
+		); err != nil {
+			if apierrors.IsConflict(err) {
+				// Expected during a switchover: the Cluster changes meanwhile
+				contextLogger.Info("Conflict while setting myself as the current primary, retrying")
+			}
 			return err
 		}
 
@@ -1356,9 +1372,22 @@ func (r *InstanceReconciler) handlePromotion(ctx context.Context, cluster *apiv1
 		}
 	}
 
+	// A switchover may have been canceled during the waits above. A promoted
+	// instance can only be shut down. A cancel after this check is caught by
+	// the patch in reconcilePrimary.
+	latestCluster, err := r.GetCluster(ctx)
+	if err != nil {
+		return fmt.Errorf("while reading the Cluster before promoting: %w", err)
+	}
+	if latestCluster.Status.TargetPrimary != r.instance.GetPodName() {
+		contextLogger.Info("I'm not the target primary anymore, not promoting my instance",
+			"targetPrimary", latestCluster.Status.TargetPrimary)
+		return controller.ErrNextLoop
+	}
+
 	contextLogger.Info("I'm the target primary, applying WALs and promoting my instance")
 	// I must promote my instance here
-	err := r.instance.PromoteAndWait(ctx)
+	err = r.instance.PromoteAndWait(ctx)
 	if err != nil {
 		return fmt.Errorf("error promoting instance: %w", err)
 	}
