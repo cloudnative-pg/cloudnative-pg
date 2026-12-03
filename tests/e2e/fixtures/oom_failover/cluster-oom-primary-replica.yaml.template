@@ -16,9 +16,9 @@ spec:
 
   resources:
     limits:
-      memory: 120Mi
+      memory: 256Mi
     requests:
-      memory: 120Mi
+      memory: 256Mi
 
   storage:
     storageClass: ${E2E_DEFAULT_STORAGE_CLASS}
