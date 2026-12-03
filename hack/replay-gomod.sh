@@ -53,7 +53,7 @@ dir=${dir%/}
 modfile=${dir}/go.mod
 gitpath=${modfile#./}
 
-if ! git diff-tree --no-commit-id --name-only -r "${commit}" | grep -qxF "${gitpath}"; then
+if ! grep -qxF "${gitpath}" < <(git diff-tree --no-commit-id --name-only -r "${commit}"); then
     echo "Commit ${commit} does not touch ${gitpath}; nothing to replay." >&2
     exit 0
 fi

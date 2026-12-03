@@ -124,7 +124,7 @@ sed -i -e "s@\(/cloudnative-pg/releases/tag/v\)[^/[:space:]]\+@\1${release_versi
     SECURITY-INSIGHTS.yml
 
 CONFIG_TMP_DIR=$(mktemp -d)
-cp -r config/* "${CONFIG_TMP_DIR}"
+cp -R config/* "${CONFIG_TMP_DIR}"
 (
     cd "${CONFIG_TMP_DIR}/manager"
     "${KUSTOMIZE}" edit set image controller="ghcr.io/cloudnative-pg/cloudnative-pg:${release_version}"
