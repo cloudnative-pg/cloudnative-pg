@@ -144,6 +144,10 @@ var (
 	// ErrNoFreeWALSpace is returned when there isn't enough disk space
 	// available to store at least two WAL files.
 	ErrNoFreeWALSpace = errors.New("no free disk space for WALs")
+
+	// ErrExitAfterLiftingFence is returned when the fence was lifted on a former
+	// primary, and the instance manager has to exit instead of starting PostgreSQL
+	ErrExitAfterLiftingFence = errors.New("the fence was lifted on a former primary, the instance manager has to exit")
 )
 
 // Instance represent a PostgreSQL instance to be executed
@@ -207,9 +211,20 @@ type Instance struct {
 	// logPipesReady becomes satisfied once the log-destination FIFOs are ready.
 	logPipesReady concurrency.MultipleExecuted
 
-	// postmasterPID is the PID of the postmaster the lifecycle manager is
-	// running, or zero when there is none.
-	postmasterPID atomic.Int64
+	// postmaster is the postmaster the lifecycle manager is running, or nil
+	// when there is none.
+	postmaster atomic.Pointer[postmasterProcess]
+
+	// startedPostmaster is the process that Run started or found last
+	startedPostmaster atomic.Pointer[os.Process]
+
+	// liftMu serializes clearing the fence with a fence seen again, which
+	// revokes every earlier lift. fenceGen counts the fences seen, lastLift is
+	// the last fence lift request, receivedLift the one the lifecycle received
+	liftMu       sync.Mutex
+	fenceGen     uint64
+	lastLift     *FenceLift
+	receivedLift *FenceLift
 
 	// canCheckReadiness specifies whether the instance can start being checked for readiness
 	// Is set to true before the instance is run and to false once it exits,
@@ -320,13 +335,42 @@ func (instance *Instance) SetFencing(enabled bool) {
 // SetPostmasterPID records the PID of the running postmaster, or zero when it
 // has exited.
 func (instance *Instance) SetPostmasterPID(pid int) {
-	instance.postmasterPID.Store(int64(pid))
+	if pid <= 0 {
+		instance.postmaster.Store(nil)
+		return
+	}
+	postmaster := &postmasterProcess{pid: pid}
+	if started := instance.startedPostmaster.Load(); started != nil && started.Pid == pid {
+		postmaster.process = started
+	}
+	instance.postmaster.Store(postmaster)
 }
 
 // GetPostmasterPID returns the PID of the running postmaster, or zero when
 // there is none.
 func (instance *Instance) GetPostmasterPID() int {
-	return int(instance.postmasterPID.Load())
+	if postmaster := instance.postmaster.Load(); postmaster != nil {
+		return postmaster.pid
+	}
+	return 0
+}
+
+// postmasterProcess is a postmaster that the lifecycle manager started
+type postmasterProcess struct {
+	pid int
+	// process is the handle of the started process, nil when unknown. On
+	// Linux it signals this process only, also when its PID is used again.
+	process *os.Process
+}
+
+// InterruptPostmaster requests a fast shutdown of the postmaster through its
+// process handle. A postmaster without a known handle is not signaled.
+func (instance *Instance) InterruptPostmaster() error {
+	postmaster := instance.postmaster.Load()
+	if postmaster == nil || postmaster.process == nil {
+		return errors.New("no handle of the postmaster process")
+	}
+	return signalPostmaster(postmaster.process)
 }
 
 // SetCanCheckReadiness marks whether the instance should be checked for readiness
@@ -621,7 +665,7 @@ func (instance *Instance) Shutdown(ctx context.Context, options shutdownOptions)
 
 	// check instance status
 	if !instance.isStatusRunning() {
-		return fmt.Errorf("instance is not running")
+		return errInstanceNotRunning
 	}
 
 	if !options.SkipCheckpoint {
@@ -891,6 +935,9 @@ func (instance *Instance) Run() (*execlog.StreamingCmd, error) {
 	// any harm because PostgreSQL stops writing on stdout/stderr
 	// when the logging collector starts.
 	if process != nil {
+		// Found through its PID file, not started here: its handle is not
+		// known to be this postmaster, so it is not signaled through one
+		instance.startedPostmaster.Store(nil)
 		return execlog.StreamingCmdFromProcess(process), nil
 	}
 
@@ -920,6 +967,7 @@ func (instance *Instance) Run() (*execlog.StreamingCmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	instance.startedPostmaster.Store(postgresCmd.Process)
 
 	return streamingCmd, nil
 }
@@ -1535,9 +1583,14 @@ func PgIsReady() error {
 }
 
 func (instance *Instance) buildPgControldataCommand() *exec.Cmd {
-	pgControlDataCmd := exec.Command(pgControlDataName)
+	return instance.buildPgControldataCommandContext(context.Background())
+}
+
+func (instance *Instance) buildPgControldataCommandContext(ctx context.Context) *exec.Cmd {
+	pgControlDataCmd := exec.CommandContext(ctx, pgControlDataName)
 	pgControlDataCmd.Env = os.Environ()
-	pgControlDataCmd.Env = append(pgControlDataCmd.Env, "PGDATA="+instance.PgData)
+	// The callers parse the output by its English keys
+	pgControlDataCmd.Env = append(pgControlDataCmd.Env, "PGDATA="+instance.PgData, "LC_ALL=C")
 
 	return pgControlDataCmd
 }
@@ -1675,24 +1728,49 @@ func (instance *Instance) requestRestartSmartFast() {
 }
 
 // RequestFencingOn request the lifecycle manager to shut down postgres and enable fencing
-func (instance *Instance) RequestFencingOn() {
-	instance.instanceCommandChan <- fenceOn
+func (instance *Instance) RequestFencingOn(ctx context.Context) bool {
+	// The lifecycle can have exited: the request must not outlive the reconcile
+	select {
+	case instance.instanceCommandChan <- fenceOn:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
-// RequestAndWaitFencingOff will request to remove the fencing
-// and wait for the instance to be restarted
-func (instance *Instance) RequestAndWaitFencingOff(ctx context.Context, timeout time.Duration) error {
+// NewFenceLift records the fence generation for a request to lift the fence:
+// a fence seen afterwards, even before the request is sent, revokes it
+func (instance *Instance) NewFenceLift() *FenceLift {
+	instance.liftMu.Lock()
+	defer instance.liftMu.Unlock()
+	return &FenceLift{gen: instance.fenceGen}
+}
+
+// RequestAndWaitFencingOff will request to remove the fencing, with the given
+// request or a new one when it is nil, and wait for the instance to be restarted
+func (instance *Instance) RequestAndWaitFencingOff(ctx context.Context, timeout time.Duration, lift *FenceLift) error {
+	if lift == nil {
+		lift = instance.NewFenceLift()
+	}
 	liftFencing := func() error {
 		ctxWithTimeout, cancel := context.WithTimeoutCause(
 			ctx,
 			timeout,
 			fmt.Errorf("timeout while resuming PostgreSQL from fencing"),
 		)
-		defer cancel()
-
-		defer instance.SetMightBeUnavailable(false)
+		defer func() {
+			cancel()
+			// While the fence is kept, as after a lift that was not delivered or
+			// was revoked, a stopped PostgreSQL is still expected
+			instance.liftMu.Lock()
+			defer instance.liftMu.Unlock()
+			lift.waitEnded = true
+			if !instance.IsFenced() {
+				instance.SetMightBeUnavailable(false)
+			}
+		}()
 		now := time.Now()
-		instance.requestFencingOff()
+		instance.requestFencingOff(ctxWithTimeout, lift)
 		err := instance.waitForInstanceRestarted(ctxWithTimeout, now)
 		if err != nil {
 			return fmt.Errorf("while waiting for instance restart: %w", err)
@@ -1706,40 +1784,157 @@ func (instance *Instance) RequestAndWaitFencingOff(ctx context.Context, timeout 
 		return err
 	}
 
-	// sleep enough for the pod to be ready again
-	time.Sleep(2 * specs.ReadinessProbePeriod * time.Second)
+	// sleep enough for the pod to be ready again, unless the wait is canceled
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(2 * specs.ReadinessProbePeriod * time.Second):
+	}
 
 	return nil
 }
 
 // requestFencingOff request the lifecycle manager to remove the fencing and restart postgres if needed
-func (instance *Instance) requestFencingOff() {
-	instance.instanceCommandChan <- fenceOff
+func (instance *Instance) requestFencingOff(ctx context.Context, lift *FenceLift) {
+	instance.liftMu.Lock()
+	instance.lastLift = lift
+	instance.liftMu.Unlock()
+	// The lifecycle can exit after an earlier request without receiving this one
+	select {
+	case instance.instanceCommandChan <- fenceOff:
+	case <-ctx.Done():
+	}
+}
+
+// FenceLift is one request to lift the fence. Its fields are guarded by liftMu.
+// It is created with NewFenceLift.
+type FenceLift struct {
+	// gen is the fence generation when the lift was requested: a fence seen
+	// later revokes it
+	gen uint64
+	// waitEnded is set when the reconciler stopped waiting for the lift
+	waitEnded bool
+}
+
+// takeLift records the lift request that the lifecycle received. The reconciler
+// sends the next request only after the wait for this one ended.
+func (instance *Instance) takeLift() {
+	instance.liftMu.Lock()
+	defer instance.liftMu.Unlock()
+	instance.receivedLift = instance.lastLift
+}
+
+// LiftRevoked reports if the received lift request was revoked by a fence set again
+func (instance *Instance) LiftRevoked() bool {
+	instance.liftMu.Lock()
+	defer instance.liftMu.Unlock()
+	return instance.liftRevoked()
+}
+
+func (instance *Instance) liftRevoked() bool {
+	return instance.receivedLift != nil && instance.receivedLift.gen != instance.fenceGen
+}
+
+// ObserveFence revokes every fence lift requested before: the reconciler saw
+// the instance fenced in the Cluster
+func (instance *Instance) ObserveFence() {
+	instance.liftMu.Lock()
+	defer instance.liftMu.Unlock()
+	instance.fenceGen++
+}
+
+// errInstanceNotRunning is returned by Shutdown when pg_ctl finds no server
+var errInstanceNotRunning = errors.New("instance is not running")
+
+// CommitFenceLift clears the fence, unless the received request that lifted it
+// was revoked meanwhile by a fence set again. It reports if it cleared it.
+func (instance *Instance) CommitFenceLift() bool {
+	instance.liftMu.Lock()
+	defer instance.liftMu.Unlock()
+	if instance.liftRevoked() {
+		return false
+	}
+	instance.SetFencing(false)
+	if instance.receivedLift != nil && instance.receivedLift.waitEnded {
+		// Nothing will clear it later: the reconciler stopped waiting
+		instance.SetMightBeUnavailable(false)
+	}
+	return true
+}
+
+// FenceAgainAfterCanceledLift revokes the last fence lift request and marks the
+// instance fenced again. It reports true when the lift was already committed:
+// the lifecycle must then be asked to stop PostgreSQL with RequestFencingOn.
+func (instance *Instance) FenceAgainAfterCanceledLift() bool {
+	instance.liftMu.Lock()
+	defer instance.liftMu.Unlock()
+	instance.fenceGen++
+	if instance.IsFenced() {
+		return false
+	}
+	instance.SetFencing(true)
+	return true
+}
+
+// stopForFence stops PostgreSQL for a fence. A postmaster that has not written
+// its PID file yet is invisible to pg_ctl: it is stopped through the PID that
+// the lifecycle manager holds, with a fast shutdown.
+// The PID file can also appear between two checks: the shutdown is then tried again.
+func (instance *Instance) stopForFence(ctx context.Context) error {
+	// No checkpoint first: the clients can write until the shutdown starts
+	fastTimeout := instance.GetClusterOrDefault().GetMaxSwitchoverDelay()
+	var err error
+	for range 3 {
+		if err = instance.tryShuttingDownFastImmediate(ctx, fastTimeout, true); err == nil {
+			return nil
+		}
+		// Only a server that pg_ctl did not find is tried again
+		if !errors.Is(err, errInstanceNotRunning) {
+			break
+		}
+		pid := instance.GetPostmasterPID()
+		if pid <= 0 {
+			break
+		}
+		if !instance.isStatusRunning() {
+			log.FromContext(ctx).Info("Stopping the postmaster of a fenced instance through its process", "pid", pid)
+			sigErr := instance.InterruptPostmaster()
+			if sigErr == nil {
+				return nil
+			}
+			err = errors.Join(err, sigErr)
+			break
+		}
+	}
+	return fmt.Errorf("while shutting down the instance to fence it: %w", err)
 }
 
 // waitForInstanceRestarted waits until the instance reports being started
 // after the given time
 func (instance *Instance) waitForInstanceRestarted(ctx context.Context, after time.Time) error {
-	retryUntilContextCancelled := func(_ error) bool {
-		return ctx.Err() == nil
-	}
-
-	return retry.OnError(RetryUntilServerAvailable, retryUntilContextCancelled, func() error {
+	// The wait between the attempts ends with the context, as by a fence set again
+	var lastErr error
+	err := wait.ExponentialBackoffWithContext(ctx, RetryUntilServerAvailable, func(ctx context.Context) (bool, error) {
 		db, err := instance.GetSuperUserDB()
 		if err != nil {
-			return err
+			lastErr = err
+			return false, nil
 		}
 		var startTime time.Time
-		row := db.QueryRowContext(ctx, "SELECT pg_catalog.pg_postmaster_start_time()")
-		err = row.Scan(&startTime)
-		if err != nil {
-			return err
+		if err := db.QueryRowContext(ctx, "SELECT pg_catalog.pg_postmaster_start_time()").Scan(&startTime); err != nil {
+			lastErr = err
+			return false, nil
 		}
 		if !startTime.After(after) {
-			return fmt.Errorf("instance not yet restarted: %v <= %v", startTime, after)
+			lastErr = fmt.Errorf("instance not yet restarted: %v <= %v", startTime, after)
+			return false, nil
 		}
-		return nil
+		return true, nil
 	})
+	if err != nil && lastErr != nil {
+		return fmt.Errorf("%w: %w", err, lastErr)
+	}
+	return err
 }
 
 // DropConnections drops all the connections of backend_type 'client backend'
@@ -1788,9 +1983,31 @@ func (instance *Instance) HandleInstanceCommandRequests(
 	if instance.IsFenced() {
 		switch req {
 		case fenceOff:
+			instance.takeLift()
+			if instance.mustExitAfterLiftingFence(ctx) {
+				// Starting PostgreSQL would make this former primary a primary while
+				// another instance is the target, writing WAL that the target does not
+				// have. The next instance manager goes through the startup checks,
+				// which wait for the switchover or failover and then demote it.
+				contextLogger.Info("Fence lifting request received on a former primary, " +
+					"exiting instead of starting PostgreSQL")
+				return false, ErrExitAfterLiftingFence
+			}
+			// The instance manager is stopping: keep the fence and leave the
+			// shutdown to the lifecycle, without starting PostgreSQL
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			if !instance.CommitFenceLift() {
+				contextLogger.Info("The fence lift was canceled, keeping the fence")
+				return false, nil
+			}
 			contextLogger.Info("Fence lifting request received, will proceed with restarting the instance if needed")
-			instance.SetFencing(false)
 			return true, nil
+		case fenceOn:
+			// A fence set again after its lift was committed: the fence is
+			// already marked, stop what the lift may have started
+			return false, instance.stopForFence(ctx)
 		default:
 			contextLogger.Warning("Received request while fencing, ignored", "req", req)
 			return false, nil
@@ -1800,10 +2017,7 @@ func (instance *Instance) HandleInstanceCommandRequests(
 	case fenceOn:
 		contextLogger.Info("Fencing request received, will proceed shutting down the instance")
 		instance.SetFencing(true)
-		if err := instance.TryShuttingDownFastImmediate(ctx); err != nil {
-			return false, fmt.Errorf("while shutting down the instance to fence it: %w", err)
-		}
-		return false, nil
+		return false, instance.stopForFence(ctx)
 	case restartSmartFast:
 		return true, instance.TryShuttingDownSmartFast(ctx)
 	case shutDownFastImmediate:
@@ -1864,4 +2078,80 @@ func (instance *Instance) tryCheckpointBeforeShutdown(ctx context.Context, mode 
 	}
 
 	contextLogger.Info("Checkpoint completed successfully")
+}
+
+// pgControldataTimeout bounds the checks made after lifting the fence
+var pgControldataTimeout = 10 * time.Second
+
+// mustExitAfterLiftingFence is true when the fence is lifted on a former
+// primary that another instance, or a pending failover, replaces. It requires
+// a cleanly shut down primary PGDATA and no running postmaster. In any other
+// case, including when something cannot be read, PostgreSQL starts again as
+// before: a primary that was not cleanly shut down runs crash recovery, and
+// the promotion gate checks the position it publishes when it is demoted.
+func (instance *Instance) mustExitAfterLiftingFence(ctx context.Context) bool {
+	// This runs in the loop that receives the lifecycle commands and signals: a
+	// hung volume must not block it, so the checks run aside with a deadline.
+	// Canceling the context also stops pg_controldata. A hung os.Stat or
+	// os.ReadDir keeps its goroutine until the call returns.
+	checkCtx, cancel := context.WithTimeout(ctx, pgControldataTimeout)
+	defer cancel()
+	result := make(chan bool, 1)
+	go func() { result <- instance.isCleanlyStoppedFormerPrimary(checkCtx) }()
+	select {
+	case exit := <-result:
+		return exit
+	case <-checkCtx.Done():
+		log.FromContext(ctx).Info("The checks after lifting the fence did not finish in time, starting PostgreSQL")
+		return false
+	}
+}
+
+// isCleanlyStoppedFormerPrimary runs the checks of mustExitAfterLiftingFence
+func (instance *Instance) isCleanlyStoppedFormerPrimary(ctx context.Context) bool {
+	contextLogger := log.FromContext(ctx)
+	targetPrimary := instance.GetClusterOrDefault().Status.TargetPrimary
+	if targetPrimary == "" || targetPrimary == instance.GetPodName() {
+		return false
+	}
+	if isPrimary, err := instance.IsPrimary(); err != nil || !isPrimary {
+		return false
+	}
+	// A clean shutdown removes the PID file: any PID file means that PostgreSQL
+	// may be running. It is not cleaned up here.
+	if _, err := os.Stat(filepath.Join(instance.PgData, PostgresqlPidFile)); !os.IsNotExist(err) {
+		return false
+	}
+	// The target may need WAL files that are not archived yet. The demotion
+	// path archives them only after the new primary is available, so let
+	// PostgreSQL archive them now
+	archiveStatus, err := os.ReadDir(filepath.Join(instance.PgData, "pg_wal", "archive_status"))
+	if err != nil {
+		contextLogger.Error(err, "while reading the WAL archive status after lifting the fence, starting PostgreSQL")
+		return false
+	}
+	for _, entry := range archiveStatus {
+		if strings.HasSuffix(entry.Name(), ".ready") {
+			contextLogger.Info("The former primary has WAL files to archive, starting it", "walFile", entry.Name())
+			return false
+		}
+	}
+	cmd := instance.buildPgControldataCommandContext(ctx)
+	output, err := cmd.CombinedOutput()
+	controlData := string(output)
+	if err != nil {
+		contextLogger.Error(err, "while reading pg_controldata after lifting the fence, starting PostgreSQL")
+		return false
+	}
+	if strings.Contains(controlData, "Calculated CRC checksum does not match") {
+		contextLogger.Info("pg_control failed its CRC check after lifting the fence, starting PostgreSQL")
+		return false
+	}
+	state := utils.PgDataState(utils.ParsePgControldataOutput(controlData).GetDatabaseClusterState())
+	if state != utils.PgDataStateShutDown {
+		contextLogger.Info("The former primary was not cleanly shut down, starting it to run crash recovery",
+			"state", state, "targetPrimary", targetPrimary)
+		return false
+	}
+	return true
 }

@@ -100,9 +100,18 @@ func (i *PostgresLifecycle) runPostgresAndWait(ctx context.Context) <-chan error
 		i.instance.LogPgControldata(postgresContext, "postmaster start up")
 		defer i.instance.LogPgControldata(postgresContext, "postmaster has exited")
 
+		// A fence can be set while the start was on its way, after the check above
+		if i.instance.IsFenced() {
+			contextLogger.Info("Instance was fenced while starting, won't start postgres right now")
+			// No postmaster runs, while the deferred cleanup can still be slow
+			i.postmasterExited.Store(true)
+			return nil
+		}
 		streamingCmd, err := i.instance.Run()
 		if err != nil {
 			contextLogger.Error(err, "Unable to start PostgreSQL up")
+			// No postmaster runs, while the deferred cleanup can still be slow
+			i.postmasterExited.Store(true)
 			return err
 		}
 
@@ -117,6 +126,14 @@ func (i *PostgresLifecycle) runPostgresAndWait(ctx context.Context) <-chan error
 		contextLogger.Info("postmaster started", "postMasterPID", postMasterPID)
 		i.instance.SetPostmasterPID(postMasterPID)
 		defer i.instance.SetPostmasterPID(0)
+
+		// The fence handler can have run between the check before the start and
+		// now, and found no server to stop: stop this postmaster with a fast
+		// shutdown. The signal goes to our own child through its handle, with no need for a PID file.
+		if i.instance.IsFenced() {
+			contextLogger.Info("Instance was fenced while starting, stopping postgres", "postMasterPID", postMasterPID)
+			i.stopFencedPostmaster(postgresContext)
+		}
 
 		// Now we'll wait for PostgreSQL to accept connections, and setup everything required
 		// for replication and pg_rewind to work correctly.
@@ -134,6 +151,7 @@ func (i *PostgresLifecycle) runPostgresAndWait(ctx context.Context) <-chan error
 		defer i.instance.SetCanCheckReadiness(false)
 
 		postmasterExitStatus := streamingCmd.Wait()
+		i.postmasterExited.Store(true)
 		contextLogger.Info(
 			"postmaster exited",
 			"postmasterExitStatus", postmasterExitStatus,
@@ -142,6 +160,7 @@ func (i *PostgresLifecycle) runPostgresAndWait(ctx context.Context) <-chan error
 		return postmasterExitStatus
 	}
 
+	i.postmasterExited.Store(false)
 	errChan := make(chan error, 1)
 
 	// The following goroutine runs the postmaster process, and stops
@@ -318,4 +337,13 @@ func configurePgRewindPrivileges(tx *sql.Tx) error {
 	}
 
 	return nil
+}
+
+// stopFencedPostmaster stops a postmaster that started while the fence was
+// set, through its process handle. Without a usable handle (no pidfd), the
+// PID is not signaled: it can belong to another process by now.
+func (i *PostgresLifecycle) stopFencedPostmaster(ctx context.Context) {
+	if err := i.instance.InterruptPostmaster(); err != nil {
+		log.FromContext(ctx).Error(err, "Unable to stop the postmaster of a fenced instance")
+	}
 }
