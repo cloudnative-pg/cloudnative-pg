@@ -20,10 +20,12 @@ SPDX-License-Identifier: Apache-2.0
 package logicalimport
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5"
+	"k8s.io/utils/ptr"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -140,5 +142,15 @@ var _ = Describe("", func() {
 
 		_, err := rm.getRoleInheritance(ctx)
 		Expect(err).To(HaveOccurred())
+	})
+})
+
+var _ = Describe("Role", func() {
+	It("keeps the password verifier out of its serialized form", func() {
+		const verifier = "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVkS2V5:c2VydmVyS2V5"
+
+		content, err := json.Marshal(Role{Rolname: "app", Rolpassword: ptr.To(verifier)})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(content)).ToNot(ContainSubstring(verifier))
 	})
 })

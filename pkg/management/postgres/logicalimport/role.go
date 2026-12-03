@@ -54,7 +54,7 @@ type Role struct {
 	Rolbypassrls   bool    `json:"rolbypassrls,omitempty"`
 	IsCurrentUser  bool    `json:"is_current_user,omitempty"`
 	Rolconnlimit   int     `json:"rolconnlimit,omitempty"`
-	Rolpassword    *string `json:"rolpassword,omitempty"`
+	Rolpassword    *string `json:"-"`
 	Rolvaliduntil  *string `json:"rolvaliduntil,omitempty"`
 	RolComment     *string `json:"rolcomment,omitempty"`
 }
@@ -83,7 +83,7 @@ func (rs *roleManager) importRoles(ctx context.Context, roles []Role) error {
 	}
 	for _, role := range roles {
 		query := rs.createSQLStatement(role)
-		contextLogger.Info("executing import role query", "query", query)
+		contextLogger.Info("executing import role query", "role", role)
 		_, err := db.Exec(query)
 		if err != nil {
 			contextLogger.Error(err, "error while importing the role")
