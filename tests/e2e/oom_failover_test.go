@@ -191,16 +191,20 @@ var _ = Describe("Failover after an OOM", Serial, Label(tests.LabelSelfHealing),
 
 	// outOfMemory runs a query that allocates in the backend much more than
 	// the memory limit of the Pod. Nothing is replicated, so no other instance
-	// is affected.
+	// is affected. The query must not write temporary files: the data volume
+	// is small and, where its size is enforced, it fills up before the
+	// memory limit is reached.
 	outOfMemory := func(podName string) {
 		GinkgoHelper()
 		_, stderr, err := exec.QueryInInstancePodWithTimeout(
 			env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 			exec.PodLocator{Namespace: namespace, PodName: podName},
 			postgres.PostgresDBName,
-			"SELECT cardinality(array_agg(i)) FROM generate_series(1, 100000000) AS i", 2*time.Minute)
+			"SELECT length(repeat('x', 500000000))", 2*time.Minute)
 		Expect(err).To(HaveOccurred(),
 			"the query was expected to be interrupted by the OOM killer on %v, stderr: %v", podName, stderr)
+		Expect(stderr).ToNot(ContainSubstring("ERROR:"),
+			"the query failed instead of being killed on %v, stderr: %v", podName, stderr)
 	}
 
 	DescribeTable("ends up with every instance on the same timeline, attached to the primary", func(scenario oomScenario) {
