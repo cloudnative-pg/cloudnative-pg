@@ -183,9 +183,11 @@ capabilities:
       Validating and mutating admission webhooks are deployed for core CRDs
       (Cluster, Backup, Database, Pooler, ScheduledBackup) with
       failurePolicy set to Fail. Webhooks cover create and update
-      operations only (not delete). Publication, Subscription,
+      operations only (not delete). Publication, Subscription, DatabaseRole,
       ImageCatalog, and ClusterImageCatalog CRDs do not have admission
       webhooks. Webhooks enforce configuration validity and set defaults.
+      They are advisory, not a security boundary: the `cnpg.io/validation`
+      annotation lets a Cluster writer disable them for that Cluster.
 
   - id: CNPG.CP03
     title: Connection Pooling
@@ -199,10 +201,10 @@ capabilities:
     title: Declarative Database Objects
     group: data-management
     description: |
-      The operator manages declarative databases, publications, and
-      subscriptions as dedicated CRDs, and managed roles within the
-      Cluster spec. These are reconciled continuously to match the
-      desired state.
+      The operator manages declarative databases, publications,
+      subscriptions, and database roles as dedicated CRDs, and managed
+      roles within the Cluster spec. These are reconciled continuously to
+      match the desired state.
 
   - id: CNPG.CP05
     title: Pod Security Hardening
