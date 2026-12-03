@@ -21,7 +21,10 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"time"
 
+	"github.com/cloudnative-pg/machinery/pkg/log"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -49,34 +52,358 @@ func (r *InstanceReconciler) resetFailoverQuorumObject(ctx context.Context, clus
 	})
 }
 
-// updateFailoverQuorumObject updates the sync quorum object reading the
-// current synchronous replica metadata from the PG instance
-func (r *InstanceReconciler) updateFailoverQuorumObject(ctx context.Context, cluster *apiv1.Cluster) error {
+// failoverQuorumRequeueDelay is how long we wait before checking again if the
+// standbys are aligned with the primary
+const failoverQuorumRequeueDelay = time.Second
+
+// failoverQuorumCheckpointTimeout is how long a reconciliation loop waits for
+// the checkpoint requested to make the synchronous standbys effective. The
+// checkpoint is not interrupted when the timeout expires: it is waited for in
+// the following loops, without requesting it again. The checkpoint can take
+// tens of seconds and the loop does nothing else while it waits, so the value
+// is a compromise, not a measured one.
+const failoverQuorumCheckpointTimeout = 15 * time.Second
+
+// updateFailoverQuorumObject keeps the FailoverQuorum object in line with the
+// synchronous replication configuration of the PostgreSQL instance. It runs in
+// the primary, at every reconciliation loop, after the configuration has been
+// loaded.
+//
+// A published status lists some standbys and a number k. It tells the operator
+// that every acknowledged transaction is on at least k of the listed standbys,
+// so a failover can't lose it. An empty status promises nothing, and the
+// operator refuses any failover.
+//
+// The status is published only after these steps:
+//
+//  1. Reset. Reconcile empties the object (resetFailoverQuorumObject) before
+//     it reloads the configuration, because while it is being applied we
+//     can't tell which standbys the transactions wait for. It is emptied
+//     again when a change is detected (captureFailoverQuorum), to not leave a
+//     status of the previous configuration.
+//  2. Reload. PostgreSQL loads the new configuration, and the loop waits for
+//     that to happen.
+//  3. Checkpoint. Committing backends may not wait for the standbys yet (see
+//     ensureSyncStandbysEffective), so a checkpoint is requested. It is
+//     skipped when we already know they wait (syncStandbysEffective), and it
+//     is requested once even if it takes long (checkpointRequestedAtLSN).
+//  4. Align. The WAL insert position is read, and we wait until at least
+//     NumSync of the listed standbys have flushed it. Not all of them: k is
+//     enough. While waiting, the object stays empty and the caller is asked
+//     to run another loop.
+//  5. Publish. The status is written.
+//
+// Steps 1 and 5 bracket the time in which we don't know if the promise holds.
+//
+// Step 4 is needed because the transactions acknowledged under the previous
+// configuration were acknowledged by a different set of standbys. A standby
+// that is catching up, for example with a newly promoted primary, lacks some
+// of them. Once k standbys have the WAL up to a position, every transaction
+// committed before it is on k of them, and the ones committed after it wait
+// for the standbys. Step 4 needs no client writes: on an idle primary the
+// standbys already have the position, or reach it by streaming (the check is
+// capped to the flush position of the primary, see
+// CountStandbysFlushedAtLeast).
+//
+// The position must be read after step 3. Before that, commits can return
+// without waiting for the standbys, and they can be anywhere in the WAL before
+// that moment: an earlier position would not cover them.
+//
+// The returned boolean is true when the caller should run another loop to
+// check again.
+func (r *InstanceReconciler) updateFailoverQuorumObject(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+) (bool, error) {
+	contextLogger := log.FromContext(ctx)
+
 	if !r.shouldManageFailoverQuorumObject(cluster) {
-		return nil
+		r.pendingFailoverQuorum = nil
+		r.forgetSyncStandbysEffective()
+		return false, nil
 	}
 
-	metadata, err := r.Instance().GetSynchronousReplicationMetadata(ctx)
-	if err != nil {
-		return err
-	}
-
-	newStatus := apiv1.FailoverQuorumStatus{}
-	if metadata != nil {
-		newStatus.Method = metadata.Method
-		newStatus.Primary = r.instance.GetPodName()
-		newStatus.StandbyNumber = metadata.NumSync
-
-		// We ensure the primary is not included in the standby names
-		newStatus.StandbyNames = make([]string, 0, len(metadata.StandbyNames))
-		for _, name := range metadata.StandbyNames {
-			if name == newStatus.Primary {
-				continue
-			}
-			newStatus.StandbyNames = append(newStatus.StandbyNames, name)
+	// The designated primary of a replica cluster is in recovery: it
+	// acknowledges no transaction and has no WAL insert position to read.
+	// The status stays empty, and the protocol runs when the cluster is
+	// promoted.
+	var desired apiv1.FailoverQuorumStatus
+	if !cluster.IsReplica() {
+		var err error
+		if desired, err = r.getDesiredFailoverQuorumStatus(ctx); err != nil {
+			return false, err
 		}
 	}
 
+	if equality.Semantic.DeepEqual(desired, apiv1.FailoverQuorumStatus{}) {
+		// Synchronous replication is not configured: when it will be, backends
+		// may not wait for the standbys until the checkpointer notices.
+		r.forgetSyncStandbysEffective()
+	}
+
+	published, err := r.getFailoverQuorumStatus(ctx, cluster)
+	if err != nil {
+		return false, err
+	}
+
+	// The loop runs a second time only after a Capture, which sets
+	// a pending state matching the desired one.
+	for {
+		aligned := 0
+		if r.pendingFailoverQuorum != nil &&
+			equality.Semantic.DeepEqual(r.pendingFailoverQuorum.desired, desired) {
+			aligned, err = r.instance.CountStandbysFlushedAtLeast(
+				ctx, desired.StandbyNames, r.pendingFailoverQuorum.lsn)
+			if err != nil {
+				return false, err
+			}
+		}
+
+		switch decideFailoverQuorumAction(desired, published, r.pendingFailoverQuorum, aligned) {
+		case failoverQuorumActionNone:
+			r.pendingFailoverQuorum = nil
+			return false, nil
+
+		case failoverQuorumActionPublish:
+			if err := r.setFailoverQuorumStatus(ctx, cluster, desired); err != nil {
+				return false, err
+			}
+			contextLogger.Info(
+				"Failover quorum status published",
+				"status", desired,
+				"aligned", aligned,
+			)
+			r.pendingFailoverQuorum = nil
+			return false, nil
+
+		case failoverQuorumActionWait:
+			contextLogger.Debug(
+				"Waiting for the standbys to be aligned before publishing the failover quorum status",
+				"lsn", r.pendingFailoverQuorum.lsn,
+				"aligned", aligned,
+				"required", desired.StandbyNumber,
+			)
+			return true, nil
+
+		case failoverQuorumActionCapture:
+			waiting, err := r.captureFailoverQuorum(ctx, cluster, desired, published)
+			if err != nil || waiting {
+				return waiting, err
+			}
+			published = apiv1.FailoverQuorumStatus{}
+		}
+	}
+}
+
+// captureFailoverQuorum empties the published status, which refers to a
+// previous configuration and can't be trusted anymore, and records the
+// WAL position the standbys have to reach before the desired status is
+// published. It returns true when the caller should retry later.
+func (r *InstanceReconciler) captureFailoverQuorum(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+	desired apiv1.FailoverQuorumStatus,
+	published apiv1.FailoverQuorumStatus,
+) (bool, error) {
+	contextLogger := log.FromContext(ctx)
+
+	if !equality.Semantic.DeepEqual(published, apiv1.FailoverQuorumStatus{}) {
+		if err := r.setFailoverQuorumStatus(ctx, cluster, apiv1.FailoverQuorumStatus{}); err != nil {
+			return false, err
+		}
+	}
+
+	// The LSN is taken only when the backends are known to wait
+	// for the synchronous standbys.
+	effective, err := r.ensureSyncStandbysEffective(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !effective {
+		return true, nil
+	}
+
+	lsn, err := r.instance.GetCurrentWALInsertLSN(ctx)
+	if err != nil {
+		return false, err
+	}
+	contextLogger.Info(
+		"Failover quorum status changed, waiting for the standbys to reach the current WAL position",
+		"lsn", lsn,
+		"desired", desired,
+	)
+	r.pendingFailoverQuorum = &pendingFailoverQuorum{desired: desired, lsn: lsn}
+
+	return false, nil
+}
+
+// ensureSyncStandbysEffective makes sure that, after a reload that defined the
+// synchronous standbys, committing backends really wait for them. It returns
+// false when this is not guaranteed yet and the caller should retry.
+//
+// Committing backends don't read synchronous_standby_names. SyncRepWaitForLSN
+// returns immediately when the sync_standbys_status flag in shared memory has
+// SYNC_STANDBY_INIT set and SYNC_STANDBY_DEFINED unset, whatever the setting
+// says. Only the checkpointer updates the flag (UpdateSharedMemoryConfig,
+// SyncRepUpdateSyncStandbysDefined): when it starts, after each checkpoint
+// (ProcessCheckpointerInterrupts) and during one (CheckpointWriteDelay), but
+// there only if the checkpoint is neither fast nor behind schedule. So a fast
+// checkpoint, or one behind schedule, applies a pending reload only when it
+// ends, which can take as long as a checkpoint. Until then commits return
+// without waiting for the standbys, even if they are listed.
+// Walsenders are not affected: they reload on their own
+// (WalSndHandleConfigReload, SyncRepInitConfig) and decide which standbys
+// count from their own copy of the setting. The flag is the only part that
+// depends on the checkpointer. See the
+// "sync_standbys_defined and pg_stat_replication" thread on pgsql-hackers
+// (October 2025):
+// https://www.postgresql.org/message-id/CANwKhkMTkckNSoz0kUYFvaMDA_6g2uuABcvhoowu64e9e%2Bop%3DA%40mail.gmail.com
+//
+// There is no way to observe the flag, so we request a checkpoint. It is
+// fast, and the checkpointer applies a pending reload before starting one, so
+// when it completes the flag is in force. The command returns only after a
+// checkpoint that started after the request. The flag stays set until synchronous
+// replication is disabled, so the checkpoint is requested only when we don't
+// know the flag is set. After a PostgreSQL restart the checkpointer applies the
+// configuration on disk when it starts, with no reload pending. What we know
+// is kept in memory: after an instance manager restart the checkpoint is
+// requested again.
+//
+// Requesting a checkpoint while another one runs makes PostgreSQL run yet
+// another. So it is requested once: after a timeout, the next loops check if a
+// checkpoint that started after the request has completed, looking at the redo
+// location of the last checkpoint.
+//
+// # Limits
+//
+//   - A reload can reach the checkpointer after our checkpoint has been
+//     requested, because the postmaster forwards it asynchronously. We wait
+//     for the new configuration to be loaded before requesting the checkpoint,
+//     which makes this very unlikely, but it is not excluded.
+//   - Walsenders reload asynchronously too: one could use the previous
+//     configuration for a few milliseconds after the reload. When a checkpoint
+//     is requested, the position is read after it and covers this window.
+//     When the checkpoint is skipped, nothing does.
+//   - If the request fails with an error other than the timeout, we can't
+//     know whether it was received. It is made again, and PostgreSQL may run
+//     an extra checkpoint.
+//   - Before PostgreSQL 17, the redo location of a checkpoint is the WAL
+//     insert position at its start. A checkpoint that was already running
+//     when we read the position has that same redo location if no WAL was
+//     written in between, and after a timeout it is taken for the one we
+//     requested. The checkpointer applies a reload that was pending during
+//     that checkpoint only after it, so the standbys can be considered
+//     effective slightly too early. From PostgreSQL 17 a checkpoint writes
+//     a record at its start, and the two positions differ.
+func (r *InstanceReconciler) ensureSyncStandbysEffective(ctx context.Context) (bool, error) {
+	contextLogger := log.FromContext(ctx)
+
+	if r.syncStandbysEffective {
+		return true, nil
+	}
+
+	if r.checkpointRequestedAtLSN != "" {
+		completed, err := r.instance.HasCheckpointCompletedWithRedoAtOrAfter(ctx, r.checkpointRequestedAtLSN)
+		if err != nil {
+			return false, err
+		}
+		if !completed {
+			return false, nil
+		}
+
+		r.syncStandbysEffective = true
+		r.checkpointRequestedAtLSN = ""
+		return true, nil
+	}
+
+	lsn, err := r.instance.GetCurrentWALInsertLSN(ctx)
+	if err != nil {
+		return false, err
+	}
+	r.checkpointRequestedAtLSN = lsn
+
+	contextLogger.Info("Requesting a checkpoint to ensure the synchronous standbys are effective", "lsn", lsn)
+
+	checkpointCtx, cancel := context.WithTimeout(ctx, failoverQuorumCheckpointTimeout)
+	defer cancel()
+
+	if err := r.instance.RequestCheckpoint(checkpointCtx); err != nil {
+		if errors.Is(checkpointCtx.Err(), context.DeadlineExceeded) {
+			contextLogger.Info("The checkpoint is taking long, will wait for it",
+				"timeout", failoverQuorumCheckpointTimeout)
+			return false, nil
+		}
+
+		// We don't know if the request has been received
+		r.checkpointRequestedAtLSN = ""
+		return false, err
+	}
+
+	r.syncStandbysEffective = true
+	r.checkpointRequestedAtLSN = ""
+	return true, nil
+}
+
+// forgetSyncStandbysEffective forgets that the synchronous standbys are
+// effective, and any checkpoint requested to make them so
+func (r *InstanceReconciler) forgetSyncStandbysEffective() {
+	r.syncStandbysEffective = false
+	r.checkpointRequestedAtLSN = ""
+}
+
+// getDesiredFailoverQuorumStatus computes the FailoverQuorum status
+// from the synchronous replication configuration of the PostgreSQL instance
+func (r *InstanceReconciler) getDesiredFailoverQuorumStatus(
+	ctx context.Context,
+) (apiv1.FailoverQuorumStatus, error) {
+	metadata, err := r.Instance().GetSynchronousReplicationMetadata(ctx)
+	if err != nil {
+		return apiv1.FailoverQuorumStatus{}, err
+	}
+
+	desired := apiv1.FailoverQuorumStatus{}
+	if metadata == nil {
+		return desired, nil
+	}
+
+	desired.Method = metadata.Method
+	// A new primary changes this field, which makes the status differ from
+	// the published one and starts the protocol after a promotion.
+	desired.Primary = r.instance.GetPodName()
+	desired.StandbyNumber = metadata.NumSync
+
+	// We ensure the primary is not included in the standby names
+	desired.StandbyNames = make([]string, 0, len(metadata.StandbyNames))
+	for _, name := range metadata.StandbyNames {
+		if name == desired.Primary {
+			continue
+		}
+		desired.StandbyNames = append(desired.StandbyNames, name)
+	}
+
+	return desired, nil
+}
+
+// getFailoverQuorumStatus reads the status of the FailoverQuorum object
+func (r *InstanceReconciler) getFailoverQuorumStatus(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+) (apiv1.FailoverQuorumStatus, error) {
+	var livingQuorumStatus apiv1.FailoverQuorum
+	if err := r.client.Get(ctx, client.ObjectKeyFromObject(cluster), &livingQuorumStatus); err != nil {
+		return apiv1.FailoverQuorumStatus{}, err
+	}
+
+	return livingQuorumStatus.Status, nil
+}
+
+// setFailoverQuorumStatus sets the status of the FailoverQuorum object,
+// if it differs from the passed one
+func (r *InstanceReconciler) setFailoverQuorumStatus(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+	status apiv1.FailoverQuorumStatus,
+) error {
 	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 		var livingQuorumStatus apiv1.FailoverQuorum
 
@@ -85,14 +412,88 @@ func (r *InstanceReconciler) updateFailoverQuorumObject(ctx context.Context, clu
 			return err
 		}
 
-		if equality.Semantic.DeepEqual(livingQuorumStatus.Status, newStatus) {
+		if equality.Semantic.DeepEqual(livingQuorumStatus.Status, status) {
 			return nil
 		}
 
 		updatedQuorumStatus := livingQuorumStatus.DeepCopy()
-		updatedQuorumStatus.Status = newStatus
+		updatedQuorumStatus.Status = status
 		return r.client.Status().Update(ctx, updatedQuorumStatus)
 	})
+}
+
+// pendingFailoverQuorum tracks a FailoverQuorum status that has been computed
+// from the PostgreSQL configuration but that has not been published yet,
+// because we are still waiting for the standbys to be aligned with the primary.
+type pendingFailoverQuorum struct {
+	// desired is the status that will be published when the standbys are aligned
+	desired apiv1.FailoverQuorumStatus
+
+	// lsn is the WAL insert position of the primary, taken after the
+	// configuration backing `desired` became effective (see
+	// ensureSyncStandbysEffective). Every transaction acknowledged under a
+	// previous configuration has its commit record before it.
+	lsn string
+}
+
+// failoverQuorumAction is the decision taken by decideFailoverQuorumAction
+type failoverQuorumAction int
+
+const (
+	// failoverQuorumActionNone means that the published status is already
+	// the desired one
+	failoverQuorumActionNone failoverQuorumAction = iota
+
+	// failoverQuorumActionCapture means that a change has just been detected
+	// (or the desired status changed while waiting): the caller must reset
+	// the published status, record the WAL insert LSN as the new pending
+	// state once the standbys are effective, and evaluate the decision again.
+	failoverQuorumActionCapture
+
+	// failoverQuorumActionWait means that not enough standbys reached the
+	// pending LSN yet: the published status must be left untouched (empty)
+	// and a new reconciliation loop requested.
+	failoverQuorumActionWait
+
+	// failoverQuorumActionPublish means that the desired status is safe to
+	// be published
+	failoverQuorumActionPublish
+)
+
+// decideFailoverQuorumAction decides what to do with the FailoverQuorum
+// status given the desired and the published ones.
+//
+// The status is published only when at least k of the desired standbys have
+// flushed the WAL up to the pending position, taken once the new configuration
+// is in force (see updateFailoverQuorumObject).
+//
+// The `aligned` parameter is the number of members of `desired.StandbyNames`
+// that have flushed `pending.lsn`. It is ignored when there is no pending
+// state matching the desired one.
+func decideFailoverQuorumAction(
+	desired apiv1.FailoverQuorumStatus,
+	published apiv1.FailoverQuorumStatus,
+	pending *pendingFailoverQuorum,
+	aligned int,
+) failoverQuorumAction {
+	if equality.Semantic.DeepEqual(desired, published) {
+		return failoverQuorumActionNone
+	}
+
+	// Nothing is promised by an empty status, so there is nothing to wait for
+	if equality.Semantic.DeepEqual(desired, apiv1.FailoverQuorumStatus{}) {
+		return failoverQuorumActionPublish
+	}
+
+	if pending == nil || !equality.Semantic.DeepEqual(pending.desired, desired) {
+		return failoverQuorumActionCapture
+	}
+
+	if aligned >= desired.StandbyNumber {
+		return failoverQuorumActionPublish
+	}
+
+	return failoverQuorumActionWait
 }
 
 func (r *InstanceReconciler) shouldManageFailoverQuorumObject(cluster *apiv1.Cluster) bool {
