@@ -234,6 +234,15 @@
       ],
     },
     {
+      // The go.mod dependency and the `go install` pins in CI and hack
+      // scripts must move together. Placed after the go group so it wins.
+      groupName: 'ginkgo',
+      matchPackageNames: [
+        'onsi/ginkgo',
+        'github.com/onsi/ginkgo/v2',
+      ],
+    },
+    {
       matchDatasources: [
         'github-tags',
       ],
