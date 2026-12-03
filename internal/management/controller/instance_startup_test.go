@@ -24,9 +24,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -34,6 +36,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/internal/controller"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -219,9 +222,21 @@ var _ = Describe("yielding the primary lease when not the target", func() {
 		Expect(acquirer.yields).To(BeZero())
 	})
 
+	// handlePromotion reads the Cluster again before promoting: this pod has
+	// to be its target primary
+	storeAsTarget := func() {
+		cluster.Status.TargetPrimary = podName
+		r.client = fake.NewClientBuilder().
+			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+			WithObjects(cluster).
+			WithStatusSubresource(cluster).
+			Build()
+	}
+
 	It("marks the promotion as requested before promoting, and keeps it when the promotion fails",
 		func(ctx SpecContext) {
 			makeReplica()
+			storeAsTarget()
 			// The pod is already the current primary, so handlePromotion does
 			// not wait for the WAL receiver through a database connection.
 			cluster.Status.CurrentPrimary = podName
@@ -238,6 +253,7 @@ var _ = Describe("yielding the primary lease when not the target", func() {
 
 	It("marks the promotion on the primary lease before promoting", func(ctx SpecContext) {
 		makeReplica()
+		storeAsTarget()
 		cluster.Status.CurrentPrimary = podName
 		var markedAtPromote int
 		r.promoteInstance = func(context.Context) error {
@@ -251,6 +267,7 @@ var _ = Describe("yielding the primary lease when not the target", func() {
 
 	It("does not promote when the promotion cannot be marked on the primary lease", func(ctx SpecContext) {
 		makeReplica()
+		storeAsTarget()
 		cluster.Status.CurrentPrimary = podName
 		acquirer.markErr = errors.New("lease not held")
 		r.promoteInstance = func(context.Context) error {
@@ -260,5 +277,103 @@ var _ = Describe("yielding the primary lease when not the target", func() {
 
 		Expect(r.handlePromotion(ctx, cluster)).To(MatchError(ContainSubstring("lease not held")))
 		Expect(r.promotionRequested).To(BeFalse())
+	})
+})
+
+var _ = Describe("reconcilePrimary", func() {
+	const (
+		namespace   = "default"
+		clusterName = "cluster-example"
+		podName     = clusterName + "-2"
+		oldPrimary  = clusterName + "-1"
+	)
+
+	// A switchover is canceled while its target promotes: the promotion goes
+	// on with the Cluster read before it, and must not undo the cancel when
+	// it reports itself as the current primary.
+	It("keeps a switchover that was canceled while it promoted, and then shuts down", func(ctx SpecContext) {
+		// A switchover from oldPrimary to this pod is in progress
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName},
+			Status:     apiv1.ClusterStatus{TargetPrimary: podName, CurrentPrimary: oldPrimary},
+		}
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+			WithObjects(cluster).
+			WithStatusSubresource(cluster).
+			Build()
+
+		pgInstance := postgres.NewInstance().
+			WithNamespace(namespace).
+			WithPodName(podName).
+			WithClusterName(clusterName)
+		pgInstance.PgData = GinkgoT().TempDir()
+		standbySignal := filepath.Join(pgInstance.PgData, "standby.signal")
+		Expect(os.WriteFile(standbySignal, nil, 0o600)).To(Succeed())
+
+		r := &InstanceReconciler{
+			client:               fakeClient,
+			instance:             pgInstance,
+			primaryLeaseAcquirer: &fakeLeaseAcquirer{},
+			waitWalReceiverDown:  func(context.Context) error { return nil },
+			// PostgreSQL promotes, and meanwhile `kubectl cnpg promote
+			// --force` cancels the switchover
+			promoteInstance: func(ctx context.Context) error {
+				if err := os.Remove(standbySignal); err != nil {
+					return err
+				}
+				var current apiv1.Cluster
+				if err := fakeClient.Get(ctx, client.ObjectKeyFromObject(cluster), &current); err != nil {
+					return err
+				}
+				return status.PatchWithOptimisticLock(ctx, fakeClient, &current, func(cluster *apiv1.Cluster) {
+					cluster.Status.CurrentPrimary = apiv1.CanceledSwitchoverMarker
+					cluster.Status.TargetPrimary = oldPrimary
+				})
+			},
+		}
+
+		storedStatus := func() apiv1.ClusterStatus {
+			var stored apiv1.Cluster
+			Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
+			return stored.Status
+		}
+
+		By("promoting with the Cluster read before the cancel")
+		readCluster, err := r.GetCluster(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		result, err := r.reconcilePrimary(ctx, readCluster)
+
+		Expect(storedStatus().CurrentPrimary).To(Equal(apiv1.CanceledSwitchoverMarker))
+		Expect(storedStatus().TargetPrimary).To(Equal(oldPrimary))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(time.Second))
+
+		By("reconciling again, with the Cluster read after the cancel")
+		// The lifecycle manager receives the shutdown request and, once
+		// PostgreSQL is down, the context of the reconciliation is canceled
+		reconcileCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		requested := make(chan postgres.InstanceCommand, 1)
+		go func() {
+			select {
+			case command := <-pgInstance.GetInstanceCommandChan():
+				requested <- command
+				cancel()
+			case <-reconcileCtx.Done():
+			}
+		}()
+
+		readCluster, err = r.GetCluster(reconcileCtx)
+		Expect(err).ToNot(HaveOccurred())
+		result, err = r.reconcilePrimary(reconcileCtx, readCluster)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.IsZero()).To(BeTrue())
+
+		restarted, err := r.reconcileOldPrimary(reconcileCtx, readCluster, false)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(restarted).To(BeTrue())
+		Expect(requested).To(Receive(BeEquivalentTo("ShutDownFastImmediate")))
+		Expect(storedStatus().CurrentPrimary).To(Equal(apiv1.CanceledSwitchoverMarker))
 	})
 })
