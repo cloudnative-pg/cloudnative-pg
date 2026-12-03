@@ -76,6 +76,9 @@ var _ = Describe("promote subcommand tests", func() {
 		for _, name := range []string{"cluster1-1", "cluster1-2", "cluster1-3"} {
 			pods = append(pods, &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+				Status: corev1.PodStatus{
+					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+				},
 			})
 		}
 		client = fake.NewClientBuilder().WithScheme(scheme.BuildWithAllKnownScheme()).
@@ -93,6 +96,23 @@ var _ = Describe("promote subcommand tests", func() {
 		Expect(cl.Status.PhaseReason).To(Equal("Switching over to cluster1-2"))
 		Expect(meta.IsStatusConditionTrue(cl.Status.Conditions, string(apiv1.ConditionClusterReady))).
 			To(BeFalse())
+	})
+
+	// A former primary that has not rejoined yet is not ready: as the target
+	// of a switchover it would stop the primary and never take its place
+	It("does not start a switchover to an instance that is not ready, even with force", func(ctx SpecContext) {
+		var pod corev1.Pod
+		Expect(client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "cluster1-2"}, &pod)).To(Succeed())
+		pod.Status.Conditions[0].Status = corev1.ConditionFalse
+		Expect(client.Status().Update(ctx, &pod)).To(Succeed())
+
+		err := Promote(ctx, client, namespace, "cluster1", "cluster1-2", true)
+		Expect(err).To(MatchError(ContainSubstring("not ready")))
+
+		var cl apiv1.Cluster
+		Expect(client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "cluster1"}, &cl)).To(Succeed())
+		Expect(cl.Status.TargetPrimary).To(Equal("cluster1-1"))
+		Expect(cl.Status.Phase).To(Equal(apiv1.PhaseHealthy))
 	})
 
 	It("ignores the promotion if the target pod is missing", func(ctx SpecContext) {
@@ -120,6 +140,12 @@ var _ = Describe("promote subcommand tests", func() {
 			cl.Status.TargetPrimary = "cluster1-2"
 			cl.Status.Phase = apiv1.PhaseSwitchover
 			Expect(client.Status().Update(ctx, &cl)).To(Succeed())
+
+			// The old primary stops as soon as the switchover starts
+			var pod corev1.Pod
+			Expect(client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "cluster1-1"}, &pod)).To(Succeed())
+			pod.Status.Conditions[0].Status = corev1.ConditionFalse
+			Expect(client.Status().Update(ctx, &pod)).To(Succeed())
 		})
 
 		It("reports that the switchover is in progress when promoting its target", func(ctx SpecContext) {
