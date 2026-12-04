@@ -195,7 +195,7 @@ func (pair KeyPair) createAndSignPairWithValidity(
 	}
 
 	// Generate a new private key
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -321,6 +321,9 @@ func (pair *KeyPair) RenewCertificate(
 	newCertificate.NotAfter = notAfter
 	newCertificate.SerialNumber = serialNumber
 	newCertificate.DNSNames = altDNSNames
+	// Clear the signature algorithm inherited from the old certificate, so
+	// that x509 derives it from the key signing now.
+	newCertificate.SignatureAlgorithm = x509.UnknownSignatureAlgorithm
 
 	if parentCertificate == nil {
 		parentCertificate = &newCertificate
@@ -462,7 +465,7 @@ func createCAWithValidity(
 	if err != nil {
 		return nil, err
 	}
-	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	rootKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}

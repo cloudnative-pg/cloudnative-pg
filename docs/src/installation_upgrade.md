@@ -523,6 +523,44 @@ it is configured, instead of being `0`. Use `expected` and `observed` instead.
 See ["Synchronous replication metrics"](monitoring.md#synchronous-replication-metrics)
 for details and a recommended alert.
 
+#### Default certificate keys changed to ECDSA P-384
+
+Starting from version 1.31.0, the operator generates the cluster CA, the server
+certificate, the streaming replication client certificate and the pooler
+certificate using ECDSA keys on the NIST P-384 curve, signed with SHA-384.
+Previous versions used the NIST P-256 curve. Certificates that you provide
+yourself, or that cert-manager issues, are not affected.
+
+Clusters created before 1.31.0 are not rotated. Their certificates and CA keep
+the P-256 keys, which are kept when the certificates are renewed, and
+certificates issued from a P-256 CA continue to be verified and renewed
+correctly. No action is required.
+
+Moving a cluster to P-384 replaces its CA, so plan for the impact on clients
+first. Applications that verify the server using the previous `ca.crt` must be
+given the new one, and the client certificates issued from the previous CA must
+be issued again. The same applies to replica clusters and `externalClusters`
+that hold a copy of the previous `ca.crt`.
+
+To move a cluster, delete the operator-managed secrets with a single command:
+
+```sh
+kubectl delete secret -n <namespace> \
+  <cluster-name>-ca <cluster-name>-server <cluster-name>-replication \
+  <cluster-name>-pooler
+```
+
+Omit `<cluster-name>-pooler` if the cluster has no `Pooler`. If the pooler
+secret is left in place, it keeps a certificate signed by the previous CA, and
+PostgreSQL rejects the connections of the pooler.
+
+The order matters. The operator does not sign a valid certificate again when
+its CA changes, so a certificate deleted before the CA is issued again under
+the old CA. Expect a short window of connection errors while the instances
+load the new secrets. The instances are not restarted.
+
+See ["Certificates"](certificates.md) for how to check the key algorithm in use.
+
 ### Upgrading to 1.30.0
 
 :::info[Important]
