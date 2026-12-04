@@ -321,8 +321,8 @@ func (pair *KeyPair) RenewCertificate(
 	newCertificate.NotAfter = notAfter
 	newCertificate.SerialNumber = serialNumber
 	newCertificate.DNSNames = altDNSNames
-	// The old certificate carries the hash of the key that signed it: unset
-	// it, so that the new signature uses the one fitting the key signing now.
+	// Clear the signature algorithm inherited from the old certificate, so
+	// that x509 derives it from the key signing now.
 	newCertificate.SignatureAlgorithm = x509.UnknownSignatureAlgorithm
 
 	if parentCertificate == nil {
