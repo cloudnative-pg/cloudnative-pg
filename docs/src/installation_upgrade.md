@@ -286,8 +286,8 @@ sets `terminationGracePeriodSeconds` to 5 seconds by default, the difference
 between the default `leaseDurationSeconds` and `renewDeadlineSeconds` of the
 primary lease. Previously the kubelet used the pod-level grace period
 (`.spec.stopDelay`, 1800 seconds by default) when it killed a container whose
-liveness probe failed. A stuck instance manager could stay up for that long
-while a replica was promoted.
+liveness probe failed. An instance manager that could no longer receive signals
+could keep the container running for that long while a replica was promoted.
 
 Clusters that already set
 `.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. If you

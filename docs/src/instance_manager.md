@@ -194,8 +194,9 @@ timeoutSeconds: 5
 The `failureThreshold` value is automatically calculated by dividing
 `livenessProbeTimeout` by `periodSeconds`.
 
-After a failure, the kubelet waits for `terminationGracePeriodSeconds` before it
-kills the container. See
+The grace period starts only once the probe is declared failed, that is after
+`failureThreshold` consecutive failures: the kubelet then waits for
+`terminationGracePeriodSeconds` before it kills the container. See
 [Termination grace period of the liveness probe](#termination-grace-period-of-the-liveness-probe).
 
 By default, `.spec.livenessProbeTimeout` is set to `30` seconds. This means the
@@ -235,38 +236,42 @@ spec:
 ### Termination grace period of the liveness probe
 
 When the liveness probe fails, the kubelet sends `SIGTERM` to the container and
-waits for a grace period before sending `SIGKILL`. A stuck instance manager, for
-example one that is frozen, cannot act on `SIGTERM`, so only the `SIGKILL`
-stops the container, and PostgreSQL with it. Until then the instance manager
-can neither renew the [primary lease](failover.md#safe-primary-election) nor run
-the [isolation check](#primary-isolation).
+waits for a grace period before sending `SIGKILL`. If the instance manager can
+no longer receive signals while its subprocesses keep running, it cannot act on
+`SIGTERM`: only the `SIGKILL` stops the container, and PostgreSQL with it. Until
+then the instance manager can neither renew the
+[primary lease](failover.md#safe-primary-election) nor run the
+[isolation check](#primary-isolation).
 
 CloudNativePG sets the `terminationGracePeriodSeconds` of the liveness probe to
 `5` seconds by default, which is the difference between the default
 `leaseDurationSeconds` (15) and `renewDeadlineSeconds` (10) of the
 [primary lease](failover.md#tuning-the-primary-lease). Without it, the kubelet
 would use the grace period of the Pod, `.spec.stopDelay`, which is 1800 seconds
-by default, and a stuck instance manager would stay up for about 30 minutes
-after the liveness probe failure.
+by default, and the container would keep running for about 30 minutes after
+the liveness probe failure.
 
 :::info
-A stuck instance manager is unlikely. It is the main process (`PID 1`) of the
-container, so if it exits or crashes, the container and PostgreSQL stop with it
-and the kubelet restarts them. The problem arises only if it hangs while
-PostgreSQL keeps running. Even then, two primaries also need a failure that
-breaks replication, for example a network partition between the primary and the
-replicas: the operator promotes a replica only when no replica is still
-streaming from the primary. Only clients connected directly to the old primary
-are affected, as the `-rw` service points to the new primary after the
-promotion.
+This is unlikely to happen. The instance manager is the main process (`PID 1`)
+of the container: if it exits or crashes, the container and PostgreSQL stop
+together, and the kubelet restarts them. The problem arises only if the
+instance manager can no longer receive signals while its subprocesses, including
+PostgreSQL, keep running.
+
+Even then, no replica is promoted by this alone. The operator promotes a replica
+only when no replica is still streaming from the primary, and a running
+PostgreSQL keeps streaming. Two primaries need a second failure that breaks
+replication, for example a network partition between the primary and the
+replicas. Only clients connected directly to the old primary are then affected,
+as the `-rw` service points to the new primary after the promotion.
 :::
 
 The setting only applies to a container killed because the liveness probe
 failed. Regular shutdowns, switchovers and rolling updates still wait for
 `.spec.stopDelay`. The kubelet kills the container with `SIGKILL`, so PostgreSQL
 does not shut down cleanly and runs crash recovery when the container starts
-again. A short value trades a longer recovery after a stuck instance manager for
-a shorter window in which the old primary can accept writes.
+again. A short value trades a possible crash recovery for a shorter window in
+which the old primary can accept writes.
 
 You can change the value with
 `.spec.probes.liveness.terminationGracePeriodSeconds`.
@@ -279,7 +284,7 @@ over the lease after observing it unchanged for `leaseDurationSeconds`. With the
 default settings, the promotion comes about `leaseDurationSeconds` plus 4 to 5
 seconds after the Pod stops being ready. The kill comes `livenessProbeTimeout`
 (30 seconds by default) plus the termination grace period after the instance
-manager gets stuck.
+manager stops receiving signals.
 
 With the default probe settings, keep the termination grace period at most
 `leaseDurationSeconds` minus 5 seconds. The 5 seconds cover the difference in
