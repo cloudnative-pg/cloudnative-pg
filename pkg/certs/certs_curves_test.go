@@ -191,6 +191,25 @@ var _ = Describe("Curve compatibility", func() {
 		Expect(cert.SignatureAlgorithm).To(Equal(x509.ECDSAWithSHA384))
 	})
 
+	It("signs a renewed leaf with the hash of the CA that renews it", func() {
+		names := []string{"cluster-rw"}
+		oldCA := keyPairOnCurve(elliptic.P256(), true, "ca", nil, nil)
+		leaf := keyPairOnCurve(elliptic.P256(), false, "cluster-rw", names, oldCA)
+
+		newCA := keyPairOnCurve(elliptic.P384(), true, "ca", nil, nil)
+		caKey, err := newCA.ParseECPrivateKey()
+		Expect(err).ToNot(HaveOccurred())
+		caCert, err := newCA.ParseCertificate()
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(leaf.RenewCertificate(caKey, caCert, names)).To(Succeed())
+
+		cert, err := leaf.ParseCertificate()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cert.SignatureAlgorithm).To(Equal(x509.ECDSAWithSHA384))
+		Expect(leaf.IsValid(newCA, nil)).To(Succeed())
+	})
+
 	It("renews a leaf when the DNS names change", func() {
 		ca := keyPairOnCurve(elliptic.P256(), true, "ca", nil, nil)
 		names := []string{"cluster-rw"}
