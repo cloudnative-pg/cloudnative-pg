@@ -269,6 +269,31 @@ only the operator itself.
 
 ### Upgrading to 1.31.0
 
+:::warning
+Upgrading to 1.31.0 triggers a one-time rolling update of every cluster, because
+two changes modify the Pod definition: the default termination grace period of
+the liveness probe, and the `ServiceAccount` token that is no longer mounted
+automatically. The update is governed by the `primaryUpdateStrategy` option, as
+described in the ["Upgrades"](#upgrades) section. You can plan it in a
+maintenance window, and use [Spread Upgrades](#spread-upgrades) to avoid rolling
+out all the clusters at the same time.
+:::
+
+#### Default termination grace period of the liveness probe
+
+Starting from version 1.31.0, the liveness probe of the `postgres` container
+sets `terminationGracePeriodSeconds` to 5 seconds by default, the difference
+between the default `leaseDurationSeconds` and `renewDeadlineSeconds` of the
+primary lease. Previously the kubelet used the pod-level grace period
+(`.spec.stopDelay`, 1800 seconds by default) when it killed a container whose
+liveness probe failed. A stuck instance manager could stay up for that long
+while a replica was promoted.
+
+Clusters that already set
+`.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. If you
+change `.spec.primaryLease`, review the value as described in
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe).
+
 #### The `ServiceAccount` token is no longer mounted automatically
 
 Starting from version 1.31.0, CloudNativePG sets
@@ -282,10 +307,8 @@ explicit `kube-api-access` projected volume that the operator adds at the
 canonical path `/var/run/secrets/kubernetes.io/serviceaccount` of the
 containers that need it.
 A `ServiceAccount` that you provide through `serviceAccountName` is left
-untouched. Existing Pods don't have the new setting, so upgrading the operator
-triggers a one-time rolling update of every cluster, governed by the
-`primaryUpdateStrategy` option, as described in the
-["Upgrades"](#upgrades) section. You can plan it in a maintenance window.
+untouched. Existing Pods don't have the new setting, so they are rolled out, as
+described in the warning above.
 If you have policies, sidecars, or tooling that depend on the automatic mount
 in the instance Pods, review them before upgrading.
 

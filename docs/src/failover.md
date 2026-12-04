@@ -295,6 +295,12 @@ These timings also set how fast an isolated primary stops. See
 keep between them and the isolation check `requestTimeout`.
 :::
 
+:::warning
+The termination grace period of the liveness probe does not follow these
+timings. If you change `leaseDurationSeconds`, review it as described in
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe).
+:::
+
 :::note
 `leaseDurationSeconds` and `retryPeriodSeconds` govern two different timings.
 After an abrupt primary loss (the previous primary did not release the lease), the
@@ -424,13 +430,14 @@ messages. The WAL receivers on the replicas stay connected, and the failover
 waits for them, so no replica is promoted. To recover, enable
 the
 [kubelet systemd watchdog](https://kubernetes.io/docs/reference/node/systemd-watchdog/)
-(`WatchdogSec`, for example `15s`, in the kubelet unit) and set
-`.spec.probes.liveness.terminationGracePeriodSeconds` to a short value, for
-example `30`. systemd restarts the hung kubelet, which fails the liveness probe
-and kills the container when the probe grace period ends. Without this value,
-the kill waits for the pod grace period (`.spec.stopDelay`, 1800 seconds by
-default). Check that `systemctl show kubelet -p WatchdogUSec` shows the value
-you set.
+(`WatchdogSec`, for example `15s`, in the kubelet unit). systemd restarts the
+hung kubelet, which fails the liveness probe and kills the container when the
+probe grace period ends. That period is 5 seconds by default, so the kill does
+not wait for the pod grace period (`.spec.stopDelay`, 1800 seconds by default).
+See
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
+to change it. Check that `systemctl show kubelet -p WatchdogUSec` shows the
+value you set.
 
 ## Failover Quorum (Quorum-based Failover)
 
