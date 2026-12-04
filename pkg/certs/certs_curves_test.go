@@ -98,10 +98,15 @@ func expectedSignatureAlgorithm(curve elliptic.Curve) x509.SignatureAlgorithm {
 }
 
 var _ = Describe("Curve compatibility", func() {
-	curves := map[string]elliptic.Curve{"P-256": elliptic.P256(), "P-384": elliptic.P384()}
+	// A slice, not a map, to get the same spec order on every run
+	curves := []struct {
+		name  string
+		curve elliptic.Curve
+	}{{"P-256", elliptic.P256()}, {"P-384", elliptic.P384()}}
 
-	for leafName, leafCurve := range curves {
-		for caName, caCurve := range curves {
+	for _, leaf := range curves {
+		for _, ca := range curves {
+			leafName, leafCurve, caName, caCurve := leaf.name, leaf.curve, ca.name, ca.curve
 			Context("with a "+leafName+" leaf and a "+caName+" CA", func() {
 				var (
 					ca   *KeyPair
@@ -139,7 +144,8 @@ var _ = Describe("Curve compatibility", func() {
 		}
 	}
 
-	for caName, caCurve := range curves {
+	for _, ca := range curves {
+		caName, caCurve := ca.name, ca.curve
 		Context("with a "+caName+" CA", func() {
 			var ca *KeyPair
 
