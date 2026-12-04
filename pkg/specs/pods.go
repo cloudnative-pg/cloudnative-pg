@@ -107,21 +107,6 @@ const (
 
 	// LivenessProbePeriod is the period set for the postgres instance liveness probe
 	LivenessProbePeriod = 10
-
-	// LivenessProbeTerminationGracePeriod is the default grace period, in
-	// seconds, given to the postgres container after a liveness probe failure,
-	// before the kubelet kills it. It is the primary lease duration minus its
-	// renew deadline: a stuck instance manager (e.g. SIGSTOPped) can't handle
-	// SIGTERM, and the kubelet would otherwise wait for the pod-level grace
-	// period, far longer than the lease, leaving two potential lease holders.
-	//
-	// It uses the default lease timings, not a user-supplied
-	// `.spec.primaryLease`. If you change the lease duration or the renew
-	// deadline, set `.spec.probes.liveness.terminationGracePeriodSeconds`
-	// to keep this relation. See
-	// https://github.com/cloudnative-pg/cloudnative-pg/issues/12119
-	LivenessProbeTerminationGracePeriod = int64(apiv1.DefaultPrimaryLeaseDurationSeconds -
-		apiv1.DefaultPrimaryLeaseRenewDeadlineSeconds)
 )
 
 // EnvConfig carries the environment configuration of a container
@@ -276,7 +261,7 @@ func createPostgresContainers(cluster apiv1.Cluster, envConfig EnvConfig) []core
 			LivenessProbe: &corev1.Probe{
 				PeriodSeconds:                 LivenessProbePeriod,
 				TimeoutSeconds:                5,
-				TerminationGracePeriodSeconds: ptr.To(LivenessProbeTerminationGracePeriod),
+				TerminationGracePeriodSeconds: ptr.To(livenessProbeTerminationGracePeriod(&cluster)),
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path:   url.PathHealth,
@@ -354,6 +339,15 @@ func createPostgresContainers(cluster apiv1.Cluster, envConfig EnvConfig) []core
 	}
 
 	return containers
+}
+
+// livenessProbeTerminationGracePeriod returns the default time, in seconds,
+// the kubelet waits before killing the postgres container after a liveness
+// failure. It is a third of the primary lease duration, at least 1 second.
+// Without it the pod-level grace period applies, which is much longer than the
+// lease.
+func livenessProbeTerminationGracePeriod(cluster *apiv1.Cluster) int64 {
+	return max(1, int64(cluster.GetPrimaryLeaseDuration().Seconds())/3)
 }
 
 // ensureCustomProbesConfiguration applies the custom probe configuration

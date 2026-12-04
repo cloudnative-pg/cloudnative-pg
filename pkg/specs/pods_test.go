@@ -1131,13 +1131,30 @@ var _ = Describe("instance probes", func() {
 		}
 	})
 
-	It("bounds the liveness probe termination grace period by the lease slack", func(ctx SpecContext) {
+	It("sets the default liveness probe termination grace period to a third of the lease", func(ctx SpecContext) {
 		pod, err := NewInstance(ctx, apiv1.Cluster{}, 1)
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
 			To(HaveValue(BeEquivalentTo(5)))
 	})
+
+	DescribeTable("derives the default liveness probe termination grace period from the primary lease",
+		func(ctx SpecContext, lease int32, expected int) {
+			cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{PrimaryLease: &apiv1.PrimaryLeaseConfiguration{
+				LeaseDurationSeconds: ptr.To(lease),
+			}}}
+			pod, err := NewInstance(ctx, cluster, 1)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
+				To(HaveValue(BeEquivalentTo(expected)))
+		},
+		Entry("a short lease", int32(9), 3),
+		Entry("a lease that is not a multiple of three", int32(10), 3),
+		Entry("a long lease", int32(60), 20),
+		Entry("a lease too short for a third, clamped to one second", int32(1), 1),
+	)
 
 	It("keeps the default grace period when the user tunes other liveness probe fields", func(ctx SpecContext) {
 		cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{Probes: &apiv1.ProbesConfiguration{

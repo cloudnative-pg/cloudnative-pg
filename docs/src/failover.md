@@ -295,9 +295,10 @@ These timings also set how fast an isolated primary stops. See
 keep between them and the isolation check `requestTimeout`.
 :::
 
-:::warning
-The termination grace period of the liveness probe does not follow these
-timings. If you change `leaseDurationSeconds`, review it as described in
+:::note
+The default termination grace period of the liveness probe is a third of
+`leaseDurationSeconds`, so changing `leaseDurationSeconds` rolls out the
+instances when it changes that default. See
 [Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe).
 :::
 
@@ -320,7 +321,9 @@ cost of more frequent lease renewals against the API server.
 The primary instance captures these timings the first time it acquires the
 lease. Changing `.spec.primaryLease` on a running cluster therefore takes effect
 only after the affected primary Pod restarts; until then the primary keeps using
-the values it started with.
+the values it started with. A change of `leaseDurationSeconds` that changes the
+default grace period of the liveness probe restarts it through a rollout; other
+changes do not.
 :::
 
 ## RTO and RPO impact
@@ -432,8 +435,9 @@ the
 [kubelet systemd watchdog](https://kubernetes.io/docs/reference/node/systemd-watchdog/)
 (`WatchdogSec`, for example `15s`, in the kubelet unit). systemd restarts the
 hung kubelet, which fails the liveness probe and kills the container when the
-probe grace period ends. That period is 5 seconds by default, so the kill does
-not wait for the pod grace period (`.spec.stopDelay`, 1800 seconds by default).
+probe grace period ends. That period is a third of `leaseDurationSeconds`
+(5 seconds by default), so the kill does not wait for the pod grace period
+(`.spec.stopDelay`, 1800 seconds by default).
 See
 [Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
 to change it. Check that `systemctl show kubelet -p WatchdogUSec` shows the
