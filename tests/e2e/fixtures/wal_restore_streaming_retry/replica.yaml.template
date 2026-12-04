@@ -5,6 +5,13 @@ metadata:
 spec:
   instances: 1
 
+  # Debug logging to find out why the standby sometimes never streams
+  postgresql:
+    parameters:
+      log_min_messages: debug2
+      log_connections: "on"
+      log_disconnections: "on"
+
   bootstrap:
     pg_basebackup:
       source: streaming-retry-source
