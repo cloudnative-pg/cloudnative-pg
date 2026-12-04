@@ -107,6 +107,15 @@ const (
 
 	// LivenessProbePeriod is the period set for the postgres instance liveness probe
 	LivenessProbePeriod = 10
+
+	// LivenessProbeTerminationGracePeriod is the default grace period, in
+	// seconds, given to the postgres container after a liveness probe failure,
+	// before the kubelet kills it. It is the primary lease duration minus its
+	// renew deadline: a stuck instance manager (e.g. SIGSTOPped) can't handle
+	// SIGTERM, and the kubelet would otherwise wait for the pod-level grace
+	// period, far longer than the lease, leaving two potential lease holders.
+	LivenessProbeTerminationGracePeriod = int64(apiv1.DefaultPrimaryLeaseDurationSeconds -
+		apiv1.DefaultPrimaryLeaseRenewDeadlineSeconds)
 )
 
 // EnvConfig carries the environment configuration of a container
@@ -259,8 +268,9 @@ func createPostgresContainers(cluster apiv1.Cluster, envConfig EnvConfig) []core
 			// This is the default liveness probe, and can be overridden
 			// by the user configuration in cluster.spec.probes.liveness
 			LivenessProbe: &corev1.Probe{
-				PeriodSeconds:  LivenessProbePeriod,
-				TimeoutSeconds: 5,
+				PeriodSeconds:                 LivenessProbePeriod,
+				TimeoutSeconds:                5,
+				TerminationGracePeriodSeconds: ptr.To(LivenessProbeTerminationGracePeriod),
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path:   url.PathHealth,

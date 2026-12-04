@@ -1129,6 +1129,49 @@ var _ = Describe("instance probes", func() {
 			Expect(probe.HTTPGet.Scheme).To(Equal(corev1.URISchemeHTTPS))
 		}
 	})
+
+	It("bounds the liveness probe termination grace period by the lease slack", func(ctx SpecContext) {
+		pod, err := NewInstance(ctx, apiv1.Cluster{}, 1)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
+			To(HaveValue(BeEquivalentTo(5)))
+	})
+
+	It("keeps the default grace period when the user tunes other liveness probe fields", func(ctx SpecContext) {
+		cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{Probes: &apiv1.ProbesConfiguration{
+			Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{PeriodSeconds: 3, FailureThreshold: 7}},
+		}}}
+		pod, err := NewInstance(ctx, cluster, 1)
+		Expect(err).ToNot(HaveOccurred())
+
+		probe := pod.Spec.Containers[0].LivenessProbe
+		Expect(probe.PeriodSeconds).To(BeEquivalentTo(3))
+		Expect(probe.FailureThreshold).To(BeEquivalentTo(7))
+		Expect(probe.TerminationGracePeriodSeconds).To(HaveValue(BeEquivalentTo(5)))
+	})
+
+	It("respects an explicit zero liveness probe termination grace period", func(ctx SpecContext) {
+		cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{Probes: &apiv1.ProbesConfiguration{
+			Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{TerminationGracePeriodSeconds: ptr.To[int64](0)}},
+		}}}
+		pod, err := NewInstance(ctx, cluster, 1)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
+			To(HaveValue(BeEquivalentTo(0)))
+	})
+
+	It("lets the user override the liveness probe termination grace period", func(ctx SpecContext) {
+		cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{Probes: &apiv1.ProbesConfiguration{
+			Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{TerminationGracePeriodSeconds: ptr.To[int64](30)}},
+		}}}
+		pod, err := NewInstance(ctx, cluster, 1)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
+			To(HaveValue(BeEquivalentTo(30)))
+	})
 })
 
 var _ = Describe("AddBootstrapInitContainer", func() {
