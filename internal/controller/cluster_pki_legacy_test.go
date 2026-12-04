@@ -233,4 +233,42 @@ var _ = Describe("setupPostgresPKI with certificates generated using P-256", fun
 		Expect(getSecret(ctx, cluster.GetServerCASecretName()).Data).To(Equal(firstCA.Data))
 		Expect(getSecret(ctx, cluster.GetServerTLSSecretName()).Data).To(Equal(firstServer.Data))
 	})
+
+	It("issues P-384 leaf certificates under the existing P-256 CA", func(ctx SpecContext) {
+		seedExpiredP256PKI(time.Now().Add(5 * 365 * 24 * time.Hour))
+		oldCA := getSecret(ctx, cluster.GetServerCASecretName())
+
+		// The server and replication leaves are gone and the pooler one does
+		// not exist yet: the operator must issue all of them under the old CA
+		for _, name := range []string{cluster.GetServerTLSSecretName(), cluster.GetReplicationSecretName()} {
+			Expect(r.Client.Delete(ctx, getSecret(ctx, name))).To(Succeed())
+		}
+		poolerSecretName := cluster.Name + "-pooler"
+		cluster.Status.PoolerIntegrations = &apiv1.PoolerIntegrations{
+			PgBouncerIntegration: apiv1.PgBouncerIntegrationStatus{Secrets: []string{poolerSecretName}},
+		}
+
+		Expect(r.setupPostgresPKI(ctx, cluster)).To(Succeed())
+		Expect(r.reconcilePoolerSecrets(ctx, cluster)).To(Succeed())
+
+		ca := getSecret(ctx, cluster.GetServerCASecretName())
+		Expect(ca.Data).To(Equal(oldCA.Data))
+
+		server := getSecret(ctx, cluster.GetServerTLSSecretName())
+		replication := getSecret(ctx, cluster.GetReplicationSecretName())
+		pooler := getSecret(ctx, poolerSecretName)
+		Expect(validateLeafCertificate(ca, server, serverOpts())).To(Succeed())
+		Expect(validateLeafCertificate(ca, replication, clientOpts())).To(Succeed())
+		Expect(validateLeafCertificate(ca, pooler, clientOpts())).To(Succeed())
+
+		for _, secret := range []*corev1.Secret{server, replication, pooler} {
+			pair, err := certs.ParseServerSecret(secret)
+			Expect(err).ToNot(HaveOccurred())
+			key, err := pair.ParseECPrivateKey()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(key.Curve).To(Equal(elliptic.P384()))
+			// The signature follows the key of the CA, which is still P-256
+			Expect(parseSecretCert(secret, certs.TLSCertKey).SignatureAlgorithm).To(Equal(x509.ECDSAWithSHA256))
+		}
+	})
 })
