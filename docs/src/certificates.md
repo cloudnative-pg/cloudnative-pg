@@ -82,9 +82,19 @@ SHA-384.
     Clusters created by previous releases of CloudNativePG use ECDSA keys with
     the NIST P-256 curve. These keys are not rotated when the operator is
     upgraded: renewals keep the existing keys, and certificates issued from a
-    P-256 CA keep being verified and renewed correctly. To move an existing
-    cluster to P-384, delete its CA and certificate secrets, so that the
-    operator generates them again.
+    P-256 CA keep being verified and renewed correctly.
+
+    To move an existing cluster to P-384, delete the following secrets
+    with a single command, the CA secret first, so that the operator
+    generates them again: `<cluster-name>-ca`, `<cluster-name>-server`,
+    `<cluster-name>-replication` and, if the cluster has a `Pooler`,
+    `<cluster-name>-pooler`. If the pooler secret is left in place, it keeps
+    a certificate signed by the previous CA, and PostgreSQL rejects the
+    connections of the pooler.
+
+    The new CA replaces the previous one: clients that verify the server
+    using the previous `ca.crt` must be given the new one, and the client
+    certificates issued from the previous CA must be issued again.
 :::
 
 ### Server certificates
