@@ -582,7 +582,8 @@ replication.
     4. Every second, it checks how many of the synchronous replicas have
        flushed that position, for example while they catch up with a newly
        promoted primary. When there are at least as many as the configured
-       synchronous number, it lists them in the resource.
+       synchronous number, the primary publishes the full list of configured
+       standby names in the resource. Some listed standbys may still be catching up.
 
     The wait does not need write traffic: on an idle cluster the replicas
     already have that position.
