@@ -20,11 +20,11 @@ intended for public testing prior to the final release.
 
 ## Current Preview Version
 
-The current preview version is **1.31.0-rc1**.
+The current preview version is **1.31.0-rc2**.
 
 For more information on the current preview version and how to test, please view the links below:
 
-- [Announcement](https://cloudnative-pg.io/releases/cloudnative-pg-1-31.0-rc1-released/)
+- [Announcement](https://cloudnative-pg.io/releases/cloudnative-pg-1-31.0-rc2-released/)
 - [Documentation](https://cloudnative-pg.io/docs/preview/)
 - [Upgrade instructions](installation_upgrade.md#upgrading-to-1310)
 
@@ -76,7 +76,7 @@ non-production environment:
 - **Report Issues:** **Immediately report any issues or unexpected behavior**
   by opening a GitHub issue and clearly marking it with a **`Release
   Candidate`** tag or label, along with the RC version number
-  (e.g., `1.31.0-rc1`).
+  (e.g., `1.31.0-rc2`).
 
 ## Usage Advisory
 
