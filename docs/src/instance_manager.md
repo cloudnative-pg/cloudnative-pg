@@ -307,7 +307,7 @@ spec:
 
 :::warning
 The default of 5 seconds does not follow `.spec.primaryLease`. If you set
-`leaseDurationSeconds` to 10 or less, set the termination grace period
+`leaseDurationSeconds` to less than 10, set the termination grace period
 explicitly as well.
 :::
 
