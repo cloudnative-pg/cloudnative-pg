@@ -15,7 +15,7 @@ spec:
   secretName: server-ca-key-pair
   privateKey:
     algorithm: ECDSA
-    size: 384
+    size: 384 # NIST P-384; cert-manager also accepts 256 and 521
   issuerRef:
     name: selfsigned-issuer
     kind: Issuer
@@ -70,7 +70,7 @@ spec:
   secretName: client-ca-key-pair
   privateKey:
     algorithm: ECDSA
-    size: 384
+    size: 384 # NIST P-384; cert-manager also accepts 256 and 521
   issuerRef:
     name: selfsigned-issuer
     kind: Issuer
