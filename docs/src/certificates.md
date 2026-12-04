@@ -74,6 +74,19 @@ cluster's DNS zone is set to `cluster.local` by default. This behavior can be
 customized by setting the `KUBERNETES_CLUSTER_DOMAIN` environment variable. A
 convenient alternative is to use the [operator's configuration capability](operator_conf.md).
 
+The operator generates the keys of the CA and of the certificates it issues
+using ECDSA with the NIST P-384 curve, and signs the certificates with
+SHA-384.
+
+:::info[Important]
+    Clusters created by previous releases of CloudNativePG use ECDSA keys with
+    the NIST P-256 curve. These keys are not rotated when the operator is
+    upgraded: renewals keep the existing keys, and certificates issued from a
+    P-256 CA keep being verified and renewed correctly. To move an existing
+    cluster to P-384, delete its CA and certificate secrets, so that the
+    operator generates them again.
+:::
+
 ### Server certificates
 
 #### Server CA secret

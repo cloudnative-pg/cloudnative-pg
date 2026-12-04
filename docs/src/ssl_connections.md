@@ -60,7 +60,7 @@ Certificate:
     Version: 3 (0x2)
     Serial Number:
       5d:e1:72:8a:39:9f:ce:51:19:9d:21:ff:1e:4b:24:5d
-    Signature Algorithm: ecdsa-with-SHA256
+    Signature Algorithm: ecdsa-with-SHA384
     Issuer: OU = default, CN = cluster-example
     Validity
       Not Before: Mar 22 10:22:14 2021 GMT

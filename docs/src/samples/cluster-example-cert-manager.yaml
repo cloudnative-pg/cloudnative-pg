@@ -15,7 +15,7 @@ spec:
   secretName: server-ca-key-pair
   privateKey:
     algorithm: ECDSA
-    size: 256
+    size: 384
   issuerRef:
     name: selfsigned-issuer
     kind: Issuer
@@ -70,7 +70,7 @@ spec:
   secretName: client-ca-key-pair
   privateKey:
     algorithm: ECDSA
-    size: 256
+    size: 384
   issuerRef:
     name: selfsigned-issuer
     kind: Issuer
