@@ -111,7 +111,14 @@ func RenewLeafCertificate(caSecret *corev1.Secret, secret *corev1.Secret, altDNS
 		return false, err
 	}
 
-	if !expiring && altDNSNamesMatch {
+	// A certificate signed by a CA that is not the one in the CA secret
+	// anymore is rejected by whoever trusts that secret
+	signedByCA, err := pair.IsSignedBy(&KeyPair{Certificate: caSecret.Data[CACertKey]})
+	if err != nil {
+		return false, err
+	}
+
+	if !expiring && altDNSNamesMatch && signedByCA {
 		return false, nil
 	}
 

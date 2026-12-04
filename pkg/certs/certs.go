@@ -379,6 +379,24 @@ func (pair *KeyPair) DoAltDNSNamesMatch(altDNSNames []string) (bool, error) {
 	return slices.Equal(cert.DNSNames, altDNSNames), nil
 }
 
+// IsSignedBy checks if the certificate has been signed with the key of the
+// passed CA certificate. Only the signature is checked: the validity period
+// and the usages of the two certificates are not
+func (pair *KeyPair) IsSignedBy(caPair *KeyPair) (bool, error) {
+	cert, err := pair.ParseCertificate()
+	if err != nil {
+		return false, err
+	}
+
+	caCert, err := caPair.ParseCertificate()
+	if err != nil {
+		return false, err
+	}
+
+	err = caCert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature)
+	return err == nil, nil
+}
+
 // CreateDerivedCA create a new CA derived from the certificate in the
 // keypair
 func (pair *KeyPair) CreateDerivedCA(commonName string, organizationalUnit string) (*KeyPair, error) {
