@@ -153,8 +153,9 @@ spec:
     storageClass: standard
     size: 1Gi
 ```
-You can update the storageClass by [Re-creating the PVCs](#Re-creating-storage)
 
+To change the storage class of an existing cluster, see
+[Changing the storage class](#changing-the-storage-class).
 
 ## Configuration via a PVC template
 
@@ -276,10 +277,11 @@ doesn't support that, you must delete the pod to trigger the resize.
 The best way to proceed is to delete one pod at a time, starting from replicas
 and waiting for each pod to be back up.
 
-## Re-creating storage
+### Re-creating storage
 
-If the storage class doesn't support volume expansion or you need to migrate to a new storageClass, you can still regenerate
-your cluster on different PVCs. Allocate new PVCs with increased storage and then move the database there. This operation is feasible only when the cluster
+If the storage class doesn't support volume expansion, you can still regenerate
+your cluster on different PVCs. Allocate new PVCs with increased storage and
+then move the database there. This operation is feasible only when the cluster
 contains more than one node.
 
 While you do that, you need to prevent the operator from changing the existing
@@ -342,26 +344,82 @@ $ kubectl get pods
 NAME                           READY   STATUS      RESTARTS   AGE
 cluster-example-1              1/1     Running     0          5m58s
 cluster-example-2              1/1     Running     0          5m43s
-cluster-example-4-join-v2      0/1     Completed   0          17s
-cluster-example-4              1/1     Running     0          10s
+cluster-example-3-join-v2      0/1     Completed   0          17s
+cluster-example-3              1/1     Running     0          10s
 ```
 
-For recreating the PVCs on a new storageClass, edit the cluster definition to include it:
-```yaml
-apiVersion: postgresql.cnpg.io/v1
-kind: Cluster
-metadata:
-  name: postgresql-storage-class
-spec:
-  instances: 3
-  storage:
-    storageClass: database
-    size: 1Gi
-```
-Then delete the pods and PVC's one by one starting with the replicas, then promote the updated running replica to primary, after the new primary is healthy you can delete the old primary pod and PVCs.
+#### Changing the storage class
 
-If using NFS refer to [CREATING-CLUSTER-NFS](https://www.postgresql.org/docs/current/creating-cluster.html#CREATING-CLUSTER-NFS)
+To move an existing cluster to a different storage class, update
+`spec.storage.storageClass` in the `Cluster` resource. For a dedicated WAL
+volume that should also move, update `spec.walStorage.storageClass`. The new
+class applies to newly provisioned PVCs.
 
+Re-create storage as described above, starting with one replica at a time.
+Wait for each replacement to become healthy and verify that its new PVCs
+use the intended storage class before proceeding. Promote a healthy replica
+on the new storage class, then re-create storage for the former primary
+after it has become a standby.
+
+## Volume reduction
+
+Kubernetes does not provide an API to shrink a PVC, and CloudNativePG's
+validating webhook rejects any attempt to decrease `.spec.storage.size`,
+`.spec.walStorage.size` or any tablespace storage size in `.spec.tablespaces`.
+You can still reduce the storage of a cluster, but only by recreating
+each instance with a smaller volume, as described below.
+
+:::warning
+CloudNativePG does not support automated volume shrinking, as it is a
+delicate operation that can lead to data loss if performed incorrectly. For
+the time being, it can only be achieved manually, through the supervised
+procedure described below.
+This procedure requires you to temporarily disable the validating webhook.
+While validation is disabled, the operator accepts spec changes that would
+normally be rejected, including unsafe or destructive ones. Proceed with
+caution and at your own risk, and re-enable validation as soon as possible.
+
+Before you start, make sure the cluster's current data, WAL, and any tablespace
+data comfortably fit within the new, smaller sizes. If they don't, the instances
+recreated on smaller volumes can fail to rejoin or quickly run out of space.
+:::
+
+To reduce the size of the persistent volumes:
+
+1. Disable the validating webhook by setting the `cnpg.io/validation: disabled`
+   annotation on the `Cluster`, set `.spec.storage.size` (and, if present,
+   `.spec.walStorage.size` or tablespace storage size in `.spec.tablespaces`)
+   to the new, smaller value, and increase `.spec.instances` by 1 to provide a
+   spare instance during the rollout.
+2. Re-enable validation by removing the `cnpg.io/validation` annotation (or
+   setting it to `enabled`). The new, smaller size is now stored in the spec
+   and is applied to every instance the operator recreates from this point on.
+   Existing instances keep their current volumes; for each one, the operator
+   logs an informational `cannot decrease storage requirement` message until
+   that instance is recreated. This is expected and harmless.
+3. Destroy one standby that still has a volume of the old size. The operator
+   provisions a replacement instance — reusing the name of the one you
+   destroyed, since instance serials are recycled — on the new, smaller volume:
+
+   ```sh
+   kubectl-cnpg destroy CLUSTER INSTANCE
+   ```
+
+4. Wait for the operator to create the replacement instance and for it to
+   become healthy.
+5. Repeat steps 3 and 4 for every remaining standby that still has an
+   old-size volume.
+6. Promote one of the newly created standbys so that the current primary —
+   which still has an old-size volume — is demoted to a standby:
+
+   ```sh
+   kubectl-cnpg promote CLUSTER INSTANCE
+   ```
+
+7. Destroy the former primary (now a standby with an old-size volume) so the
+   operator provisions its replacement on the new, smaller volume, and wait
+   until all instances are healthy.
+8. Decrease `.spec.instances` back to its original value.
 
 ## Static provisioning of persistent volumes
 

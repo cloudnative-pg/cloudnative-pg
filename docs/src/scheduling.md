@@ -48,7 +48,7 @@ metadata:
   name: cluster-example
 spec:
   instances: 3
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.1-system-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
 
   affinity:
     enablePodAntiAffinity: true # Default value
@@ -133,7 +133,7 @@ the operator-generated rules are disabled.
       requiredDuringSchedulingIgnoredDuringExecution:
       - labelSelector:
           matchExpressions:
-          - key: postgresql
+          - key: cnpg.io/cluster
             operator: Exists
             values: []
         topologyKey: "kubernetes.io/hostname"

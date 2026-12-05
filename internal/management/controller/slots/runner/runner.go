@@ -25,7 +25,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/cloudnative-pg/machinery/pkg/log"
+	"go.uber.org/multierr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/management/controller/slots/infrastructure"
@@ -105,9 +107,12 @@ func (sr *Replicator) Start(ctx context.Context) error {
 	return nil
 }
 
-func (sr *Replicator) reconcile(ctx context.Context, config *apiv1.ReplicationSlotsConfiguration) error {
-	var err error
-
+// reconcile's error is a named return value, so that the deferred recover
+// can report a panic to the caller instead of discarding it.
+func (sr *Replicator) reconcile(
+	ctx context.Context,
+	config *apiv1.ReplicationSlotsConfiguration,
+) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("recovered from a panic: %s", r)
@@ -136,18 +141,90 @@ func (sr *Replicator) reconcile(ctx context.Context, config *apiv1.ReplicationSl
 		"local", localPool.GetDsn("postgres"),
 		"podName", sr.instance.GetPodName(),
 		"config", config)
-	err = synchronizeReplicationSlots(
+	syncErr := synchronizeReplicationSlots(
 		ctx,
 		primaryDB,
 		localDB,
 		sr.instance.GetPodName(),
 		config,
 	)
-	return err
+
+	orphansErr := reconcileOrphanedFailoverSlots(ctx, primaryDB, localDB, config, sr.instance.GetPgVersion)
+
+	return multierr.Append(syncErr, orphansErr)
 }
 
-// synchronizeReplicationSlots aligns the slots in the local instance with those in the primary
-// nolint: gocognit
+// reconcileOrphanedFailoverSlots drops the orphaned failover slots when the
+// cluster is configured to synchronize the logical slots and PostgreSQL
+// supports the failover slots
+func reconcileOrphanedFailoverSlots(
+	ctx context.Context,
+	primaryDB, localDB *sql.DB,
+	config *apiv1.ReplicationSlotsConfiguration,
+	getPgVersion func() (semver.Version, error),
+) error {
+	// Without the HA slots there is no primary_slot_name, and the slot sync
+	// worker doesn't run
+	ha := config.HighAvailability
+	if ha == nil || !ha.GetEnabled() || !ha.SynchronizeLogicalDecoding {
+		return nil
+	}
+
+	pgVersion, err := getPgVersion()
+	if err != nil {
+		return fmt.Errorf("getting the PostgreSQL version: %w", err)
+	}
+
+	// The failover and synced columns exist from PostgreSQL 17
+	if pgVersion.Major() < 17 {
+		return nil
+	}
+
+	return dropOrphanedFailoverSlots(ctx, primaryDB, localDB)
+}
+
+// dropOrphanedFailoverSlots drops the failover slots this standby didn't
+// receive from the primary. A former primary keeps the failover slots it
+// created, and the slot sync worker refuses to overwrite a slot that is not
+// marked as synced: once they are dropped, the worker recreates them from the
+// primary. A slot in use is dropped by a later run, after its client
+// disconnects. A failure on one slot doesn't stop the rest; errors are
+// collected and returned together.
+func dropOrphanedFailoverSlots(ctx context.Context, primaryDB, localDB *sql.DB) error {
+	slotNames, err := infrastructure.ListOrphanedFailoverSlots(ctx, localDB)
+	if err != nil {
+		return fmt.Errorf("listing orphaned failover slots: %w", err)
+	}
+	if len(slotNames) == 0 {
+		return nil
+	}
+
+	// PostgreSQL synchronizes the slots only from a primary: in a replica
+	// cluster nothing would recreate the slots dropped here
+	inRecovery, err := infrastructure.IsInRecovery(ctx, primaryDB)
+	if err != nil {
+		return fmt.Errorf("checking if the primary is in recovery: %w", err)
+	}
+	if inRecovery {
+		return nil
+	}
+
+	var errs error
+	for _, slotName := range slotNames {
+		log.FromContext(ctx).Info("Dropping orphaned failover slot", "slotName", slotName)
+		slot := infrastructure.ReplicationSlot{SlotName: slotName}
+		if err := infrastructure.Delete(ctx, localDB, slot); err != nil {
+			errs = multierr.Append(errs, fmt.Errorf("dropping orphaned failover slot %q: %w", slotName, err))
+		}
+	}
+
+	return errs
+}
+
+// synchronizeReplicationSlots aligns the slots in the local instance with those in the primary.
+// A failure on one slot doesn't stop the rest; errors are collected and returned together.
+//
+//nolint:gocognit
 func synchronizeReplicationSlots(
 	ctx context.Context,
 	primaryDB *sql.DB,
@@ -171,6 +248,7 @@ func synchronizeReplicationSlots(
 
 	mySlotName := config.HighAvailability.GetSlotNameFromInstanceName(podName)
 
+	var errs error
 	for _, slot := range slotsInPrimary.Items {
 		if slot.SlotName == mySlotName {
 			continue
@@ -190,14 +268,15 @@ func synchronizeReplicationSlots(
 		}
 
 		if !slotsInLocal.Has(slot.SlotName) {
-			err := infrastructure.Create(ctx, localDB, slot)
-			if err != nil {
-				return err
+			if err := infrastructure.Create(ctx, localDB, slot); err != nil {
+				errs = multierr.Append(errs,
+					fmt.Errorf("creating replication slot %q: %w", slot.SlotName, err))
+				continue
 			}
 		}
-		err := infrastructure.Update(ctx, localDB, slot)
-		if err != nil {
-			return err
+		if err := infrastructure.Update(ctx, localDB, slot); err != nil {
+			errs = multierr.Append(errs,
+				fmt.Errorf("updating replication slot %q: %w", slot.SlotName, err))
 		}
 	}
 	for _, slot := range slotsInLocal.Items {
@@ -206,19 +285,20 @@ func synchronizeReplicationSlots(
 		//  * the slot used by this node
 		//  * slots holding xmin (this can happen on a former primary, and will prevent VACUUM from
 		//      removing tuples deleted by any later transaction.)
-		if !slotsInPrimary.Has(slot.SlotName) || slot.SlotName == mySlotName || slot.HoldsXmin {
-			if err := infrastructure.Delete(ctx, localDB, slot); err != nil {
-				return err
-			}
+		//  * non-HA slots, when synchronizeReplicas is disabled
+		shouldDelete := !slotsInPrimary.Has(slot.SlotName) ||
+			slot.SlotName == mySlotName ||
+			slot.HoldsXmin ||
+			(!slot.IsHA && !config.SynchronizeReplicas.GetEnabled())
+		if !shouldDelete {
+			continue
 		}
 
-		// when the user turns off the feature we should delete all the created replication slots that aren't from HA
-		if !slot.IsHA && !config.SynchronizeReplicas.GetEnabled() {
-			if err := infrastructure.Delete(ctx, localDB, slot); err != nil {
-				return err
-			}
+		if err := infrastructure.Delete(ctx, localDB, slot); err != nil {
+			errs = multierr.Append(errs,
+				fmt.Errorf("dropping replication slot %q: %w", slot.SlotName, err))
 		}
 	}
 
-	return nil
+	return errs
 }

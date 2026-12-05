@@ -23,9 +23,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	barmanWebhooks "github.com/cloudnative-pg/barman-cloud/pkg/api/webhooks"
 	"github.com/cloudnative-pg/machinery/pkg/image/reference"
@@ -37,34 +41,47 @@ import (
 	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/validation"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	validationutil "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/webhook/guard"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres/hba"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
 
 const sharedBuffersParameter = "shared_buffers"
 
+// walLevelMinimal is the "minimal" wal level
+const walLevelMinimal = "minimal"
+
 // clusterLog is for logging in this package.
 var clusterLog = log.WithName("cluster-resource").WithValues("version", "v1")
 
 // SetupClusterWebhookWithManager registers the webhook for Cluster in the manager.
 func SetupClusterWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr).For(&apiv1.Cluster{}).
-		WithValidator(newBypassableValidator(&ClusterCustomValidator{})).
+	return ctrl.NewWebhookManagedBy(mgr, &apiv1.Cluster{}).
+		WithValidator(newBypassableValidator[*apiv1.Cluster](&ClusterCustomValidator{})).
 		WithDefaulter(&ClusterCustomDefaulter{}).
 		Complete()
+}
+
+// NewClusterAdmissionGuard creates a guard to protect a reconciliation loop.
+func NewClusterAdmissionGuard() *guard.Admission[*apiv1.Cluster] {
+	return &guard.Admission[*apiv1.Cluster]{
+		Defaulter: &ClusterCustomDefaulter{},
+		Validator: newBypassableValidator[*apiv1.Cluster](&ClusterCustomValidator{}),
+	}
 }
 
 // NOTE: The 'path' attribute must follow a specific pattern and should not be modified directly here.
@@ -75,15 +92,9 @@ func SetupClusterWebhookWithManager(mgr ctrl.Manager) error {
 // Kind Cluster when those are created or updated.
 type ClusterCustomDefaulter struct{}
 
-var _ webhook.CustomDefaulter = &ClusterCustomDefaulter{}
-
 // Default implements webhook.CustomDefaulter so a webhook will be registered for the Kind Cluster.
-func (d *ClusterCustomDefaulter) Default(_ context.Context, obj runtime.Object) error {
-	cluster, ok := obj.(*apiv1.Cluster)
-	if !ok {
-		return fmt.Errorf("expected a Cluster object but got %T", obj)
-	}
-	clusterLog.Info("Defaulting for Cluster", "name", cluster.GetName(), "namespace", cluster.GetNamespace())
+func (d *ClusterCustomDefaulter) Default(_ context.Context, cluster *apiv1.Cluster) error {
+	clusterLog.Debug("Defaulting for Cluster", "name", cluster.GetName(), "namespace", cluster.GetNamespace())
 
 	cluster.Default()
 
@@ -99,18 +110,15 @@ func (d *ClusterCustomDefaulter) Default(_ context.Context, obj runtime.Object) 
 // when it is created, updated, or deleted.
 type ClusterCustomValidator struct{}
 
-var _ webhook.CustomValidator = &ClusterCustomValidator{}
-
 // ValidateCreate implements webhook.CustomValidator so a webhook will be registered for the type Cluster.
-func (v *ClusterCustomValidator) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	cluster, ok := obj.(*apiv1.Cluster)
-	if !ok {
-		return nil, fmt.Errorf("expected a Cluster object but got %T", obj)
-	}
-	clusterLog.Info("Validation for Cluster upon creation", "name", cluster.GetName(), "namespace",
+func (v *ClusterCustomValidator) ValidateCreate(_ context.Context, cluster *apiv1.Cluster) (admission.Warnings, error) {
+	clusterLog.Debug("Validation for Cluster upon creation", "name", cluster.GetName(), "namespace",
 		cluster.GetNamespace())
 
-	allErrs := v.validate(cluster)
+	allErrs := append(
+		v.validate(cluster),
+		v.validateBootstrapRecoveryWalSource(cluster)...,
+	)
 	allWarnings := v.getAdmissionWarnings(cluster)
 
 	if len(allErrs) == 0 {
@@ -118,26 +126,16 @@ func (v *ClusterCustomValidator) ValidateCreate(_ context.Context, obj runtime.O
 	}
 
 	return allWarnings, apierrors.NewInvalid(
-		schema.GroupKind{Group: "postgresql.cnpg.io", Kind: "Cluster"},
+		schema.GroupKind{Group: apiv1.SchemeGroupVersion.Group, Kind: "Cluster"},
 		cluster.Name, allErrs)
 }
 
 // ValidateUpdate implements webhook.CustomValidator so a webhook will be registered for the type Cluster.
 func (v *ClusterCustomValidator) ValidateUpdate(
 	_ context.Context,
-	oldObj, newObj runtime.Object,
+	oldCluster *apiv1.Cluster, cluster *apiv1.Cluster,
 ) (admission.Warnings, error) {
-	cluster, ok := newObj.(*apiv1.Cluster)
-	if !ok {
-		return nil, fmt.Errorf("expected a Cluster object for the newObj but got %T", newObj)
-	}
-
-	oldCluster, ok := oldObj.(*apiv1.Cluster)
-	if !ok {
-		return nil, fmt.Errorf("expected a Cluster object for the oldObj but got %T", oldObj)
-	}
-
-	clusterLog.Info("Validation for Cluster upon update", "name", cluster.GetName(), "namespace",
+	clusterLog.Debug("Validation for Cluster upon update", "name", cluster.GetName(), "namespace",
 		cluster.GetNamespace())
 
 	// applying defaults before validating updates to set any new default
@@ -159,11 +157,7 @@ func (v *ClusterCustomValidator) ValidateUpdate(
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type Cluster.
-func (v *ClusterCustomValidator) ValidateDelete(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	cluster, ok := obj.(*apiv1.Cluster)
-	if !ok {
-		return nil, fmt.Errorf("expected a Cluster object but got %T", obj)
-	}
+func (v *ClusterCustomValidator) ValidateDelete(_ context.Context, cluster *apiv1.Cluster) (admission.Warnings, error) {
 	clusterLog.Info("Validation for Cluster upon deletion", "name", cluster.GetName(), "namespace",
 		cluster.GetNamespace())
 
@@ -196,6 +190,7 @@ func (v *ClusterCustomValidator) validate(r *apiv1.Cluster) (allErrs field.Error
 		v.validateName,
 		v.validateTablespaceNames,
 		v.validateBootstrapPgBaseBackupSource,
+		v.validateBootstrapPgBaseBackupAdditionalArgs,
 		v.validateTablespaceBackupSnapshot,
 		v.validateBootstrapRecoverySource,
 		v.validateBootstrapRecoveryDataSource,
@@ -222,7 +217,10 @@ func (v *ClusterCustomValidator) validate(r *apiv1.Cluster) (allErrs field.Error
 		v.validatePromotionToken,
 		v.validatePluginConfiguration,
 		v.validateLivenessPingerProbe,
+		v.validatePodSelectorRefs,
 		v.validateExtensions,
+		v.validateServiceAccountConfig,
+		v.validatePrimaryLease,
 	}
 
 	for _, validate := range validations {
@@ -251,6 +249,7 @@ func (v *ClusterCustomValidator) validateClusterChanges(r, old *apiv1.Cluster) (
 		v.validateReplicationSlotsChange,
 		v.validateWALLevelChange,
 		v.validateReplicaClusterChange,
+		v.validateFailoverQuorumChange,
 	}
 	for _, validate := range validations {
 		allErrs = append(allErrs, validate(r, old)...)
@@ -291,7 +290,7 @@ func (v *ClusterCustomValidator) validateEnv(r *apiv1.Cluster) field.ErrorList {
 	var result field.ErrorList
 
 	for i := range r.Spec.Env {
-		if isReservedEnvironmentVariable(r.Spec.Env[i].Name) {
+		if postgres.IsReservedEnvironmentVariable(r.Spec.Env[i].Name) {
 			result = append(
 				result,
 				field.Invalid(field.NewPath("spec", "postgresql", "env").Index(i).Child("name"),
@@ -302,31 +301,6 @@ func (v *ClusterCustomValidator) validateEnv(r *apiv1.Cluster) field.ErrorList {
 	}
 
 	return result
-}
-
-// isReservedEnvironmentVariable detects if a certain environment variable
-// is reserved for the usage of the operator
-func isReservedEnvironmentVariable(name string) bool {
-	name = strings.ToUpper(name)
-
-	switch {
-	case strings.HasPrefix(name, "CNPG_"):
-		return true
-
-	case strings.HasPrefix(name, "PG"):
-		return true
-
-	case name == "POD_NAME":
-		return true
-
-	case name == "NAMESPACE":
-		return true
-
-	case name == "CLUSTER_NAME":
-		return true
-	}
-
-	return false
 }
 
 // validateInitDB validate the bootstrapping options when initdb
@@ -681,6 +655,145 @@ func (v *ClusterCustomValidator) validateBootstrapPgBaseBackupSource(r *apiv1.Cl
 				fmt.Sprintf("External cluster %v not found", r.Spec.Bootstrap.PgBaseBackup.Source)))
 	}
 
+	result = append(result, v.validateTablespaceMapping(r)...)
+
+	return result
+}
+
+// validateTablespaceMapping validates the tablespace mapping of the
+// pg_basebackup bootstrap. Locations can't contain `=` or `\`, which
+// pg_basebackup uses as separator and escape character.
+func (v *ClusterCustomValidator) validateTablespaceMapping(r *apiv1.Cluster) field.ErrorList {
+	var result field.ErrorList
+
+	basePath := field.NewPath("spec", "bootstrap", "pg_basebackup", "tablespaceMapping")
+	seenLocations := make(map[string]struct{})
+
+	for i, entry := range r.Spec.Bootstrap.PgBaseBackup.TablespaceMapping {
+		entryPath := basePath.Index(i)
+
+		if r.GetTablespaceConfiguration(entry.Name) == nil {
+			result = append(result, field.Invalid(
+				entryPath.Child("name"),
+				entry.Name,
+				fmt.Sprintf("Tablespace %v not declared in spec.tablespaces", entry.Name)))
+		}
+
+		locationPath := entryPath.Child("sourceLocation")
+		switch {
+		case !path.IsAbs(entry.SourceLocation):
+			result = append(result, field.Invalid(
+				locationPath, entry.SourceLocation, "The source location must be an absolute path"))
+		case strings.ContainsAny(entry.SourceLocation, `=\`):
+			result = append(result, field.Invalid(
+				locationPath, entry.SourceLocation, "The source location must not contain the '=' or '\\' characters"))
+		}
+
+		// pg_basebackup canonicalizes the paths before matching them
+		cleanLocation := path.Clean(entry.SourceLocation)
+		if _, found := seenLocations[cleanLocation]; found {
+			result = append(result, field.Duplicate(locationPath, entry.SourceLocation))
+		}
+		seenLocations[cleanLocation] = struct{}{}
+	}
+
+	return result
+}
+
+const (
+	// pgBaseBackupForbiddenShortOptions lists the short options of pg_basebackup
+	// that cannot be used in `additionalArgs`: target and format (-D, -F, -R, -X,
+	// -t, -T), connection (-d, -h, -p, -U, -w, -W), the creation of a permanent
+	// replication slot that nothing would consume (-C) and the options that
+	// terminate the execution (-V, -?)
+	pgBaseBackupForbiddenShortOptions = "DFRXtTdhpUwWCV?"
+
+	// pgBaseBackupShortOptionsWithValue lists the short options of pg_basebackup
+	// that consume a value. Whatever follows one of them, in the same argument,
+	// is its value and not a list of options.
+	pgBaseBackupShortOptionsWithValue = "DFirtTXZclSdhpsU"
+)
+
+// pgBaseBackupForbiddenLongOptions lists the long options of pg_basebackup
+// that cannot be used in `additionalArgs`, as the operator relies on them
+var pgBaseBackupForbiddenLongOptions = []string{
+	"pgdata",
+	"format",
+	"write-recovery-conf",
+	"wal-method",
+	"waldir",
+	"target",
+	"tablespace-mapping",
+	"create-slot",
+	"dbname",
+	"host",
+	"port",
+	"username",
+	"no-password",
+	"password",
+	"help",
+	"version",
+}
+
+// forbiddenPgBaseBackupOption checks whether a single entry of `additionalArgs`
+// is, or could be parsed by pg_basebackup as, an option that the operator
+// doesn't allow. It returns why the entry is rejected, or an empty string.
+//
+// The entries that don't start with a dash are considered values of the
+// previous option and are not inspected.
+func forbiddenPgBaseBackupOption(arg string) string {
+	switch {
+	case arg == "--":
+		return ""
+
+	case strings.HasPrefix(arg, "--"):
+		// getopt_long accepts any unambiguous abbreviation of a long option
+		name, _, _ := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+		if name == "" {
+			return ""
+		}
+		for _, forbidden := range pgBaseBackupForbiddenLongOptions {
+			if name == forbidden {
+				return fmt.Sprintf("the pg_basebackup option --%s is managed by the operator", forbidden)
+			}
+			if strings.HasPrefix(forbidden, name) {
+				return fmt.Sprintf("the pg_basebackup option --%s is an abbreviation of --%s, "+
+					"which is managed by the operator; use the full name of the option", name, forbidden)
+			}
+		}
+
+	case strings.HasPrefix(arg, "-") && len(arg) > 1:
+		// Short options can be grouped (e.g. `-vP`), and the value
+		// of the last one can be attached to it (e.g. `-r50M`)
+		for _, c := range arg[1:] {
+			if strings.ContainsRune(pgBaseBackupForbiddenShortOptions, c) {
+				return fmt.Sprintf("the pg_basebackup option -%c is managed by the operator", c)
+			}
+			if strings.ContainsRune(pgBaseBackupShortOptionsWithValue, c) {
+				break
+			}
+		}
+	}
+
+	return ""
+}
+
+// validateBootstrapPgBaseBackupAdditionalArgs rejects the pg_basebackup
+// options that the operator relies on, and that would break the bootstrap
+func (v *ClusterCustomValidator) validateBootstrapPgBaseBackupAdditionalArgs(r *apiv1.Cluster) field.ErrorList {
+	var result field.ErrorList
+
+	if r.Spec.Bootstrap == nil || r.Spec.Bootstrap.PgBaseBackup == nil {
+		return result
+	}
+
+	argsPath := field.NewPath("spec", "bootstrap", "pg_basebackup", "additionalArgs")
+	for idx, arg := range r.Spec.Bootstrap.PgBaseBackup.AdditionalArgs {
+		if detail := forbiddenPgBaseBackupOption(arg); detail != "" {
+			result = append(result, field.Forbidden(argsPath.Index(idx), detail))
+		}
+	}
+
 	return result
 }
 
@@ -708,14 +821,16 @@ func (v *ClusterCustomValidator) validateBootstrapRecoverySource(r *apiv1.Cluste
 
 	// Ensure the external cluster definition has enough information
 	// to be used to recover a data directory
-	if externalCluster.BarmanObjectStore == nil && externalCluster.PluginConfiguration == nil {
+	if externalCluster.ConnectionParameters == nil &&
+		externalCluster.BarmanObjectStore == nil &&
+		externalCluster.PluginConfiguration == nil {
 		result = append(
 			result,
 			field.Invalid(
 				field.NewPath("spec", "bootstrap", "recovery", "source"),
 				r.Spec.Bootstrap.Recovery.Source,
 				fmt.Sprintf("External cluster %v cannot be used for recovery: "+
-					"both Barman and CNPG-i plugin configurations are missing", r.Spec.Bootstrap.Recovery.Source)))
+					"missing connection parameters, Barman, or CNPG-i configuration", r.Spec.Bootstrap.Recovery.Source)))
 	}
 
 	return result
@@ -774,6 +889,28 @@ func (v *ClusterCustomValidator) validateBootstrapRecoveryDataSource(r *apiv1.Cl
 	}
 
 	return result
+}
+
+// validateBootstrapRecoveryWalSource ensures that a recovery from volume
+// snapshots without a WAL storage snapshot can fetch the WAL files from the
+// WAL archive. As a WAL storage can be added once the cluster is bootstrapped,
+// this is checked only when the cluster is created.
+func (v *ClusterCustomValidator) validateBootstrapRecoveryWalSource(r *apiv1.Cluster) field.ErrorList {
+	if r.Spec.Bootstrap == nil || r.Spec.Bootstrap.Recovery == nil || r.Spec.Bootstrap.Recovery.VolumeSnapshots == nil {
+		return nil
+	}
+
+	recoverySection := r.Spec.Bootstrap.Recovery
+	if recoverySection.VolumeSnapshots.WalStorage != nil || r.Spec.WalStorage == nil || recoverySection.Source != "" {
+		return nil
+	}
+
+	return field.ErrorList{
+		field.Required(
+			field.NewPath("spec", "bootstrap", "recovery", "source"),
+			"A recovery source is required to fetch the WAL files when recovering "+
+				"without a WAL storage snapshot"),
+	}
 }
 
 // validateVolumeSnapshotSource validates a source of a recovery snapshot.
@@ -1057,8 +1194,71 @@ func (v *ClusterCustomValidator) validateFailoverQuorum(r *apiv1.Cluster) field.
 		result = append(result, err)
 	}
 
+	// Initialized clusters only get a warning: the reconciler validates them
+	// too and would stop reconciling them.
+	if hasFailoverQuorumWildcard(r) && !r.IsInitialized() {
+		result = append(result, failoverQuorumWildcardError(cfg))
+	}
+
 	return result
 }
+
+// validateFailoverQuorumChange rejects an update that introduces the "*"
+// wildcard in the standby names of a cluster using failover quorum.
+func (v *ClusterCustomValidator) validateFailoverQuorumChange(r, old *apiv1.Cluster) field.ErrorList {
+	// Not initialized yet: validateFailoverQuorum already rejects it.
+	if !r.IsInitialized() || !hasFailoverQuorumWildcard(r) || hasFailoverQuorumWildcard(old) {
+		return nil
+	}
+
+	return field.ErrorList{failoverQuorumWildcardError(r.Spec.PostgresConfiguration.Synchronous)}
+}
+
+// hasFailoverQuorumWildcard is true when failover quorum is enabled and the
+// user-defined standby names contain "*".
+func hasFailoverQuorumWildcard(r *apiv1.Cluster) bool {
+	if !r.IsFailoverQuorumActive() {
+		return false
+	}
+
+	cfg := r.Spec.PostgresConfiguration.Synchronous
+	return slices.Contains(cfg.StandbyNamesPre, "*") || slices.Contains(cfg.StandbyNamesPost, "*")
+}
+
+func failoverQuorumWildcardError(cfg *apiv1.SynchronousReplicaConfiguration) *field.Error {
+	return field.Invalid(
+		field.NewPath("spec", "postgresql", "synchronous"),
+		cfg,
+		"Invalid failoverQuorum configuration: \"*\" is not allowed in "+
+			"spec.postgresql.synchronous.standbyNamesPre and spec.postgresql.synchronous.standbyNamesPost, "+
+			"because PostgreSQL lets any standby match it and the failover quorum cannot be computed.",
+	)
+}
+
+func getFailoverQuorumWildcardWarnings(r *apiv1.Cluster) admission.Warnings {
+	if !hasFailoverQuorumWildcard(r) {
+		return nil
+	}
+
+	return admission.Warnings{
+		"spec.postgresql.synchronous lists \"*\" in standbyNamesPre or standbyNamesPost with " +
+			"failoverQuorum enabled. PostgreSQL lets any standby match \"*\", so the failover quorum " +
+			"cannot be computed and a failover can promote an instance that misses acknowledged " +
+			"transactions. Remove \"*\" as soon as possible.",
+	}
+}
+
+// postgresParameterNameRegex matches a valid PostgreSQL configuration
+// parameter name: a plain GUC name or a custom (namespaced) one with a
+// single dot. Keys are rendered verbatim into postgresql.conf, so a
+// newline or other unexpected character could inject an arbitrary
+// directive.
+//
+// The pattern follows PostgreSQL's configuration-file lexer (guc-file.l),
+// including the dollar sign it allows in identifiers. It is intentionally
+// restricted to ASCII: the lexer also accepts high-bit bytes, but no real
+// GUC relies on them.
+var postgresParameterNameRegex = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*(\.[A-Za-z_][A-Za-z0-9_$]*)?$`)
 
 // validateConfiguration determines whether a PostgreSQL configuration is valid
 func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.ErrorList {
@@ -1067,6 +1267,7 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 	// We cannot have both old-style synchronous replica configuration
 	// and new-style synchronous replica configuration
 	haveOldStyleSyncReplicaConfig := r.Spec.PostgresConfiguration.Synchronous != nil
+	//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 	haveNewStyleSyncReplicaConfig := r.Spec.MinSyncReplicas > 0 || r.Spec.MaxSyncReplicas > 0
 	if haveOldStyleSyncReplicaConfig && haveNewStyleSyncReplicaConfig {
 		result = append(result,
@@ -1100,6 +1301,17 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 	sanitizedParameters := postgres.CreatePostgresqlConfiguration(info).GetConfigurationParameters()
 
 	for key, value := range r.Spec.PostgresConfiguration.Parameters {
+		if !postgresParameterNameRegex.MatchString(key) {
+			result = append(
+				result,
+				field.Invalid(
+					field.NewPath("spec", "postgresql", "parameters", key),
+					key,
+					"must be a valid PostgreSQL configuration parameter name "+
+						"(a GUC name, optionally namespaced with a single dot)"))
+			continue
+		}
+
 		_, isFixed := postgres.FixedConfigurationParameters[key]
 		sanitizedValue, presentInSanitizedConfiguration := sanitizedParameters[key]
 		if isFixed && (!presentInSanitizedConfiguration || value != sanitizedValue) {
@@ -1136,7 +1348,7 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 					"'.instances' field is greater than 1, or this is a replica cluster"))
 	}
 
-	if walLevel == "minimal" {
+	if walLevel == walLevelMinimal {
 		if value, ok := sanitizedParameters[postgres.ParameterMaxWalSenders]; !ok || value != "0" {
 			result = append(
 				result,
@@ -1188,6 +1400,7 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 		r.Spec.PostgresConfiguration, r.Spec.WalStorage.GetSizeOrNil())...)
 
 	if err := validateSyncReplicaElectionConstraint(
+		//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 		r.Spec.PostgresConfiguration.SyncReplicaElectionConstraint,
 	); err != nil {
 		result = append(result, err)
@@ -1453,6 +1666,39 @@ func (v *ClusterCustomValidator) validateRecoveryTarget(r *apiv1.Cluster) field.
 		}
 	}
 
+	// PostgreSQL casts recovery_target_xid to TransactionId (uint32); a value
+	// above 2^32-1 would be silently truncated. Use bitSize 32 so we reject
+	// rather than admit a different XID than the user wrote.
+	if recoveryTarget.TargetXID != "" {
+		if _, err := strconv.ParseUint(recoveryTarget.TargetXID, 10, 32); err != nil {
+			result = append(result, field.Invalid(
+				field.NewPath("spec", "bootstrap", "recovery", "recoveryTarget", "targetXID"),
+				recoveryTarget.TargetXID,
+				"recovery target xid must be a non-negative 32-bit integer"))
+		}
+	}
+
+	// PostgreSQL enforces MAXFNAMELEN (64) on recovery_target_name and on
+	// pg_create_restore_point; mirror it at admission for a better error.
+	if len(recoveryTarget.TargetName) >= 64 {
+		result = append(result, field.Invalid(
+			field.NewPath("spec", "bootstrap", "recovery", "recoveryTarget", "targetName"),
+			recoveryTarget.TargetName,
+			"recovery target name must be shorter than 64 bytes"))
+	}
+
+	// pg_create_restore_point accepts arbitrary text, but a name with
+	// newlines or NUL is never legitimate and is a strong signal of a
+	// malformed or hostile spec.
+	if strings.ContainsFunc(recoveryTarget.TargetName, func(r rune) bool {
+		return r < 0x20 || r == 0x7F
+	}) {
+		result = append(result, field.Invalid(
+			field.NewPath("spec", "bootstrap", "recovery", "recoveryTarget", "targetName"),
+			recoveryTarget.TargetName,
+			"recovery target name must not contain ASCII control characters"))
+	}
+
 	// When using a backup catalog, we can identify the backup to be restored
 	// only if the PITR is time-based. If the PITR is not time-based, the user
 	// need to specify a backup ID.
@@ -1549,6 +1795,7 @@ func (v *ClusterCustomValidator) validatePrimaryUpdateStrategy(r *apiv1.Cluster)
 func (v *ClusterCustomValidator) validateMaxSyncReplicas(r *apiv1.Cluster) field.ErrorList {
 	var result field.ErrorList
 
+	//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 	if r.Spec.MaxSyncReplicas < 0 {
 		result = append(result, field.Invalid(
 			field.NewPath("spec", "maxSyncReplicas"),
@@ -1556,9 +1803,11 @@ func (v *ClusterCustomValidator) validateMaxSyncReplicas(r *apiv1.Cluster) field
 			"maxSyncReplicas must be a non negative integer"))
 	}
 
+	//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 	if r.Spec.MaxSyncReplicas >= r.Spec.Instances {
 		result = append(result, field.Invalid(
 			field.NewPath("spec", "maxSyncReplicas"),
+			//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 			r.Spec.MaxSyncReplicas,
 			"maxSyncReplicas must be lower than the number of instances"))
 	}
@@ -1570,6 +1819,7 @@ func (v *ClusterCustomValidator) validateMaxSyncReplicas(r *apiv1.Cluster) field
 func (v *ClusterCustomValidator) validateMinSyncReplicas(r *apiv1.Cluster) field.ErrorList {
 	var result field.ErrorList
 
+	//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 	if r.Spec.MinSyncReplicas < 0 {
 		result = append(result, field.Invalid(
 			field.NewPath("spec", "minSyncReplicas"),
@@ -1577,11 +1827,65 @@ func (v *ClusterCustomValidator) validateMinSyncReplicas(r *apiv1.Cluster) field
 			"minSyncReplicas must be a non negative integer"))
 	}
 
+	//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 	if r.Spec.MinSyncReplicas > r.Spec.MaxSyncReplicas {
 		result = append(result, field.Invalid(
 			field.NewPath("spec", "minSyncReplicas"),
+			//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 			r.Spec.MinSyncReplicas,
 			"minSyncReplicas cannot be greater than maxSyncReplicas"))
+	}
+
+	return result
+}
+
+// validatePrimaryLease checks the consistency of the primary lease timings.
+// These mirror the invariants that client-go's leaderelection.NewLeaderElector
+// enforces at runtime: the lease duration must be strictly greater than the
+// renew deadline, and the renew deadline must be greater than the retry period
+// times the jitter factor. Rejecting violations here is important because a
+// combination that slips through admission would not "just" misbehave: it makes
+// NewLeaderElector return an error, which is fatal to the primary's lease
+// runnable and crash-loops the primary Pod.
+func (v *ClusterCustomValidator) validatePrimaryLease(r *apiv1.Cluster) field.ErrorList {
+	var result field.ErrorList
+
+	lease := r.Spec.PrimaryLease
+	if lease == nil {
+		return result
+	}
+
+	basePath := field.NewPath("spec", "primaryLease")
+
+	leaseDuration := apiv1.DefaultPrimaryLeaseDurationSeconds
+	if lease.LeaseDurationSeconds != nil {
+		leaseDuration = int(*lease.LeaseDurationSeconds)
+	}
+	renewDeadline := apiv1.DefaultPrimaryLeaseRenewDeadlineSeconds
+	if lease.RenewDeadlineSeconds != nil {
+		renewDeadline = int(*lease.RenewDeadlineSeconds)
+	}
+	retryPeriod := apiv1.DefaultPrimaryLeaseRetryPeriodSeconds
+	if lease.RetryPeriodSeconds != nil {
+		retryPeriod = int(*lease.RetryPeriodSeconds)
+	}
+
+	if leaseDuration <= renewDeadline {
+		result = append(result, field.Invalid(
+			basePath.Child("leaseDurationSeconds"),
+			leaseDuration,
+			"leaseDurationSeconds must be greater than renewDeadlineSeconds"))
+	}
+
+	// client-go rejects renewDeadline <= retryPeriod*JitterFactor (JitterFactor
+	// is 1.2). We replicate the check with exact integer arithmetic, since the
+	// fields are whole seconds: renewDeadline > 1.2*retryPeriod is equivalent to
+	// 5*renewDeadline > 6*retryPeriod.
+	if 5*renewDeadline <= 6*retryPeriod {
+		result = append(result, field.Invalid(
+			basePath.Child("renewDeadlineSeconds"),
+			renewDeadline,
+			"renewDeadlineSeconds must be greater than retryPeriodSeconds multiplied by 1.2"))
 	}
 
 	return result
@@ -1788,14 +2092,16 @@ func (v *ClusterCustomValidator) validateTablespaceNames(r *apiv1.Cluster) field
 	}
 
 	hasTablespace := make(map[string]bool)
+	sanitizedVolumeNames := stringset.New()
 	for idx, tbsConfig := range r.Spec.Tablespaces {
 		name := tbsConfig.Name
+		basePath := field.NewPath("spec", "tablespaces").Index(idx)
 		// NOTE: postgres identifiers are case-insensitive, so we could have
 		// different map keys (names) which are identical for PG
 		_, found := hasTablespace[strings.ToLower(name)]
 		if found {
 			result = append(result, field.Invalid(
-				field.NewPath("spec", "tablespaces").Index(idx),
+				basePath,
 				name,
 				"duplicate tablespace name"))
 			continue
@@ -1804,10 +2110,21 @@ func (v *ClusterCustomValidator) validateTablespaceNames(r *apiv1.Cluster) field
 
 		if _, err := postgres.IsTablespaceNameValid(name); err != nil {
 			result = append(result, field.Invalid(
-				field.NewPath("spec", "tablespaces").Index(idx),
+				basePath,
 				name,
 				err.Error()))
 		}
+
+		sanitizedName := specs.VolumeMountNameForTablespace(name)
+		if sanitizedVolumeNames.Has(sanitizedName) {
+			result = append(result, field.Invalid(
+				basePath,
+				name,
+				fmt.Sprintf("tablespace name results in duplicate volume name %q after sanitization "+
+					"(special characters are converted to hyphens)", sanitizedName),
+			))
+		}
+		sanitizedVolumeNames.Put(sanitizedName)
 	}
 	return result
 }
@@ -1867,13 +2184,51 @@ func (v *ClusterCustomValidator) validateExternalCluster(
 		externalCluster.BarmanObjectStore == nil &&
 		externalCluster.PluginConfiguration == nil {
 		result = append(result,
-			field.Invalid(
+			field.Required(
 				path,
-				externalCluster,
 				"one of connectionParameters, plugin and barmanObjectStore is required"))
 	}
 
+	// The external cluster name and the referenced secret selectors are joined
+	// into filesystem paths under the external secrets directory when the
+	// instance manager dumps the connection material, so they cannot contain a
+	// path separator or a parent-directory reference.
+	const pathComponentMsg = "cannot contain a path separator or a '..' component"
+	if isUnsafePathComponent(externalCluster.Name) {
+		result = append(result, field.Invalid(path.Child("name"), externalCluster.Name, pathComponentMsg))
+	}
+
+	selectors := []struct {
+		name     string
+		selector *corev1.SecretKeySelector
+	}{
+		{"sslCert", externalCluster.SSLCert},
+		{"sslKey", externalCluster.SSLKey},
+		{"sslRootCert", externalCluster.SSLRootCert},
+	}
+	for _, s := range selectors {
+		if s.selector == nil {
+			continue
+		}
+		if isUnsafePathComponent(s.selector.Name) {
+			result = append(result,
+				field.Invalid(path.Child(s.name, "name"), s.selector.Name, pathComponentMsg))
+		}
+		if isUnsafePathComponent(s.selector.Key) {
+			result = append(result,
+				field.Invalid(path.Child(s.name, "key"), s.selector.Key, pathComponentMsg))
+		}
+	}
+
 	return result
+}
+
+// isUnsafePathComponent reports whether a spec-provided value would escape the
+// directory it is meant to be joined into, either through a path separator or a
+// parent-directory reference. The instance manager enforces the same rule at the
+// write site, since it reads the spec directly and can bypass admission.
+func isUnsafePathComponent(value string) bool {
+	return value == "." || value == ".." || strings.ContainsAny(value, `/\`)
 }
 
 func (v *ClusterCustomValidator) validateReplicaClusterChange(r, old *apiv1.Cluster) field.ErrorList {
@@ -1987,17 +2342,15 @@ func (v *ClusterCustomValidator) validateReplicaMode(r *apiv1.Cluster) field.Err
 	hasEnabled := replicaClusterConf.Enabled != nil
 	hasPrimary := len(replicaClusterConf.Primary) > 0
 	if hasPrimary && hasEnabled {
-		result = append(result, field.Invalid(
+		result = append(result, field.Forbidden(
 			field.NewPath("spec", "replicaCluster", "enabled"),
-			replicaClusterConf,
 			"replica mode enabled is not compatible with the primary field"))
 	}
 
 	if r.IsReplica() {
 		if r.Spec.Bootstrap == nil {
-			result = append(result, field.Invalid(
+			result = append(result, field.Required(
 				field.NewPath("spec", "bootstrap"),
-				replicaClusterConf,
 				"bootstrap configuration is required for replica mode"))
 		} else if r.Spec.Bootstrap.PgBaseBackup == nil && r.Spec.Bootstrap.Recovery == nil &&
 			// this is needed because we only want to validate this during cluster creation, currently if we would have
@@ -2005,7 +2358,7 @@ func (v *ClusterCustomValidator) validateReplicaMode(r *apiv1.Cluster) field.Err
 			len(r.ResourceVersion) == 0 {
 			result = append(result, field.Invalid(
 				field.NewPath("spec", "replicaCluster"),
-				replicaClusterConf,
+				replicaClusterConf.Primary,
 				"replica mode bootstrap is compatible only with pg_basebackup or recovery"))
 		}
 	}
@@ -2332,10 +2685,10 @@ func (v *ClusterCustomValidator) validateWALLevelChange(r, old *apiv1.Cluster) f
 	newWALLevel := r.Spec.PostgresConfiguration.Parameters[postgres.ParameterWalLevel]
 	oldWALLevel := old.Spec.PostgresConfiguration.Parameters[postgres.ParameterWalLevel]
 
-	if newWALLevel == "minimal" && len(oldWALLevel) > 0 && oldWALLevel != newWALLevel {
+	if newWALLevel == walLevelMinimal && len(oldWALLevel) > 0 && oldWALLevel != newWALLevel {
 		errs = append(errs, field.Invalid(
 			field.NewPath("spec", "postgresql", "parameters", "wal_level"),
-			"minimal",
+			walLevelMinimal,
 			fmt.Sprintf("Change of `wal_level` to `minimal` not allowed on an existing cluster (from %s)",
 				oldWALLevel)))
 	}
@@ -2486,10 +2839,7 @@ func (v *ClusterCustomValidator) validateManagedRoles(r *apiv1.Cluster) field.Er
 
 // validateManagedExtensions validate the managed extensions parameters set by the user
 func (v *ClusterCustomValidator) validateManagedExtensions(r *apiv1.Cluster) field.ErrorList {
-	allErrors := field.ErrorList{}
-
-	allErrors = append(allErrors, v.validatePgFailoverSlots(r)...)
-	return allErrors
+	return v.validatePgFailoverSlots(r)
 }
 
 func (v *ClusterCustomValidator) validatePgFailoverSlots(r *apiv1.Cluster) field.ErrorList {
@@ -2541,7 +2891,13 @@ func (v *ClusterCustomValidator) getAdmissionWarnings(r *apiv1.Cluster) admissio
 	list = append(list, getStorageWarnings(r)...)
 	list = append(list, getSharedBuffersWarnings(r)...)
 	list = append(list, getMonitoringFieldsWarnings(r)...)
-	return append(list, getDeprecatedMonitoringFieldsWarnings(r)...)
+	list = append(list, getDeprecatedMonitoringFieldsWarnings(r)...)
+	list = append(list, getSynchronousReplicationWarnings(r)...)
+	list = append(list, getLegacySynchronousReplicationWarnings(r)...)
+	list = append(list, getPrimaryIsolationTimingWarnings(r)...)
+	list = append(list, getSkipEmptyWalArchiveCheckWarnings(r)...)
+	list = append(list, getFailoverQuorumWildcardWarnings(r)...)
+	return append(list, getFailureDomainTopologyWarnings(r)...)
 }
 
 func getMonitoringFieldsWarnings(r *apiv1.Cluster) admission.Warnings {
@@ -2627,7 +2983,7 @@ func getInTreeBarmanWarnings(r *apiv1.Cluster) admission.Warnings {
 		result = append(
 			result,
 			fmt.Sprintf("Native support for Barman Cloud backups and recovery is deprecated and will be "+
-				"completely removed in CloudNativePG 1.29.0. Found usage in: %s. "+
+				"completely removed in CloudNativePG 1.32.0. Found usage in: %s. "+
 				"Please migrate existing clusters to the new Barman Cloud Plugin to ensure a smooth transition.",
 				pathsStr),
 		)
@@ -2726,6 +3082,29 @@ func (v *ClusterCustomValidator) validateHibernationAnnotation(r *apiv1.Cluster)
 	}
 }
 
+// getSkipEmptyWalArchiveCheckWarnings warns when the skipEmptyWalArchiveCheck
+// annotation has a value other than "enabled" or "disabled". This is a warning
+// and not a validation error because the reconciliation loop validates existing
+// clusters too, and would stop reconciling a cluster that already has such a value.
+func getSkipEmptyWalArchiveCheckWarnings(r *apiv1.Cluster) admission.Warnings {
+	value, ok := r.Annotations[utils.SkipEmptyWalArchiveCheck]
+	isKnownValue := value == string(utils.AnnotationStatusEnabled) ||
+		value == string(utils.AnnotationStatusDisabled)
+	if !ok || isKnownValue {
+		return nil
+	}
+
+	return admission.Warnings{
+		fmt.Sprintf("%s is set to %q, which does not skip the empty WAL archive check. "+
+			"Allowed values are %q and %q",
+			field.NewPath("metadata", "annotations", utils.SkipEmptyWalArchiveCheck),
+			value,
+			utils.AnnotationStatusEnabled,
+			utils.AnnotationStatusDisabled,
+		),
+	}
+}
+
 func (v *ClusterCustomValidator) validatePodPatchAnnotation(r *apiv1.Cluster) field.ErrorList {
 	jsonPatch, ok := r.Annotations[utils.PodPatchAnnotationName]
 	if !ok {
@@ -2746,7 +3125,6 @@ func (v *ClusterCustomValidator) validatePodPatchAnnotation(r *apiv1.Cluster) fi
 		context.Background(),
 		*r,
 		1,
-		true,
 	); err != nil {
 		return field.ErrorList{
 			field.Invalid(
@@ -2835,6 +3213,46 @@ func (v *ClusterCustomValidator) validateExtensions(r *apiv1.Cluster) field.Erro
 		return nil
 	}
 
+	validatePathList := func(
+		paths []string,
+		fieldPath *field.Path,
+	) field.ErrorList {
+		var result field.ErrorList
+		pathSet := stringset.New()
+
+		for j, path := range paths {
+			if validateErr := ensureNotEmptyOrDuplicate(
+				fieldPath.Index(j),
+				pathSet,
+				path,
+			); validateErr != nil {
+				result = append(result, validateErr)
+				continue
+			}
+
+			// filepath.IsLocal reports whether the path, after joining it under
+			// "." and resolving "..", would stay within that base. Joining
+			// under "." first (rather than a placeholder mount point) makes
+			// this independent of the extension mount point's actual depth:
+			// the Collect*Paths functions join these paths under a
+			// real, multi-segment mount point at runtime, and a placeholder
+			// base shallower than that real path would wrongly accept some
+			// escaping paths (e.g. "../mount/lib").
+			if !filepath.IsLocal(filepath.Join(".", path)) {
+				result = append(result, field.Invalid(
+					fieldPath.Index(j),
+					path,
+					"path must not escape the extension directory",
+				))
+				continue
+			}
+
+			pathSet.Put(path)
+		}
+
+		return result
+	}
+
 	if len(r.Spec.PostgresConfiguration.Extensions) == 0 {
 		return nil
 	}
@@ -2842,40 +3260,258 @@ func (v *ClusterCustomValidator) validateExtensions(r *apiv1.Cluster) field.Erro
 	var result field.ErrorList
 
 	extensionNames := stringset.New()
+	// Track sanitized volume names (e.g., pg_ivm and pg-ivm both become pg-ivm)
+	sanitizedVolumeNames := stringset.New()
 
 	for i, v := range r.Spec.PostgresConfiguration.Extensions {
 		basePath := field.NewPath("spec", "postgresql", "extensions").Index(i)
 		if nameErr := ensureNotEmptyOrDuplicate(basePath.Child("name"), extensionNames, v.Name); nameErr != nil {
 			result = append(result, nameErr)
+			// Skip sanitization check for duplicate names to avoid redundant error reporting
+			continue
 		}
 		extensionNames.Put(v.Name)
 
-		controlPaths := stringset.New()
-		for j, path := range v.ExtensionControlPath {
-			if validateErr := ensureNotEmptyOrDuplicate(
-				basePath.Child("extension_control_path").Index(j),
-				controlPaths,
-				path,
-			); validateErr != nil {
-				result = append(result, validateErr)
-			}
+		sanitizedName := specs.SanitizeExtensionNameForVolume(v.Name)
+		if sanitizedVolumeNames.Has(sanitizedName) {
+			result = append(result, field.Invalid(
+				basePath.Child("name"),
+				v.Name,
+				fmt.Sprintf("extension name results in duplicate volume name %q after sanitization "+
+					"(underscores are converted to hyphens)", sanitizedName),
+			))
+		}
+		sanitizedVolumeNames.Put(sanitizedName)
 
-			controlPaths.Put(path)
+		if r.Spec.ImageCatalogRef == nil && v.ImageVolumeSource.Reference == "" {
+			result = append(result,
+				field.Invalid(
+					basePath.Child("image", "reference"),
+					v.ImageVolumeSource.Reference,
+					fmt.Sprintf("Image reference for extension `%s` must be set when no image catalog is configured", v.Name),
+				),
+			)
 		}
 
-		libraryPaths := stringset.New()
-		for j, path := range v.DynamicLibraryPath {
-			if validateErr := ensureNotEmptyOrDuplicate(
-				basePath.Child("dynamic_library_path").Index(j),
-				libraryPaths,
-				path,
-			); validateErr != nil {
-				result = append(result, validateErr)
-			}
-
-			libraryPaths.Put(path)
-		}
+		result = append(result, validatePathList(v.ExtensionControlPath, basePath.Child("extension_control_path"))...)
+		result = append(result, validatePathList(v.DynamicLibraryPath, basePath.Child("dynamic_library_path"))...)
+		result = append(result, validatePathList(v.LdLibraryPath, basePath.Child("ld_library_path"))...)
+		result = append(result, validatePathList(v.BinPath, basePath.Child("bin_path"))...)
+		result = append(result, validateExtensionEnvVars(v.Env, basePath)...)
 	}
 
 	return result
+}
+
+func validateExtensionEnvVars(envVars []apiv1.ExtensionEnvVar, basePath *field.Path) field.ErrorList {
+	var result field.ErrorList
+	envNames := stringset.New()
+	envFieldPath := basePath.Child("env")
+
+	dedicatedFields := map[string]string{
+		"PATH":            basePath.Child("bin_path").String(),
+		"LD_LIBRARY_PATH": basePath.Child("ld_library_path").String(),
+	}
+
+	for i, envVar := range envVars {
+		envPath := envFieldPath.Index(i)
+
+		// Block env vars that are reserved for operator usage
+		if postgres.IsReservedEnvironmentVariable(envVar.Name) {
+			result = append(result, field.Invalid(
+				envPath.Child("name"),
+				envVar.Name,
+				"the usage of this environment variable is reserved for the operator",
+			))
+		}
+
+		// Block env vars that have dedicated fields
+		if dedicatedField, ok := dedicatedFields[envVar.Name]; ok {
+			result = append(result, field.Forbidden(
+				envPath.Child("name"),
+				fmt.Sprintf("%s must be configured via %s", envVar.Name, dedicatedField),
+			))
+		}
+
+		// Check for unknown placeholders in values
+		if unknown := postgres.FindUnknownPlaceholders(envVar.Value); len(unknown) > 0 {
+			result = append(result, field.Invalid(
+				envPath.Child("value"),
+				envVar.Value,
+				fmt.Sprintf("unsupported placeholder(s): %s; supported: ${image_root}", strings.Join(unknown, ", ")),
+			))
+		}
+
+		// Check for duplicate names
+		if envNames.Has(envVar.Name) {
+			result = append(result, field.Duplicate(envPath.Child("name"), envVar.Name))
+		}
+		envNames.Put(envVar.Name)
+	}
+
+	return result
+}
+
+// validatePodSelectorRefs checks that podSelectorRefs names are unique and
+// that ${podselector:NAME} references in pg_hba lines correspond to defined selectors.
+func (v *ClusterCustomValidator) validatePodSelectorRefs(r *apiv1.Cluster) field.ErrorList {
+	var allErrors field.ErrorList
+	path := field.NewPath("spec", "podSelectorRefs")
+
+	// Validate selectors and collect known names
+	knownSelectors := stringset.New()
+	for i, ref := range r.Spec.PodSelectorRefs {
+		if knownSelectors.Has(ref.Name) {
+			allErrors = append(allErrors, field.Duplicate(path.Index(i).Child("name"), ref.Name))
+		}
+		knownSelectors.Put(ref.Name)
+
+		allErrors = append(allErrors,
+			validation.ValidateLabelSelector(&ref.Selector,
+				validation.LabelSelectorValidationOptions{},
+				path.Index(i).Child("selector"))...)
+	}
+
+	// Check that ${podselector:NAME} references in pg_hba correspond to defined selectors
+	hbaPath := field.NewPath("spec", "postgresql", "pg_hba")
+	for i, rule := range r.Spec.PostgresConfiguration.PgHBA {
+		if err := hba.ValidateLine(rule, knownSelectors); err != nil {
+			allErrors = append(allErrors,
+				field.Invalid(hbaPath.Index(i), rule, err.Error()),
+			)
+		}
+	}
+
+	return allErrors
+}
+
+// validateServiceAccountConfig validates the ServiceAccount configuration
+// ensuring that serviceAccountName and serviceAccountTemplate are mutually exclusive.
+func (v *ClusterCustomValidator) validateServiceAccountConfig(r *apiv1.Cluster) field.ErrorList {
+	if r.Spec.ServiceAccountName != "" && r.Spec.ServiceAccountTemplate != nil {
+		return field.ErrorList{
+			field.Invalid(
+				field.NewPath("spec", "serviceAccountName"),
+				r.Spec.ServiceAccountName,
+				"serviceAccountName and serviceAccountTemplate are mutually exclusive",
+			),
+		}
+	}
+	return nil
+}
+
+func getSynchronousReplicationWarnings(r *apiv1.Cluster) admission.Warnings {
+	if r.Spec.Instances < 2 {
+		return nil
+	}
+
+	// A replica cluster replays data from another cluster: losing its
+	// designated primary doesn't lose data from the topology
+	if r.IsReplica() {
+		return nil
+	}
+
+	if r.Spec.PostgresConfiguration.Synchronous != nil {
+		return nil
+	}
+
+	//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+	if r.Spec.MinSyncReplicas > 0 {
+		return nil
+	}
+
+	return admission.Warnings{
+		"This cluster has no synchronous replication configured. " +
+			"A primary failure can cause data loss for transactions not yet replicated. " +
+			"Consider configuring .spec.postgresql.synchronous to protect against data loss.",
+	}
+}
+
+// getLegacySynchronousReplicationWarnings warns users who still rely on the
+// legacy synchronous replication method, based on `.spec.minSyncReplicas`
+// and `.spec.maxSyncReplicas`, and on the options that only apply to it.
+func getLegacySynchronousReplicationWarnings(r *apiv1.Cluster) admission.Warnings {
+	var paths []string
+
+	//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+	if r.Spec.MinSyncReplicas > 0 {
+		paths = append(paths, field.NewPath("spec", "minSyncReplicas").String())
+	}
+
+	//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+	if r.Spec.MaxSyncReplicas > 0 {
+		paths = append(paths, field.NewPath("spec", "maxSyncReplicas").String())
+	}
+
+	//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+	if r.Spec.PostgresConfiguration.SyncReplicaElectionConstraint.Enabled {
+		paths = append(paths, field.NewPath("spec", "postgresql", "syncReplicaElectionConstraint").String())
+	}
+
+	if len(paths) == 0 {
+		return nil
+	}
+
+	return admission.Warnings{
+		fmt.Sprintf("The legacy synchronous replication configuration is deprecated and will be "+
+			"completely removed in CloudNativePG 1.33.0. Found usage in: %s. "+
+			"Please migrate existing clusters to .spec.postgresql.synchronous.",
+			strings.Join(paths, ", ")),
+	}
+}
+
+// getPrimaryIsolationTimingWarnings warns when the primary isolation check
+// cannot stop an isolated primary before a replica is allowed to promote. A
+// replica takes over once the lease has gone a full lease duration without a
+// renewal, while the isolated primary requests its shutdown only on the first
+// retry-period tick after the renew deadline, and after one peer probe bounded
+// by the request timeout. The instance manager's last-resort stop, on the last
+// tick before the lease expires, relies on the same margin. This is a warning
+// and not an error so that existing clusters with such timings can still be
+// updated.
+func getPrimaryIsolationTimingWarnings(r *apiv1.Cluster) admission.Warnings {
+	var cfg *apiv1.IsolationCheckConfiguration
+	if r.Spec.Probes != nil && r.Spec.Probes.Liveness != nil {
+		cfg = r.Spec.Probes.Liveness.IsolationCheck
+	}
+	if cfg == nil || cfg.Enabled == nil || !*cfg.Enabled {
+		return nil
+	}
+
+	stepDownBound := r.GetPrimaryLeaseRenewDeadline() +
+		r.GetPrimaryLeaseRetryPeriod() +
+		time.Duration(cfg.RequestTimeout)*time.Millisecond
+	leaseDuration := r.GetPrimaryLeaseDuration()
+	if stepDownBound < leaseDuration {
+		return nil
+	}
+
+	return admission.Warnings{
+		fmt.Sprintf("An isolated primary may keep accepting writes after a replica is allowed to promote: "+
+			"the isolation check can take up to %s (renewDeadlineSeconds + retryPeriodSeconds + "+
+			"isolationCheck.requestTimeout) to request its shutdown, which is not less than the %s lease duration. "+
+			"Increase .spec.primaryLease.leaseDurationSeconds or reduce the other timings.",
+			stepDownBound, leaseDuration),
+	}
+}
+
+func getFailureDomainTopologyWarnings(r *apiv1.Cluster) admission.Warnings {
+	sync := r.Spec.PostgresConfiguration.Synchronous
+	if sync == nil || len(sync.FailureDomainKeys()) == 0 {
+		return nil
+	}
+
+	condition := meta.FindStatusCondition(
+		r.Status.Conditions,
+		string(apiv1.ConditionSyncReplicationTopologySatisfied),
+	)
+	if condition == nil || condition.Status != metav1.ConditionFalse {
+		return nil
+	}
+
+	return admission.Warnings{
+		"failure domain keys are configured but the topology constraint is not currently satisfied: " +
+			condition.Message +
+			" Check that replicas exist in different failure domains and that the topology labels are set.",
+	}
 }

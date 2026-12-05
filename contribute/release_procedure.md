@@ -75,6 +75,20 @@ activities:
   [`docs/src/index.md`](../docs/src/index.md) page, and the OLM CSV file
   [`config/olm-manifests/bases/cloudnative-pg.clusterserviceversion.yaml`](config/olm-manifests/bases/cloudnative-pg.clusterserviceversion.yaml).
 
+- **Threat assessment:** in case of a new minor release (including its release
+  candidates), verify that the Gemara threat assessment is still accurate:
+  [`.github/threat-catalog.yaml`](../.github/threat-catalog.yaml) and
+  [`.github/capability-catalog.yaml`](../.github/capability-catalog.yaml).
+  Compare them with what changed since the previous minor release: new or
+  changed CRDs and admission webhooks, the RBAC of the operator
+  (`config/rbac/role.yaml`) and of the instance manager (`pkg/specs/roles.go`),
+  exposed ports, TLS and authentication defaults, logging and metrics
+  endpoints, and any removed or deprecated feature (for example, the native
+  Barman Cloud support). Run `make validate-gemara` and send the changes in a
+  PR against `main`, to be approved by the maintainers. For a patch release,
+  update the catalogs on the release branch only if one of the changes being
+  released alters what they state.
+
 - **Documentation on website:** Remember that after the release, you will
   need to update the documentation in the
   [website project](https://github.com/cloudnative-pg/cloudnative-pg.github.io)
@@ -141,9 +155,8 @@ This procedure must happen immediately before starting the release.
 Once the new release branch is created, go back to `main` and submit a pull
 request to update the
 [backport](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/.github/workflows/backport.yml),
-[continuous delivery](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/.github/workflows/continuous-delivery.yml),
-[continuous integration](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/.github/workflows/continuous-integration.yml)
-and [Renovate](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/.github/renovate.json5)
+[continuous delivery](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/.github/workflows/continuous-delivery.yml)
+and [continuous integration](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/.github/workflows/continuous-integration.yml)
 workflows to support the new release branch.
 And also remember to update the [github issue template](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/.github/ISSUE_TEMPLATE/bug.yml).
 
@@ -238,7 +251,63 @@ process, please refer to it.
 Once the release is completed, make sure that both the CloudNativePG versions
 and the Kubernetes ones are aligned with the supported release page.
 
-Open the `.github/ISSUE_TEMPLATES/bug.yml` file and update it accordingly.
+Open the `.github/ISSUE_TEMPLATE/bug.yml` file and update it accordingly.
+
+## Release artifacts
+
+This section summarises the artifacts produced by a full execution of the
+release procedure, so maintainers can confirm at a glance that nothing has
+been missed.
+
+### Per released version
+
+The following artifacts are produced for **each** supported version that gets
+released:
+
+- A [GitHub release](https://github.com/cloudnative-pg/cloudnative-pg/releases)
+  on the `cloudnative-pg/cloudnative-pg` repository, with the version's
+  release notes attached.
+- The container images on the registry, published as
+  `ghcr.io/cloudnative-pg/cloudnative-pg:X.Y.Z`.
+- Supply-chain attestations attached to the GitHub release:
+  [cosign](https://docs.sigstore.dev/cosign/) signatures (`.sig`) and
+  [Sigstore](https://www.sigstore.dev/) bundles (`.sigstore.json`) covering
+  the release artifacts and the container images, SBOMs (`.sbom.json`)
+  for the released binaries, and SLSA provenance
+  (`multiple.intoto.jsonl`).
+- The updated documentation on the
+  [CloudNativePG website](https://cloudnative-pg.io/docs/),
+  containing the release notes for that version (see
+  [Documentation on the website](#documentation-on-the-website)).
+
+### Produced once per release cycle
+
+The following artifacts are produced **once** per release cycle, regardless of
+how many supported versions are released together:
+
+- The release announcement (blog post) on the
+  [CloudNativePG website](https://cloudnative-pg.io/releases/).
+- The Helm chart for the newest released version — only one chart is
+  published per release cycle, even when multiple versions are released —
+  from the [`cloudnative-pg/charts`](https://github.com/cloudnative-pg/charts)
+  repository (see [Helm chart release](#helm-chart-release)).
+- The [`.github/ISSUE_TEMPLATE/bug.yml`](../.github/ISSUE_TEMPLATE/bug.yml)
+  file updated so that the listed CloudNativePG (and Kubernetes) versions
+  stay consistent with the supported releases (see
+  [Versions in the bug issue template](#versions-in-the-bug-issue-template)).
+- The OLM bundle and catalog images (suffixed `-bundle` and `-catalog` on
+  the registry), together with a pull request opened against
+  [`k8s-operatorhub/community-operators`](https://github.com/k8s-operatorhub/community-operators)
+  so the new version becomes available through
+  [OperatorHub.io](https://operatorhub.io/operator/cloudnative-pg).
+  The bundle is also archived in the
+  [`cloudnative-pg/artifacts`](https://github.com/cloudnative-pg/artifacts)
+  repository.
+- The [Krew](https://krew.sigs.k8s.io/) plugin manifest for the `cnpg`
+  kubectl plugin, published for the latest stable version only.
+- The Git tag on the
+  [`cloudnative-pg/api`](https://github.com/cloudnative-pg/api) repository
+  matching the newest released version.
 
 ## Release candidate
 

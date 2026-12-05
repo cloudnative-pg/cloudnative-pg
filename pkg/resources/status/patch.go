@@ -25,11 +25,88 @@ import (
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 )
+
+// PatchObjectWithOptimisticLock applies the given transactions, in order, to a
+// freshly read copy of the object and patches its status under an optimistic
+// lock, retrying on conflict so a write landing between the read and the patch
+// is never lost, even where a merge patch replaces a whole field (as it does
+// for `status.conditions`). The object the caller holds is left alone; a zero
+// value is returned when the patch was a no-op.
+func PatchObjectWithOptimisticLock[T client.Object](
+	ctx context.Context,
+	c client.Client,
+	obj T,
+	txs ...func(T),
+) (T, error) {
+	var updated T
+	err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		current, ok := obj.DeepCopyObject().(T)
+		if !ok {
+			return fmt.Errorf("while copying %T to read its status", obj)
+		}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(obj), current); err != nil {
+			return err
+		}
+
+		next, ok := current.DeepCopyObject().(T)
+		if !ok {
+			return fmt.Errorf("while copying %T to patch its status", obj)
+		}
+		for _, tx := range txs {
+			tx(next)
+		}
+		if equality.Semantic.DeepEqual(current, next) {
+			return nil
+		}
+
+		if err := c.Status().Patch(ctx, next,
+			client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{})); err != nil {
+			return err
+		}
+
+		updated = next
+		return nil
+	})
+	return updated, err
+}
+
+type contextKey string
+
+const contextKeyReconciledGeneration contextKey = "reconciledGeneration"
+
+// WithReconciledGeneration sets the generation that PatchWithOptimisticLock
+// records in the conditions, in place of cluster.Generation.
+func WithReconciledGeneration(ctx context.Context, generation int64) context.Context {
+	return context.WithValue(ctx, contextKeyReconciledGeneration, generation)
+}
+
+func observedGeneration(ctx context.Context, cluster *apiv1.Cluster) int64 {
+	if reconciled, ok := ctx.Value(contextKeyReconciledGeneration).(int64); ok {
+		return reconciled
+	}
+	return cluster.Generation
+}
+
+// IsReconciledGeneration reports whether no patch refreshed the cluster with a
+// newer generation than the one set by WithReconciledGeneration.
+func IsReconciledGeneration(ctx context.Context, cluster *apiv1.Cluster) bool {
+	return observedGeneration(ctx, cluster) == cluster.Generation
+}
+
+// KeepReconciledGeneration makes PatchWithOptimisticLock record the generation
+// of the current Ready condition, for writers that do not evaluate the spec.
+func KeepReconciledGeneration(ctx context.Context, cluster *apiv1.Cluster) context.Context {
+	if ready := meta.FindStatusCondition(cluster.Status.Conditions, string(apiv1.ConditionClusterReady)); ready != nil {
+		return WithReconciledGeneration(ctx, ready.ObservedGeneration)
+	}
+	return ctx
+}
 
 // PatchWithOptimisticLock updates the status of the cluster using the passed
 // transaction functions (in the given order).
@@ -49,34 +126,13 @@ func PatchWithOptimisticLock(
 
 	origCluster := cluster.DeepCopy()
 
-	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-		var currentCluster apiv1.Cluster
-		if err := c.Get(ctx, client.ObjectKeyFromObject(cluster), &currentCluster); err != nil {
-			return err
-		}
-
-		updatedCluster := currentCluster.DeepCopy()
-		for _, tx := range txs {
-			tx(updatedCluster)
-		}
-
-		if equality.Semantic.DeepEqual(currentCluster.Status, updatedCluster.Status) {
-			return nil
-		}
-
-		if err := c.Status().Patch(
-			ctx,
-			updatedCluster,
-			client.MergeFromWithOptions(&currentCluster, client.MergeFromWithOptimisticLock{}),
-		); err != nil {
-			return err
-		}
-
-		cluster.Status = updatedCluster.Status
-
-		return nil
-	}); err != nil {
+	updatedCluster, err := PatchObjectWithOptimisticLock(
+		ctx, c, cluster, withGeneration(observedGeneration(ctx, cluster), txs))
+	if err != nil {
 		return fmt.Errorf("while patching status: %w", err)
+	}
+	if updatedCluster != nil {
+		cluster.Status = updatedCluster.Status
 	}
 
 	if cluster.Status.Phase != apiv1.PhaseHealthy && origCluster.Status.Phase == apiv1.PhaseHealthy {
@@ -87,4 +143,19 @@ func PatchWithOptimisticLock(
 	}
 
 	return nil
+}
+
+// withGeneration runs the transactions with the given generation, so the
+// conditions record the generation the caller evaluated, not a newer one from
+// the fresh read. The live generation is restored afterwards, so a patch that
+// changes nothing else is still a no-op.
+func withGeneration(generation int64, txs []Transaction) Transaction {
+	return func(cluster *apiv1.Cluster) {
+		liveGeneration := cluster.Generation
+		cluster.Generation = generation
+		for _, tx := range txs {
+			tx(cluster)
+		}
+		cluster.Generation = liveGeneration
+	}
 }
