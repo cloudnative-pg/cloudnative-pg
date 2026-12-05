@@ -20,9 +20,10 @@ SPDX-License-Identifier: Apache-2.0
 package utils
 
 import (
+	"slices"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/strings/slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -63,7 +64,6 @@ var _ = Describe("Operator version annotation management", func() {
 	})
 })
 
-// nolint:dupl
 var _ = Describe("Annotation management", func() {
 	config := &fakeInhericanceController{
 		annotations: []string{
@@ -88,7 +88,6 @@ var _ = Describe("Annotation management", func() {
 	})
 })
 
-// nolint:dupl
 var _ = Describe("Label management", func() {
 	config := &fakeInhericanceController{
 		labels: []string{
@@ -171,12 +170,57 @@ var _ = Describe("Pod spec reconciliation", func() {
 	})
 
 	It("is not disabled if annotation exists and its value is not 'disabled'", func() {
-		objectMeta.Annotations[ReconcilePodSpecAnnotationName] = string(annotationStatusEnabled)
+		objectMeta.Annotations[ReconcilePodSpecAnnotationName] = string(AnnotationStatusEnabled)
 		Expect(IsPodSpecReconciliationDisabled(objectMeta)).To(BeFalse())
 	})
 
 	It("is disabled if annotation exists and its value is 'disabled'", func() {
-		objectMeta.Annotations[ReconcilePodSpecAnnotationName] = string(annotationStatusDisabled)
+		objectMeta.Annotations[ReconcilePodSpecAnnotationName] = string(AnnotationStatusDisabled)
 		Expect(IsPodSpecReconciliationDisabled(objectMeta)).To(BeTrue())
 	})
+})
+
+var _ = Describe("Password passthrough annotation", func() {
+	var objectMeta *metav1.ObjectMeta
+	BeforeEach(func() {
+		objectMeta = &metav1.ObjectMeta{Annotations: map[string]string{}}
+	})
+
+	It("is not enabled when the annotation is absent", func() {
+		Expect(IsPasswordPassthroughEnabled(objectMeta)).To(BeFalse())
+	})
+
+	It("is not enabled for an unrelated value", func() {
+		objectMeta.Annotations[PasswordPassthroughAnnotationName] = "true"
+		Expect(IsPasswordPassthroughEnabled(objectMeta)).To(BeFalse())
+	})
+
+	It("is not enabled for the empty value", func() {
+		objectMeta.Annotations[PasswordPassthroughAnnotationName] = ""
+		Expect(IsPasswordPassthroughEnabled(objectMeta)).To(BeFalse())
+	})
+
+	It("is not enabled when explicitly disabled", func() {
+		objectMeta.Annotations[PasswordPassthroughAnnotationName] = string(AnnotationStatusDisabled)
+		Expect(IsPasswordPassthroughEnabled(objectMeta)).To(BeFalse())
+	})
+
+	It("is enabled when the annotation value is 'enabled'", func() {
+		objectMeta.Annotations[PasswordPassthroughAnnotationName] = string(AnnotationStatusEnabled)
+		Expect(IsPasswordPassthroughEnabled(objectMeta)).To(BeTrue())
+	})
+})
+
+var _ = Describe("Online backup snapshot detection", func() {
+	DescribeTable("IsOnlineBackupSnapshot",
+		func(annotations map[string]string, expected bool) {
+			Expect(IsOnlineBackupSnapshot(&metav1.ObjectMeta{Annotations: annotations})).To(Equal(expected))
+		},
+		Entry("true", map[string]string{IsOnlineBackupLabelName: "true"}, true),
+		Entry("true, in a different case", map[string]string{IsOnlineBackupLabelName: "True"}, true),
+		Entry("false", map[string]string{IsOnlineBackupLabelName: "false"}, false),
+		Entry("an invalid value", map[string]string{IsOnlineBackupLabelName: "yes"}, false),
+		Entry("a missing annotation", map[string]string{}, false),
+		Entry("nil annotations", nil, false),
+	)
 })

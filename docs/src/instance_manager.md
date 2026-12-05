@@ -25,7 +25,7 @@ of the Pod, the instance manager acts as a backend to handle the
 ## Startup Probe
 
 The startup probe ensures that a PostgreSQL instance, whether a primary or
-standby, has fully started.
+standby, has started up.
 
 :::info
     By default, the startup probe uses
@@ -33,6 +33,14 @@ standby, has fully started.
     However, the behavior can be customized by specifying a different startup
     strategy.
 :::
+
+With the default `pg_isready` strategy, an instance is considered started as
+soon as PostgreSQL is alive, even if it is still rejecting connections while
+it completes its startup sequence (for example, a standby performing crash
+recovery or replaying WAL). This prevents the kubelet from repeatedly
+restarting an instance that is legitimately recovering. The instance remains
+unready, and therefore excluded from the ready endpoints of the services,
+until the readiness probe reports that it accepts connections.
 
 While the startup probe is running, the liveness and readiness probes remain
 disabled. Following Kubernetes standards, if the startup probe fails, the
@@ -42,13 +50,15 @@ The `.spec.startDelay` parameter specifies the maximum time, in seconds,
 allowed for the startup probe to succeed.
 
 By default, the `startDelay` is set to `3600` seconds. It is recommended to
-adjust this setting based on the time PostgreSQL needs to fully initialize in
-your specific environment.
+adjust this setting based on the time PostgreSQL needs to start in your
+specific environment. With the default `pg_isready` strategy, this only
+needs to cover the time required for the postmaster to come alive, while
+with the `query` and `streaming` strategies it must also account for the
+time needed to complete recovery and accept connections.
 
 :::warning
-    Setting `.spec.startDelay` too low can cause the liveness probe to activate
-    prematurely, potentially resulting in unnecessary Pod restarts if PostgreSQL
-    hasn’t fully initialized.
+    Setting `.spec.startDelay` too low can cause the startup probe to fail
+    before PostgreSQL has started up, resulting in unnecessary Pod restarts.
 :::
 
 CloudNativePG configures the startup probe with the following default parameters:
@@ -105,8 +115,11 @@ To accommodate these requirements, CloudNativePG extends the
 - `type`: specifies the criteria for considering the probe successful. Accepted
   values, in increasing order of complexity/depth, include:
 
-    - `pg_isready`: marks the probe as successful when the `pg_isready` command
-      exits with `0`. This is the default for primary instances and replicas.
+    - `pg_isready`: relies on the exit code of the `pg_isready` command. The
+      startup probe is successful when the server is either accepting
+      connections or alive but rejecting them, as described above. The
+      readiness probe is successful only when the server is accepting
+      connections. This is the default for primary instances and replicas.
     - `query`: marks the probe as successful when a basic query is executed on
       the `postgres` database locally.
     - `streaming`: marks the probe as successful when the replica begins
@@ -143,11 +156,23 @@ probes:
     maximumLag: 16Mi
 ```
 
+:::info
+    The `query` and `streaming` strategies require PostgreSQL to accept
+    connections, so a startup probe using them keeps failing while an
+    instance replays WAL after a crash. When using these strategies, make
+    sure that `startDelay` (or your custom `failureThreshold`) allows enough
+    time for recovery to complete.
+:::
+
 ## Liveness Probe
 
 The liveness probe begins after the startup probe successfully completes. Its
 primary role is to ensure the PostgreSQL instance manager is operating
-correctly.
+correctly. It fails when the primary lease loop has stopped attempting to renew
+or take over the lease, and when PostgreSQL is still running after
+`.spec.immediateShutdownTimeout` seconds from an immediate shutdown request.
+Primary isolation itself is not handled by this probe, but by the primary lease
+(see [Primary Isolation](#primary-isolation)).
 
 Following Kubernetes standards, if the liveness probe fails, the kubelet will
 terminate the container, which will then be restarted.
@@ -162,11 +187,17 @@ parameters:
 failureThreshold: FAILURE_THRESHOLD
 periodSeconds: 10
 successThreshold: 1
+terminationGracePeriodSeconds: 5
 timeoutSeconds: 5
 ```
 
 The `failureThreshold` value is automatically calculated by dividing
 `livenessProbeTimeout` by `periodSeconds`.
+
+The grace period starts only once the probe is declared failed, that is after
+`failureThreshold` consecutive failures: the kubelet then waits for
+`terminationGracePeriodSeconds` before it kills the container. See
+[Termination grace period of the liveness probe](#termination-grace-period-of-the-liveness-probe).
 
 By default, `.spec.livenessProbeTimeout` is set to `30` seconds. This means the
 liveness probe will report a failure if it detects three consecutive probe
@@ -202,16 +233,137 @@ spec:
       failureThreshold: 10
 ```
 
+### Termination grace period of the liveness probe
+
+When the liveness probe fails, the kubelet sends `SIGTERM` to the container and
+waits for a grace period before sending `SIGKILL`. If the instance manager can
+no longer receive signals while its subprocesses keep running, it cannot act on
+`SIGTERM`: only the `SIGKILL` stops the container, and PostgreSQL with it. Until
+then the instance manager can neither renew the
+[primary lease](failover.md#safe-primary-election) nor run the
+[isolation check](#primary-isolation).
+
+CloudNativePG sets the `terminationGracePeriodSeconds` of the liveness probe to
+`5` seconds by default, which is the difference between the default
+`leaseDurationSeconds` (15) and `renewDeadlineSeconds` (10) of the
+[primary lease](failover.md#tuning-the-primary-lease). Without it, the kubelet
+would use the grace period of the Pod, `.spec.stopDelay`, which is 1800 seconds
+by default, and the container would keep running for about 30 minutes after
+the liveness probe failure.
+
+:::info
+This is unlikely to happen. The instance manager is the main process (`PID 1`)
+of the container: if it exits or crashes, the container and PostgreSQL stop
+together, and the kubelet restarts them. The problem arises only if the
+instance manager can no longer receive signals while its subprocesses, including
+PostgreSQL, keep running.
+
+Even then, no replica is promoted by this alone. The operator promotes a replica
+only when no replica is still streaming from the primary, and a running
+PostgreSQL keeps streaming. Two primaries need a second failure that breaks
+replication, for example a network partition between the primary and the
+replicas. Only clients connected directly to the old primary are then affected,
+as the `-rw` service points to the new primary after the promotion.
+:::
+
+The setting only applies to a container killed because the liveness probe
+failed. Regular shutdowns, switchovers and rolling updates still wait for
+`.spec.stopDelay`. The kubelet kills the container with `SIGKILL`, so PostgreSQL
+does not shut down cleanly and runs crash recovery when the container starts
+again. A short value trades a possible crash recovery for a shorter window in
+which the old primary can accept writes.
+
+You can change the value with
+`.spec.probes.liveness.terminationGracePeriodSeconds`.
+
+#### Setting the value based on the primary lease
+
+The container must be killed before a replica is promoted. The operator marks
+the failover as pending when the Pod stops being ready, and the candidate takes
+over the lease after observing it unchanged for `leaseDurationSeconds`. With the
+default settings, the promotion comes about `leaseDurationSeconds` plus 4 to 5
+seconds after the Pod stops being ready. The kill comes `livenessProbeTimeout`
+(30 seconds by default) plus the termination grace period after the instance
+manager stops receiving signals.
+
+With the default probe settings, keep the termination grace period at most
+`leaseDurationSeconds` minus 5 seconds. The 5 seconds cover the difference in
+timing between the readiness and the liveness probes. A good starting point is
+one third of `leaseDurationSeconds`:
+
+| `leaseDurationSeconds` | Starting point | Maximum |
+| ---------------------- | -------------- | ------- |
+| 10                     | 3              | 5       |
+| 15 (default)           | 5 (default)    | 10      |
+| 30                     | 10             | 25      |
+| 60                     | 20             | 55      |
+
+For example, with a lease of 30 seconds:
+
+```yaml
+spec:
+  primaryLease:
+    leaseDurationSeconds: 30
+    renewDeadlineSeconds: 20
+  probes:
+    liveness:
+      terminationGracePeriodSeconds: 10
+```
+
+:::warning
+The default of 5 seconds does not follow `.spec.primaryLease`. If you set
+`leaseDurationSeconds` to less than 10, set the termination grace period
+explicitly as well.
+:::
+
+:::note
+The maximum assumes that the liveness probe decides at about the same time as
+the readiness probe, which is true with the default settings (a period of 10
+seconds, and three failures for both probes). If you make the liveness probe
+slower than the readiness probe, for example by raising
+`livenessProbeTimeout`, subtract the difference from the maximum.
+:::
+
 ### Primary Isolation
 
-CloudNativePG 1.27 introduces an additional behavior for the liveness
-probe of a PostgreSQL primary, which will report a failure if **both** of the
-following conditions are met:
+A primary that cannot renew its primary lease, typically because it cannot reach
+the Kubernetes API server, and has also lost contact with part of its cluster,
+cannot tell a network partition from a cluster in which it has already been
+replaced. CloudNativePG **stops such a primary** so that it stops accepting
+writes, if **both** of the following conditions are met:
 
-1. The instance manager cannot reach the Kubernetes API server
-2. The instance manager cannot reach **any** other instance via the instance manager’s REST API
+1. The instance manager has not managed to renew the
+   [primary lease](failover.md#safe-primary-election) for longer than its renew
+   deadline, typically because it cannot reach the Kubernetes API server, but
+   whatever the cause
+2. The instance manager cannot reach **at least one** of the other instances via
+   the instance manager's REST API, or an instance it can reach reports a
+   different instance as the target primary
 
-The effect of this behavior is to consider an isolated primary to be not alive and subsequently **shut it down** when the liveness probe fails.
+The second condition is deliberately conservative: a single instance the primary
+can no longer reach is enough, because a primary that has lost both the API
+server and a peer cannot rule out having been replaced.
+
+The check is driven by the primary lease. The instance manager keeps track of
+the last time it renewed the lease successfully. On its first retry-period tick
+after that time is older than the renew deadline, it probes the other instances
+and, if they confirm the isolation, requests a PostgreSQL shutdown: a fast one
+that has one retry period to complete, then an immediate one. Open transactions
+are aborted. The fast shutdown lets PostgreSQL send the remaining WAL to the
+replicas; after an immediate shutdown the next start runs crash recovery. The
+decision is taken once, and the request is retried until the instance manager
+accepts it, unless a lease renewal lands first and withdraws it. The step-down
+is logged under the `primary-lease` logger.
+
+The instance manager may be busy with another command, for example a restart,
+or the shutdown may fail. Once the instance manager has decided to
+step down, if it is still running on the last retry-period tick before a
+replica is allowed to claim the lease, it sends `SIGQUIT` to the PostgreSQL
+postmaster and exits with code `5`. Once the shutdown request has been
+accepted, a later lease renewal does not postpone this stop. The kubelet restarts the container. If the pod is still the target
+primary, it waits for the lease before it starts PostgreSQL again, otherwise it
+rejoins as a replica. The check never acts when the cluster has a single
+instance.
 
 It is **enabled by default** and can be disabled by adding the following:
 
@@ -223,10 +375,20 @@ spec:
         enabled: false
 ```
 
+Disabling it switches off the reaction to unreachable instances only: an
+isolated primary is not stopped, so once its lease expires a replica can be
+promoted while it keeps accepting writes. A primary that still reaches an
+instance reporting a different target primary is stopped in any case, because
+that is proof it has been replaced, not a sign of isolation.
+
 :::info[Important]
-    Be aware that the default liveness probe settings—automatically derived from `livenessProbeTimeout`—might
-    be aggressive (30 seconds). As such, we recommend explicitly setting the
-    liveness probe configuration to suit your environment.
+    The reaction time is set by the primary lease timings
+    (`.spec.primaryLease`) and by `isolationCheck.requestTimeout`, not by the
+    liveness probe periods: with the defaults the shutdown is requested between
+    10 and 13 seconds after the last successful lease renewal. `periodSeconds`,
+    `failureThreshold` and `livenessProbeTimeout` have no effect on it. Keep
+    `renewDeadlineSeconds` plus `retryPeriodSeconds` plus `requestTimeout` below
+    `leaseDurationSeconds`; the admission webhook warns otherwise.
 :::
 
 The spec also accepts two optional network settings: `requestTimeout`
@@ -243,6 +405,16 @@ spec:
         requestTimeout: "2000"
         connectionTimeout: "2000"
 ```
+
+:::info
+Primary isolation and [safe primary election](failover.md#safe-primary-election)
+are two uses of the same primary lease, and they answer different questions. The
+lease coordinates *which instance is allowed to promote*; the isolation check
+uses the age of that lease to decide *when the current primary has to stop*. The
+two are complementary, and disabling the isolation check leaves the lease
+coordinating promotions with no mechanism stopping an isolated primary that
+cannot reach any other instance.
+:::
 
 ## Readiness Probe
 
@@ -351,20 +523,35 @@ instance manager, and the instance manager will take care of shutting down
 PostgreSQL in an appropriate way.
 The `.spec.smartShutdownTimeout` and `.spec.stopDelay` options, expressed in seconds,
 control the amount of time given to PostgreSQL to shut down. The values default
-to 180 and 1800 seconds, respectively.
+to 0 and 1800 seconds, respectively.
 
-The shutdown procedure is composed of two steps:
+The shutdown procedure is composed of three steps:
 
-1. The instance manager first issues a `CHECKPOINT`, then initiates a **smart**
-shut down, disallowing any new connection to PostgreSQL. This step will last
-for up to `.spec.smartShutdownTimeout` seconds.
+1. The instance manager issues a `CHECKPOINT`, to reduce the amount of work
+left to PostgreSQL while shutting down.
 
-2. If PostgreSQL is still up, the instance manager requests a **fast**
+2. The instance manager initiates a **smart** shut down, disallowing any new
+connection to PostgreSQL. This step will last for up to
+`.spec.smartShutdownTimeout` seconds. When set to `0` (the default), this step
+is skipped and the instance manager goes straight to step 3.
+
+3. If PostgreSQL is still up, the instance manager requests a **fast**
 shut down, terminating any existing connection and exiting promptly.
 If the instance is archiving and/or streaming WAL files, the process
 will wait for up to the remaining time set in `.spec.stopDelay` to complete the
 operation and then forcibly shut down. Such a timeout needs to be at least 15
 seconds.
+
+The same procedure applies to an in-place restart of the primary, where
+PostgreSQL is restarted without deleting the Pod.
+
+:::note
+`.spec.stopDelay` is the grace period of the Pod. A container that the kubelet
+kills because the liveness probe failed uses the
+`terminationGracePeriodSeconds` of the liveness probe instead, 5 seconds by
+default. See
+[Termination grace period of the liveness probe](#termination-grace-period-of-the-liveness-probe).
+:::
 
 :::info[Important]
     In order to avoid any data loss in the Postgres cluster, which impacts
@@ -378,8 +565,8 @@ seconds.
 During a switchover, the shutdown procedure slightly differs from the general
 case. The instance manager of the former primary first issues a `CHECKPOINT`,
 then initiates a **fast** shutdown of PostgreSQL before the designated new
-primary is promoted, ensuring that all data are safely available on the new
-primary.
+primary is promoted, so that the data can reach it. See
+[When a switchover can lose data](failover.md#when-a-switchover-can-lose-data).
 
 For this reason, the `.spec.switchoverDelay`, expressed in seconds, controls
 the  time given to the former primary to shut down gracefully and archive all
@@ -393,6 +580,11 @@ the WAL files. By default it is set to `3600` (1 hour).
     the risk of data loss while leaving the cluster without an active primary for a
     longer time during the switchover.
 :::
+
+If PostgreSQL on the former primary is unreachable, the `CHECKPOINT` and the fast
+shutdown are skipped and an immediate shutdown is issued right away. Since
+`.spec.switchoverDelay` is the timeout of that fast shutdown, it does not apply
+to this path. See the ["Failover" section](failover.md) for details.
 
 ## Failover
 

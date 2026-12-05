@@ -26,8 +26,9 @@ import (
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 )
 
-// Transaction is a function that modifies a cluster
-type Transaction func(cluster *apiv1.Cluster)
+// Transaction is a function that modifies a cluster. It is an alias, so that a
+// list of transactions can be handed straight to PatchObjectWithOptimisticLock.
+type Transaction = func(cluster *apiv1.Cluster)
 
 // SetClusterReadyCondition updates the cluster's readiness condition
 // according to the cluster phase
@@ -37,18 +38,20 @@ func SetClusterReadyCondition(cluster *apiv1.Cluster) {
 	}
 
 	condition := metav1.Condition{
-		Type:    string(apiv1.ConditionClusterReady),
-		Status:  metav1.ConditionFalse,
-		Reason:  string(apiv1.ClusterIsNotReady),
-		Message: "Cluster Is Not Ready",
+		Type:               string(apiv1.ConditionClusterReady),
+		Status:             metav1.ConditionFalse,
+		Reason:             string(apiv1.ClusterIsNotReady),
+		Message:            "Cluster Is Not Ready",
+		ObservedGeneration: cluster.Generation,
 	}
 
 	if cluster.Status.Phase == apiv1.PhaseHealthy {
 		condition = metav1.Condition{
-			Type:    string(apiv1.ConditionClusterReady),
-			Status:  metav1.ConditionTrue,
-			Reason:  string(apiv1.ClusterReady),
-			Message: "Cluster is Ready",
+			Type:               string(apiv1.ConditionClusterReady),
+			Status:             metav1.ConditionTrue,
+			Reason:             string(apiv1.ClusterReady),
+			Message:            "Cluster is Ready",
+			ObservedGeneration: cluster.Generation,
 		}
 	}
 
@@ -74,5 +77,20 @@ func SetImage(image string) Transaction {
 func SetPGDataImageInfo(imageInfo *apiv1.ImageInfo) Transaction {
 	return func(cluster *apiv1.Cluster) {
 		cluster.Status.PGDataImageInfo = imageInfo
+	}
+}
+
+// SetTargetPGDataImageInfo is a transaction that sets the TargetPGDataImageInfo,
+// representing the target image for an in-progress major upgrade.
+func SetTargetPGDataImageInfo(imageInfo *apiv1.ImageInfo) Transaction {
+	return func(cluster *apiv1.Cluster) {
+		cluster.Status.TargetPGDataImageInfo = imageInfo
+	}
+}
+
+// SetTimelineID is a transaction that sets the cluster timeline ID
+func SetTimelineID(timelineID int) Transaction {
+	return func(cluster *apiv1.Cluster) {
+		cluster.Status.TimelineID = timelineID
 	}
 }

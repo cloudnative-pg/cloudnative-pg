@@ -41,6 +41,14 @@ generated outside CNPG.
     communication within the cluster.
 :::
 
+:::note
+    Beyond the CA-managed certificates listed above, the operator also uses a
+    self-signed client certificate, generated in memory, to authenticate to the
+    instance manager's status port. This certificate is not signed by the client
+    CA: the instance manager trusts it by pinning its public-key fingerprint. See
+    [Operator-to-instance authentication](security.md#operator-to-instance-authentication).
+:::
+
 ## Operator-Managed Mode
 
 By default, the operator automatically generates a single Certificate Authority
@@ -65,6 +73,30 @@ When generating certificates, the operator assumes that the Kubernetes
 cluster's DNS zone is set to `cluster.local` by default. This behavior can be
 customized by setting the `KUBERNETES_CLUSTER_DOMAIN` environment variable. A
 convenient alternative is to use the [operator's configuration capability](operator_conf.md).
+
+Starting from version 1.31.0, the operator generates the cluster CA, the
+server certificate, the streaming replication client certificate, and the
+pooler certificate using ECDSA keys on the NIST P-384 curve, signed with
+SHA-384. This applies only to certificates managed by CloudNativePG:
+certificates you provide yourself, or that cert-manager issues, keep the
+algorithm you configured.
+
+To check the key and signature algorithm of the current server certificate:
+
+```sh
+kubectl get secret <cluster-name>-server -o jsonpath='{.data.tls\.crt}' \
+  | base64 -d | openssl x509 -noout -text \
+  | grep -E 'Signature Algorithm|ASN1 OID'
+```
+
+`prime256v1` means P-256, and `secp384r1` means P-384.
+
+:::info[Clusters created before 1.31.0]
+    Clusters created before version 1.31.0 use ECDSA keys with the NIST P-256
+    curve, and keep them when the operator is upgraded. To move such a cluster
+    to P-384, follow the instructions in
+    [Upgrading to 1.31.0](installation_upgrade.md#default-certificate-keys-changed-to-ecdsa-p-384).
+:::
 
 ### Server certificates
 
