@@ -108,6 +108,33 @@ var _ = Describe("decideFailoverQuorumAction", func() {
 		StandbyNames:  []string{"cluster-2", "cluster-3", "cluster-4"},
 	}
 	empty := apiv1.FailoverQuorumStatus{}
+	reorderedStatus := apiv1.FailoverQuorumStatus{
+		Method:        "ANY",
+		Primary:       "cluster-1",
+		StandbyNumber: 1,
+		StandbyNames:  []string{"cluster-3", "cluster-2"},
+	}
+	anyStatus := reorderedStatus
+	anyStatus.StandbyNames = []string{"cluster-2", "cluster-3"}
+	firstStatus := apiv1.FailoverQuorumStatus{
+		Method:        "FIRST",
+		Primary:       "cluster-1",
+		StandbyNumber: 1,
+		StandbyNames:  []string{"cluster-3", "cluster-2"},
+	}
+	firstReordered := firstStatus
+	firstReordered.StandbyNames = []string{"cluster-2", "cluster-3"}
+	lowerCaseStatus := anyStatus
+	lowerCaseStatus.Method = "any"
+	nilNames := apiv1.FailoverQuorumStatus{Method: "ANY", Primary: "cluster-1", StandbyNumber: 1}
+	emptyNames := nilNames
+	emptyNames.StandbyNames = []string{}
+	duplicated := anyStatus
+	duplicated.StandbyNames = []string{"cluster-2", "cluster-3", "cluster-2"}
+	duplicatedReordered := anyStatus
+	duplicatedReordered.StandbyNames = []string{"cluster-2", "cluster-2", "cluster-3"}
+	duplicatedOther := anyStatus
+	duplicatedOther.StandbyNames = []string{"cluster-2", "cluster-3", "cluster-3"}
 
 	DescribeTable("decisions",
 		func(
@@ -122,6 +149,27 @@ var _ = Describe("decideFailoverQuorumAction", func() {
 			newStatus, newStatus, nil, 0, failoverQuorumActionNone),
 		Entry("does nothing when only nil and empty slices differ",
 			apiv1.FailoverQuorumStatus{StandbyNames: []string{}}, empty, nil, 0, failoverQuorumActionNone),
+		Entry("does nothing when the ANY standbys are reordered",
+			reorderedStatus, anyStatus, nil, 0, failoverQuorumActionNone),
+		Entry("does nothing when the FIRST standbys are reordered",
+			firstReordered, firstStatus, nil, 0, failoverQuorumActionNone),
+		Entry("captures the LSN when the method changes on the same standbys",
+			firstStatus, reorderedStatus, nil, 0, failoverQuorumActionCapture),
+		// The method is always written in upper case, so a different case is
+		// not expected. It is read as a change, which is the safe side.
+		Entry("captures the LSN when only the case of the method differs",
+			lowerCaseStatus, anyStatus, nil, 0, failoverQuorumActionCapture),
+		Entry("does nothing when only nil and empty standbys differ",
+			nilNames, emptyNames, nil, 0, failoverQuorumActionNone),
+		Entry("does nothing when duplicated standbys are reordered",
+			duplicatedReordered, duplicated, nil, 0, failoverQuorumActionNone),
+		Entry("captures the LSN when a different standby is duplicated",
+			duplicatedOther, duplicated, nil, 0, failoverQuorumActionCapture),
+		Entry("captures the LSN when a duplicate is dropped",
+			anyStatus, duplicated, nil, 0, failoverQuorumActionCapture),
+		Entry("keeps waiting when the ANY standbys are reordered while waiting",
+			reorderedStatus, empty, &pendingFailoverQuorum{desired: anyStatus, lsn: "0/5000060"}, 0,
+			failoverQuorumActionWait),
 		Entry("publishes an empty status immediately",
 			empty, oldStatus, nil, 0, failoverQuorumActionPublish),
 		Entry("publishes an empty status immediately even with a stale pending state",
