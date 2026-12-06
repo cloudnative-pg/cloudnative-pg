@@ -425,9 +425,12 @@ storage disconnect, or driver hang), PostgreSQL transactions cannot commit and w
 hang indefinitely, while read-only queries from buffer cache may continue to succeed.
 
 To detect hung or unwritable storage and enable automatic failover:
+
 1. The instance manager performs periodic write and fsync probes on the primary volume.
 2. If the check fails or times out, the liveness probe fails and the instance manager ceases renewing the primary lease.
 3. The instance manager requests a fast step-down shutdown to fence the hung primary, enabling a healthy replica to take over the primary lease.
+
+Like primary isolation checking, lease fencing and liveness failure only act when the cluster has more than one instance (`instances > 1`).
 
 It is **enabled by default** with a default timeout of 5 seconds, and can be configured or disabled via:
 

@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	// storageCheckCacheDuration is how long a successful storage check result is cached
+	// storageCheckCacheDuration is how long a storage check result is cached
 	// to avoid I/O spikes from concurrent probe requests.
 	storageCheckCacheDuration = 2 * time.Second
 
@@ -41,81 +41,119 @@ const (
 // and deletes it. If the volume is hung (e.g. fsfreeze, hung storage controller, dead disk),
 // the check times out and returns an error.
 func (instance *Instance) CheckStorageWritability(ctx context.Context) error {
+	if instance.PgData == "" {
+		return nil
+	}
+
 	cluster := instance.GetClusterOrDefault()
 	if !cluster.IsDataVolumeCheckEnabled() {
 		return nil
 	}
 
 	timeout := cluster.GetDataVolumeCheckTimeout()
+	tracker := &instance.storageCheckTracker
 
-	instance.storageCheckTracker.mu.Lock()
-	if time.Since(instance.storageCheckTracker.lastChecked) < storageCheckCacheDuration {
-		err := instance.storageCheckTracker.lastError
-		instance.storageCheckTracker.mu.Unlock()
+	tracker.mu.Lock()
+	if attempt := tracker.current; attempt != nil {
+		elapsed := time.Since(attempt.startTime)
+		if elapsed >= timeout {
+			tracker.mu.Unlock()
+			return storageCheckTimeoutError(timeout)
+		}
+		tracker.mu.Unlock()
+		return waitForStorageCheck(ctx, attempt, timeout-elapsed, timeout)
+	}
+
+	if !tracker.lastChecked.IsZero() && time.Since(tracker.lastChecked) < storageCheckCacheDuration {
+		err := tracker.lastError
+		tracker.mu.Unlock()
 		return err
 	}
 
-	// If a check is already running and has been running for longer than the timeout,
-	// the volume is hung. Fail fast without launching more stuck goroutines.
-	if instance.storageCheckTracker.inFlight {
-		if time.Since(instance.storageCheckTracker.startTime) >= timeout {
-			instance.storageCheckTracker.mu.Unlock()
-			return fmt.Errorf("storage writability check timed out after %s: volume is unresponsive/hung", timeout)
-		}
-		instance.storageCheckTracker.mu.Unlock()
-		return instance.storageCheckTracker.lastError
+	attempt := &storageCheckAttempt{
+		startTime: time.Now(),
+		done:      make(chan struct{}),
 	}
-
-	instance.storageCheckTracker.inFlight = true
-	instance.storageCheckTracker.startTime = time.Now()
-	instance.storageCheckTracker.mu.Unlock()
-
-	err := instance.executeStorageCheckWithTimeout(ctx, timeout)
-
-	instance.storageCheckTracker.mu.Lock()
-	instance.storageCheckTracker.inFlight = false
-	instance.storageCheckTracker.lastChecked = time.Now()
-	instance.storageCheckTracker.lastError = err
-	instance.storageCheckTracker.mu.Unlock()
-
-	return err
-}
-
-func (instance *Instance) executeStorageCheckWithTimeout(ctx context.Context, timeout time.Duration) error {
-	if instance.PgData == "" {
-		return nil
+	tracker.current = attempt
+	checkFn := tracker.checkDirFunc
+	if checkFn == nil {
+		checkFn = testDirectoryWritability
 	}
+	pgData := instance.PgData
+	tracker.mu.Unlock()
 
-	dirs := []string{instance.PgData}
-
-	walDir := filepath.Join(instance.PgData, "pg_wal")
-	if evalWal, err := filepath.EvalSymlinks(walDir); err == nil && evalWal != walDir && evalWal != instance.PgData {
-		dirs = append(dirs, evalWal)
-	}
-
-	done := make(chan error, 1)
 	go func() {
-		for _, dir := range dirs {
-			info, err := os.Stat(dir)
-			if err != nil || !info.IsDir() {
-				continue
-			}
-			if err := testDirectoryWritability(dir); err != nil {
-				done <- err
-				return
-			}
+		err := runStorageChecks(pgData, checkFn)
+		attempt.err = err
+
+		tracker.mu.Lock()
+		if tracker.current == attempt {
+			tracker.current = nil
 		}
-		done <- nil
+		tracker.lastChecked = time.Now()
+		tracker.lastError = err
+		tracker.mu.Unlock()
+
+		close(attempt.done)
 	}()
 
+	return waitForStorageCheck(ctx, attempt, timeout, timeout)
+}
+
+func storageCheckTimeoutError(timeout time.Duration) error {
+	return fmt.Errorf("storage writability check timed out after %s: volume is unresponsive/hung", timeout)
+}
+
+func waitForStorageCheck(
+	ctx context.Context,
+	attempt *storageCheckAttempt,
+	waitTimeout time.Duration,
+	configuredTimeout time.Duration,
+) error {
+	timer := time.NewTimer(waitTimeout)
+	defer timer.Stop()
+
 	select {
-	case err := <-done:
-		return err
-	case <-time.After(timeout):
-		return fmt.Errorf("storage writability check timed out after %s: volume is unresponsive/hung", timeout)
+	case <-attempt.done:
+		return attempt.err
+	case <-timer.C:
+		return storageCheckTimeoutError(configuredTimeout)
 	case <-ctx.Done():
 		return fmt.Errorf("storage writability check interrupted: %w", ctx.Err())
 	}
+}
+
+func runStorageChecks(pgData string, checkFn func(dir string) error) error {
+	dirs := []string{pgData}
+
+	walDir := filepath.Join(pgData, "pg_wal")
+	resolvedPgData, pgDataErr := filepath.EvalSymlinks(pgData)
+	if pgDataErr != nil {
+		resolvedPgData = filepath.Clean(pgData)
+	}
+	if evalWal, err := filepath.EvalSymlinks(walDir); err == nil {
+		expectedWal := filepath.Join(resolvedPgData, "pg_wal")
+		if filepath.Clean(evalWal) != expectedWal && filepath.Clean(evalWal) != resolvedPgData {
+			dirs = append(dirs, evalWal)
+		}
+	}
+
+	for _, dir := range dirs {
+		info, err := os.Stat(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("failed to stat storage directory %s: %w", dir, err)
+		}
+		if !info.IsDir() {
+			continue
+		}
+		if err := checkFn(dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func testDirectoryWritability(dir string) error {

@@ -158,8 +158,11 @@ func (r *Runnable) monitorLeaseAge(ctx context.Context) {
 		cluster := r.instance.GetClusterOrDefault()
 		targetPrimary := cluster.Status.TargetPrimary
 		isSuperseded := cluster.Spec.Instances > 1 && targetPrimary != "" && targetPrimary != r.instance.GetPodName()
-		storageErr := r.instance.CheckStorageWritability(ctx)
-		storageFailed := cluster.Spec.Instances > 1 && storageErr != nil
+		var storageErr error
+		if cluster.Spec.Instances > 1 {
+			storageErr = r.instance.CheckStorageWritability(ctx)
+		}
+		storageFailed := storageErr != nil
 
 		if !isSuperseded && !storageFailed && age <= r.config.RenewDeadline {
 			// A renewal landed: drop a request still waiting for the lifecycle
