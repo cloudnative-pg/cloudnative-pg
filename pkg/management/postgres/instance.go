@@ -257,12 +257,18 @@ type Instance struct {
 	storageCheckTracker storageCheckTracker
 }
 
+type storageCheckAttempt struct {
+	startTime time.Time
+	done      chan struct{}
+	err       error
+}
+
 type storageCheckTracker struct {
-	mu          sync.Mutex
-	inFlight    bool
-	startTime   time.Time
-	lastChecked time.Time
-	lastError   error
+	mu           sync.Mutex
+	current      *storageCheckAttempt
+	lastChecked  time.Time
+	lastError    error
+	checkDirFunc func(dir string) error
 }
 
 type serverCertificateHandler struct {
