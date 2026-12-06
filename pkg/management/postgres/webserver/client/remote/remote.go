@@ -25,6 +25,19 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/webserver/client/common"
 )
 
+const (
+	// connectionTimeout bounds the dial to an instance manager.
+	connectionTimeout = 2 * time.Second
+
+	// requestTimeout bounds the requests on the failover path, notably
+	// /pg/status. The operator keeps pooled connections to the instance managers,
+	// and a request that lands on a connection to a node that disappeared without
+	// a TCP reset only fails when this timeout expires: it is what delays the
+	// failover (#12104). The TCP_USER_TIMEOUT and the keep-alive probes set on the
+	// dialer by common.NewHTTPClient normally abort such a connection sooner.
+	requestTimeout = 10 * time.Second
+)
+
 // Client is the interface to interact with the remote webserver
 type Client interface {
 	Instance() InstanceClient
@@ -46,9 +59,6 @@ func (r *remoteClientImpl) Instance() InstanceClient {
 
 // NewClient creates a new remote client
 func NewClient() Client {
-	const connectionTimeout = 2 * time.Second
-	const requestTimeout = 10 * time.Second
-
 	return &remoteClientImpl{
 		instance: &instanceClientImpl{Client: common.NewHTTPClient(connectionTimeout, requestTimeout)},
 		backup:   &backupClientImpl{cli: common.NewHTTPClient(connectionTimeout, requestTimeout)},

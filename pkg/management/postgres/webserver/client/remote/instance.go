@@ -44,6 +44,10 @@ import (
 )
 
 const (
+	// defaultRequestTimeout bounds the instance manager requests that can
+	// legitimately take a while, such as pg_controldata or the archival of a
+	// partial WAL segment. The status request that gates a failover must not use
+	// it: it uses requestTimeout instead.
 	defaultRequestTimeout = 30 * time.Second
 	noRequestTimeout      = 0
 )
@@ -87,6 +91,16 @@ type InstanceClient interface {
 
 type instanceClientImpl struct {
 	*http.Client
+}
+
+// clientWithTimeout returns the instance client with a per-request timeout. The
+// timeout is set on a copy because the same client serves concurrent
+// reconciles: changing it on the shared value is a data race, and it makes the
+// effective timeout depend on which request ran last.
+func (r *instanceClientImpl) clientWithTimeout(timeout time.Duration) *http.Client {
+	client := *r.Client
+	client.Timeout = timeout
+	return &client
 }
 
 // An StatusError reports an unsuccessful attempt to retrieve an instance status
@@ -215,8 +229,7 @@ func (r *instanceClientImpl) GetPgControlDataFromInstance(
 	if err != nil {
 		return "", err
 	}
-	r.Timeout = defaultRequestTimeout
-	resp, err := r.Do(req) //nolint:gosec // URL built from internal pod IP
+	resp, err := r.clientWithTimeout(defaultRequestTimeout).Do(req) //nolint:gosec // URL built from internal pod IP
 	if err != nil {
 		return "", err
 	}
@@ -274,8 +287,7 @@ func (r *instanceClientImpl) UpgradeInstanceManager(
 	}
 	req.Body = binaryFileStream
 
-	r.Timeout = noRequestTimeout
-	resp, err := r.Do(req) //nolint:gosec // URL built from internal pod IP
+	resp, err := r.clientWithTimeout(noRequestTimeout).Do(req) //nolint:gosec // URL built from internal pod IP
 	// This is the desired response. The instance manager will
 	// synchronously update and this call won't return.
 	if isEOF(err) {
@@ -322,8 +334,11 @@ func (r *instanceClientImpl) rawInstanceStatusRequest(
 		return result
 	}
 
-	r.Timeout = defaultRequestTimeout
-	resp, err := r.Do(req) //nolint:gosec // URL built from internal pod IP
+	// This request decides whether the primary is healthy, so it is what gates a
+	// failover: keep it on the short requestTimeout. A request that lands on a
+	// pooled connection to a Pod whose node disappeared must fail in seconds, not
+	// wait for the longer default budget (#12104).
+	resp, err := r.clientWithTimeout(requestTimeout).Do(req) //nolint:gosec // URL built from internal pod IP
 	if err != nil {
 		result.Error = err
 		return result
@@ -364,7 +379,9 @@ func (r *instanceClientImpl) ArchivePartialWAL(ctx context.Context, pod *corev1.
 	if err != nil {
 		return "", err
 	}
-	resp, err := r.Do(req) //nolint:gosec // URL built from internal pod IP
+	// The instance manager archives the WAL segment before answering, so this
+	// request keeps the longer default budget.
+	resp, err := r.clientWithTimeout(defaultRequestTimeout).Do(req) //nolint:gosec // URL built from internal pod IP
 	if err != nil {
 		return "", err
 	}
