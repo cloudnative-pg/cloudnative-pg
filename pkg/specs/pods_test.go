@@ -22,6 +22,7 @@ package specs
 import (
 	"encoding/json"
 	"strconv"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -1217,5 +1218,55 @@ var _ = Describe("AddBootstrapInitContainer", func() {
 
 		Expect(pod.Annotations).ToNot(HaveKey(utils.BootstrapPendingAnnotationName))
 		Expect(pod.Spec.InitContainers).ToNot(ContainElement(HaveField("Name", BootstrapWorkContainerName)))
+	})
+})
+
+// These tests tie the default primary lease and liveness timings to the
+// relation under which tla/primary-lease proves that no two instances are
+// writable at once. They do not check user-supplied values: the admission
+// webhook warns about those.
+var _ = Describe("primary lease timing defaults", func() {
+	const modelHint = "the defaults must keep the timing relation described in tla/primary-lease/README.md"
+
+	var cluster *apiv1.Cluster
+
+	BeforeEach(func() {
+		cluster = &apiv1.Cluster{}
+		cluster.Default()
+	})
+
+	It("lets an isolated primary request its shutdown before the lease expires", func() {
+		Expect(cluster.Spec.Probes).ToNot(BeNil())
+		Expect(cluster.Spec.Probes.Liveness).ToNot(BeNil())
+		Expect(cluster.Spec.Probes.Liveness.IsolationCheck).ToNot(BeNil())
+		requestTimeout := time.Duration(cluster.Spec.Probes.Liveness.IsolationCheck.RequestTimeout) *
+			time.Millisecond
+
+		leaseDuration := cluster.GetPrimaryLeaseDuration()
+		renewDeadline := cluster.GetPrimaryLeaseRenewDeadline()
+		retryPeriod := cluster.GetPrimaryLeaseRetryPeriod()
+
+		stepDownBound := renewDeadline + retryPeriod + requestTimeout
+		Expect(stepDownBound).To(BeNumerically("<", leaseDuration),
+			"renewDeadlineSeconds (%s) + retryPeriodSeconds (%s) + isolationCheck.requestTimeout (%s) "+
+				"must be less than leaseDurationSeconds (%s): %s",
+			renewDeadline, retryPeriod, requestTimeout, leaseDuration, modelHint)
+	})
+
+	It("kills a stuck instance manager within the lease slack", func() {
+		leaseDuration := cluster.GetPrimaryLeaseDuration()
+		renewDeadline := cluster.GetPrimaryLeaseRenewDeadline()
+
+		containers := createPostgresContainers(*cluster, EnvConfig{})
+		Expect(containers).ToNot(BeEmpty())
+		livenessProbe := containers[0].LivenessProbe
+		Expect(livenessProbe).ToNot(BeNil())
+		Expect(livenessProbe.TerminationGracePeriodSeconds).ToNot(BeNil())
+
+		gracePeriod := time.Duration(*livenessProbe.TerminationGracePeriodSeconds) * time.Second
+		Expect(gracePeriod).To(BeNumerically("<=", leaseDuration-renewDeadline),
+			"the liveness probe termination grace period (%s) must not exceed "+
+				"leaseDurationSeconds (%s) - renewDeadlineSeconds (%s): %s",
+			gracePeriod, leaseDuration, renewDeadline, modelHint)
 	})
 })
