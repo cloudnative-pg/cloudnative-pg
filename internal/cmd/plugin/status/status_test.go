@@ -22,8 +22,11 @@ package status
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"time"
 
+	"github.com/cloudnative-pg/cnpg-i/pkg/identity"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -292,5 +295,41 @@ var _ = Describe("status without the pods/exec permission", func() {
 
 		Expect(err).To(MatchError(utils.ErrorContainerNotFound))
 		Expect(client.Actions()).To(BeEmpty())
+	})
+})
+
+var _ = Describe("printPluginStatus", func() {
+	It("prints a readable label for the sidecar injection and metrics capabilities", func() {
+		fullStatus := &PostgresqlStatus{
+			Cluster: &apiv1.Cluster{
+				Status: apiv1.ClusterStatus{
+					PluginStatus: []apiv1.PluginStatus{
+						{
+							Name:    "barman-cloud.cloudnative-pg.io",
+							Version: "0.16.0",
+							Capabilities: []string{
+								identity.PluginCapability_Service_TYPE_INSTANCE_SIDECAR_INJECTION.String(),
+								identity.PluginCapability_Service_TYPE_INSTANCE_JOB_SIDECAR_INJECTION.String(),
+								identity.PluginCapability_Service_TYPE_METRICS.String(),
+							},
+						},
+					},
+				},
+			},
+		}
+
+		old := os.Stdout
+		r, w, err := os.Pipe()
+		Expect(err).ToNot(HaveOccurred())
+		os.Stdout = w
+		DeferCleanup(func() { os.Stdout = old })
+
+		fullStatus.printPluginStatus(0)
+
+		Expect(w.Close()).To(Succeed())
+		output, err := io.ReadAll(r)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(output)).To(ContainSubstring(
+			"Instance Sidecar Injection, Instance Job Sidecar Injection, Metrics"))
 	})
 })
