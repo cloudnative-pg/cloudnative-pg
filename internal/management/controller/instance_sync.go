@@ -22,10 +22,10 @@ package controller
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
+	"github.com/cloudnative-pg/machinery/pkg/stringset"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -474,9 +474,16 @@ const (
 // are, and the operator checks it on the set. It holds before, after and
 // while the new order is loaded: a walsender releases a commit only when
 // StandbyNumber listed standbys have flushed it.
+//
+// Repeated names are ignored too: PostgreSQL gives a walsender the priority
+// of the first name matching it, so a duplicate changes nothing.
 func sameFailoverQuorumStatus(a, b apiv1.FailoverQuorumStatus) bool {
-	a.StandbyNames = slices.Sorted(slices.Values(a.StandbyNames))
-	b.StandbyNames = slices.Sorted(slices.Values(b.StandbyNames))
+	if !stringset.From(a.StandbyNames).Eq(stringset.From(b.StandbyNames)) {
+		return false
+	}
+
+	// The standbys have been compared as sets, compare everything else
+	a.StandbyNames, b.StandbyNames = nil, nil
 	return equality.Semantic.DeepEqual(a, b)
 }
 

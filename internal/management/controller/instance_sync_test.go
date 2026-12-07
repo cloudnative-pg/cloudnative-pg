@@ -133,8 +133,6 @@ var _ = Describe("decideFailoverQuorumAction", func() {
 	duplicated.StandbyNames = []string{"cluster-2", "cluster-3", "cluster-2"}
 	duplicatedReordered := anyStatus
 	duplicatedReordered.StandbyNames = []string{"cluster-2", "cluster-2", "cluster-3"}
-	duplicatedOther := anyStatus
-	duplicatedOther.StandbyNames = []string{"cluster-2", "cluster-3", "cluster-3"}
 
 	DescribeTable("decisions",
 		func(
@@ -161,12 +159,12 @@ var _ = Describe("decideFailoverQuorumAction", func() {
 			lowerCaseStatus, anyStatus, nil, 0, failoverQuorumActionCapture),
 		Entry("does nothing when only nil and empty standbys differ",
 			nilNames, emptyNames, nil, 0, failoverQuorumActionNone),
+		// PostgreSQL gives a walsender the priority of the first name matching
+		// it, so a repeated name changes nothing.
 		Entry("does nothing when duplicated standbys are reordered",
 			duplicatedReordered, duplicated, nil, 0, failoverQuorumActionNone),
-		Entry("captures the LSN when a different standby is duplicated",
-			duplicatedOther, duplicated, nil, 0, failoverQuorumActionCapture),
-		Entry("captures the LSN when a duplicate is dropped",
-			anyStatus, duplicated, nil, 0, failoverQuorumActionCapture),
+		Entry("does nothing when a duplicate is dropped",
+			anyStatus, duplicated, nil, 0, failoverQuorumActionNone),
 		Entry("keeps waiting when the ANY standbys are reordered while waiting",
 			reorderedStatus, empty, &pendingFailoverQuorum{desired: anyStatus, lsn: "0/5000060"}, 0,
 			failoverQuorumActionWait),
