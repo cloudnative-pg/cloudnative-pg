@@ -54,6 +54,7 @@ func explicitSynchronousStandbyNamesDataDurabilityRequired(
 	if config.MaxStandbyNamesFromCluster != nil && len(clusterInstancesList) > *config.MaxStandbyNamesFromCluster {
 		clusterInstancesList = clusterInstancesList[:*config.MaxStandbyNamesFromCluster]
 	}
+	clusterInstancesList = stableOrderForAny(config.Method, clusterInstancesList)
 
 	// Add prefix and suffix
 	instancesList := make([]string, 0,
@@ -91,6 +92,7 @@ func explicitSynchronousStandbyNamesDataDurabilityPreferred(
 	if config.MaxStandbyNamesFromCluster != nil && len(instancesList) > *config.MaxStandbyNamesFromCluster {
 		instancesList = instancesList[:*config.MaxStandbyNamesFromCluster]
 	}
+	instancesList = stableOrderForAny(config.Method, instancesList)
 
 	// If data durability is not enforced, we cap the number of synchronous
 	// replicas to be required to the number or available replicas.
@@ -113,6 +115,22 @@ func explicitSynchronousStandbyNamesDataDurabilityPreferred(
 		NumSync:      syncReplicaNumber,
 		StandbyNames: instancesList,
 	}
+}
+
+// stableOrderForAny sorts the names when the method is ANY. All the standbys
+// have the same priority there, so the order carries no meaning, while a
+// readiness flip that reorders the list rewrites the configuration and
+// reloads the primary. It must run after the cap, which selects by readiness.
+func stableOrderForAny(
+	method apiv1.SynchronousReplicaConfigurationMethod,
+	names []string,
+) []string {
+	if method != apiv1.SynchronousReplicaConfigurationMethodAny {
+		return names
+	}
+	sorted := slices.Clone(names)
+	slices.Sort(sorted)
+	return sorted
 }
 
 // filterCrossDomainInstances returns only those instances that are in a different

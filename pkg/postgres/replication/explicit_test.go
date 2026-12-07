@@ -50,8 +50,31 @@ var _ = Describe("synchronous replica configuration with the new API", func() {
 			Expect(explicitSynchronousStandbyNames(cluster)).To(Equal(postgres.SynchronousStandbyNamesConfig{
 				Method:       "ANY",
 				NumSync:      2,
-				StandbyNames: []string{"three", "two", "one"},
+				StandbyNames: []string{"one", "three", "two"},
 			}))
+		})
+
+		It("keeps the ANY order when a standby readiness changes", func() {
+			anyConfig := func(healthy, failed []string) []string {
+				cluster := createFakeCluster("example")
+				cluster.Spec.PostgresConfiguration.Synchronous = &apiv1.SynchronousReplicaConfiguration{
+					Method: apiv1.SynchronousReplicaConfigurationMethodAny,
+					Number: 1,
+				}
+				cluster.Status = apiv1.ClusterStatus{
+					CurrentPrimary: "one",
+					InstanceNames:  []string{"one", "two", "three"},
+					InstancesStatus: map[apiv1.PodStatus][]string{
+						apiv1.PodHealthy: healthy,
+						apiv1.PodFailed:  failed,
+					},
+				}
+				return explicitSynchronousStandbyNames(cluster).StandbyNames
+			}
+
+			allReady := anyConfig([]string{"one", "two", "three"}, nil)
+			twoDown := anyConfig([]string{"one", "three"}, []string{"two"})
+			Expect(twoDown).To(Equal(allReady))
 		})
 
 		It("creates configuration with the FIRST clause", func() {
