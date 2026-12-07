@@ -298,38 +298,48 @@ var _ = Describe("status without the pods/exec permission", func() {
 	})
 })
 
-var _ = Describe("printPluginStatus", func() {
-	It("prints a readable label for the sidecar injection and metrics capabilities", func() {
-		fullStatus := &PostgresqlStatus{
-			Cluster: &apiv1.Cluster{
-				Status: apiv1.ClusterStatus{
-					PluginStatus: []apiv1.PluginStatus{
-						{
-							Name:    "barman-cloud.cloudnative-pg.io",
-							Version: "0.16.0",
-							Capabilities: []string{
-								identity.PluginCapability_Service_TYPE_INSTANCE_SIDECAR_INJECTION.String(),
-								identity.PluginCapability_Service_TYPE_INSTANCE_JOB_SIDECAR_INJECTION.String(),
-								identity.PluginCapability_Service_TYPE_METRICS.String(),
-							},
-						},
+// capturePluginStatus returns what printPluginStatus writes to stdout for a
+// plugin reporting the given capabilities.
+func capturePluginStatus(capabilities ...string) string {
+	GinkgoHelper()
+
+	fullStatus := &PostgresqlStatus{
+		Cluster: &apiv1.Cluster{
+			Status: apiv1.ClusterStatus{
+				PluginStatus: []apiv1.PluginStatus{
+					{
+						Name:         "barman-cloud.cloudnative-pg.io",
+						Version:      "0.16.0",
+						Capabilities: capabilities,
 					},
 				},
 			},
+		},
+	}
+
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	Expect(err).ToNot(HaveOccurred())
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+
+	fullStatus.printPluginStatus(0)
+
+	Expect(w.Close()).To(Succeed())
+	output, err := io.ReadAll(r)
+	Expect(err).ToNot(HaveOccurred())
+	return string(output)
+}
+
+var _ = Describe("printPluginStatus", func() {
+	// Fails when a cnpg-i bump adds a capability without a label.
+	It("never prints the raw name of a known capability", func() {
+		for value, name := range identity.PluginCapability_Service_Type_name {
+			if value == int32(identity.PluginCapability_Service_TYPE_UNSPECIFIED) {
+				continue
+			}
+			Expect(capturePluginStatus(name)).ToNot(ContainSubstring(name),
+				"capability %s has no label in printPluginStatus", name)
 		}
-
-		old := os.Stdout
-		r, w, err := os.Pipe()
-		Expect(err).ToNot(HaveOccurred())
-		os.Stdout = w
-		DeferCleanup(func() { os.Stdout = old })
-
-		fullStatus.printPluginStatus(0)
-
-		Expect(w.Close()).To(Succeed())
-		output, err := io.ReadAll(r)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(string(output)).To(ContainSubstring(
-			"Instance Sidecar Injection, Instance Job Sidecar Injection, Metrics"))
 	})
 })
