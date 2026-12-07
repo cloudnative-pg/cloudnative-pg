@@ -276,6 +276,33 @@ or resource overrides.
 For a complete list of supported fields, see the
 [`PoolerSpec`](cloudnative-pg.v1.md#poolerspec) API reference.
 
+### Scratch storage
+
+The operator uses an `emptyDir` volume named `scratch-data` for the manager
+binary, configuration, certificates, and runtime files shared by the bootstrap
+init container and PgBouncer. Configure its `sizeLimit` and `medium` through
+the pod template:
+
+```yaml
+spec:
+  template:
+    spec:
+      containers: []
+      volumes:
+        - name: scratch-data
+          emptyDir:
+            sizeLimit: 128Mi
+```
+
+Choose a limit that accommodates the manager binary and configuration, including
+temporary files during replacement. Exceeding a disk-backed `emptyDir` limit
+can cause kubelet eviction. Setting `medium: Memory` makes the files count
+toward the writing container's memory limit.
+
+When the volume is omitted, the operator creates an `emptyDir` with no explicit
+size limit. The scratch volume always uses an `emptyDir`; other volume sources
+under the `scratch-data` name are replaced with the default scratch volume.
+
 ### Key requirements
 
 - **The `pgbouncer` container name:** When overriding container settings (like
