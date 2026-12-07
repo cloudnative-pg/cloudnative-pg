@@ -70,6 +70,10 @@ var _ = Describe("Primary fencing", Serial, Label(tests.LabelDisruptive, tests.L
 		writerPodName   = "ledger-writer"
 		// faultLength is how long the fault stays in place
 		faultLength = 90 * time.Second
+		// leaseStallCheck is how long after the fault is in place the primary's
+		// lease must have stopped being renewed: longer than the lease duration,
+		// shorter than the liveness probe needs to restart a frozen instance
+		leaseStallCheck = 20 * time.Second
 		// observation is how long the writer keeps running after the fault is lifted
 		observation = 30 * time.Second
 	)
@@ -309,11 +313,27 @@ wait
 
 		isolatedNode := oldPrimary.Spec.NodeName
 		var lift func()
-		var faultStart time.Time
+		var faultStart, faultInPlace time.Time
 		By("injecting the fault on the primary", func() {
 			faultStart = time.Now()
 			lift = injectFault(isolatedNode, oldPrimary)
 			DeferCleanup(lift)
+			faultInPlace = time.Now()
+		})
+
+		// Without this check the test would pass if the fault did nothing,
+		// as no failover is required. The primary's lease is named after the
+		// Cluster. A frozen or cut-off primary cannot renew it, while a
+		// healthy one renews it every few seconds.
+		By("verifying that the primary stopped renewing its lease", func() {
+			time.Sleep(time.Until(faultInPlace.Add(leaseStallCheck)))
+			lease, err := env.Interface.CoordinationV1().Leases(namespace).Get(env.Ctx, clusterName,
+				metav1.GetOptions{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(lease.Spec.RenewTime).ToNot(BeNil())
+			Expect(lease.Spec.RenewTime.Time).To(BeTemporally("<", faultInPlace),
+				"the lease was renewed at %s, after the fault was in place at %s: the fault had no effect",
+				lease.Spec.RenewTime.Format(time.RFC3339Nano), faultInPlace.Format(time.RFC3339Nano))
 		})
 
 		By("keeping the fault in place", func() {
