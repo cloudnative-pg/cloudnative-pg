@@ -22,6 +22,7 @@ package specs
 import (
 	"encoding/json"
 	"strconv"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -1217,5 +1218,46 @@ var _ = Describe("AddBootstrapInitContainer", func() {
 
 		Expect(pod.Annotations).ToNot(HaveKey(utils.BootstrapPendingAnnotationName))
 		Expect(pod.Spec.InitContainers).ToNot(ContainElement(HaveField("Name", BootstrapWorkContainerName)))
+	})
+})
+
+// These tests tie the default primary lease and liveness timings to the
+// relation under which tla/primary-lease proves that no two instances are
+// writable at once. They do not check user-supplied values: the admission
+// webhook warns about those.
+var _ = Describe("primary lease timing defaults", func() {
+	const modelHint = "the defaults must keep the timing relation described in tla/primary-lease/README.md"
+
+	seconds := func(s int) time.Duration {
+		return time.Duration(s) * time.Second
+	}
+
+	leaseDuration := seconds(apiv1.DefaultPrimaryLeaseDurationSeconds)
+	renewDeadline := seconds(apiv1.DefaultPrimaryLeaseRenewDeadlineSeconds)
+	retryPeriod := seconds(apiv1.DefaultPrimaryLeaseRetryPeriodSeconds)
+
+	It("lets an isolated primary request its shutdown before the lease expires", func() {
+		// The default request timeout is not exported: read it from a defaulted Cluster
+		cluster := apiv1.Cluster{}
+		cluster.Default()
+		Expect(cluster.Spec.Probes).ToNot(BeNil())
+		Expect(cluster.Spec.Probes.Liveness).ToNot(BeNil())
+		Expect(cluster.Spec.Probes.Liveness.IsolationCheck).ToNot(BeNil())
+		requestTimeout := time.Duration(cluster.Spec.Probes.Liveness.IsolationCheck.RequestTimeout) *
+			time.Millisecond
+
+		stepDownBound := renewDeadline + retryPeriod + requestTimeout
+		Expect(stepDownBound).To(BeNumerically("<", leaseDuration),
+			"renewDeadlineSeconds (%s) + retryPeriodSeconds (%s) + isolationCheck.requestTimeout (%s) "+
+				"must be less than leaseDurationSeconds (%s): %s",
+			renewDeadline, retryPeriod, requestTimeout, leaseDuration, modelHint)
+	})
+
+	It("kills a stuck instance manager within the lease slack", func() {
+		gracePeriod := seconds(int(LivenessProbeTerminationGracePeriod))
+		Expect(gracePeriod).To(BeNumerically("<=", leaseDuration-renewDeadline),
+			"the liveness probe termination grace period (%s) must not exceed "+
+				"leaseDurationSeconds (%s) - renewDeadlineSeconds (%s): %s",
+			gracePeriod, leaseDuration, renewDeadline, modelHint)
 	})
 })
