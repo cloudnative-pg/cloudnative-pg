@@ -114,6 +114,13 @@ const (
 	// renew deadline: a stuck instance manager (e.g. SIGSTOPped) can't handle
 	// SIGTERM, and the kubelet would otherwise wait for the pod-level grace
 	// period, far longer than the lease, leaving two potential lease holders.
+	//
+	// This value is derived from the default lease timings: it does not follow
+	// a user-supplied `.spec.primaryLease`. If a user overrides the lease
+	// duration or the renew deadline, the relation above is no longer
+	// guaranteed, and it is up to the user to keep it by setting
+	// `.spec.probes.liveness.terminationGracePeriodSeconds`.
+	// See https://github.com/cloudnative-pg/cloudnative-pg/issues/12119
 	LivenessProbeTerminationGracePeriod = int64(apiv1.DefaultPrimaryLeaseDurationSeconds -
 		apiv1.DefaultPrimaryLeaseRenewDeadlineSeconds)
 )

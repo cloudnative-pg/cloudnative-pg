@@ -1228,23 +1228,23 @@ var _ = Describe("AddBootstrapInitContainer", func() {
 var _ = Describe("primary lease timing defaults", func() {
 	const modelHint = "the defaults must keep the timing relation described in tla/primary-lease/README.md"
 
-	seconds := func(s int) time.Duration {
-		return time.Duration(s) * time.Second
-	}
+	var cluster *apiv1.Cluster
 
-	leaseDuration := seconds(apiv1.DefaultPrimaryLeaseDurationSeconds)
-	renewDeadline := seconds(apiv1.DefaultPrimaryLeaseRenewDeadlineSeconds)
-	retryPeriod := seconds(apiv1.DefaultPrimaryLeaseRetryPeriodSeconds)
+	BeforeEach(func() {
+		cluster = &apiv1.Cluster{}
+		cluster.Default()
+	})
 
 	It("lets an isolated primary request its shutdown before the lease expires", func() {
-		// The default request timeout is not exported: read it from a defaulted Cluster
-		cluster := apiv1.Cluster{}
-		cluster.Default()
 		Expect(cluster.Spec.Probes).ToNot(BeNil())
 		Expect(cluster.Spec.Probes.Liveness).ToNot(BeNil())
 		Expect(cluster.Spec.Probes.Liveness.IsolationCheck).ToNot(BeNil())
 		requestTimeout := time.Duration(cluster.Spec.Probes.Liveness.IsolationCheck.RequestTimeout) *
 			time.Millisecond
+
+		leaseDuration := cluster.GetPrimaryLeaseDuration()
+		renewDeadline := cluster.GetPrimaryLeaseRenewDeadline()
+		retryPeriod := cluster.GetPrimaryLeaseRetryPeriod()
 
 		stepDownBound := renewDeadline + retryPeriod + requestTimeout
 		Expect(stepDownBound).To(BeNumerically("<", leaseDuration),
@@ -1254,7 +1254,16 @@ var _ = Describe("primary lease timing defaults", func() {
 	})
 
 	It("kills a stuck instance manager within the lease slack", func() {
-		gracePeriod := seconds(int(LivenessProbeTerminationGracePeriod))
+		leaseDuration := cluster.GetPrimaryLeaseDuration()
+		renewDeadline := cluster.GetPrimaryLeaseRenewDeadline()
+
+		containers := createPostgresContainers(*cluster, EnvConfig{})
+		Expect(containers).ToNot(BeEmpty())
+		livenessProbe := containers[0].LivenessProbe
+		Expect(livenessProbe).ToNot(BeNil())
+		Expect(livenessProbe.TerminationGracePeriodSeconds).ToNot(BeNil())
+
+		gracePeriod := time.Duration(*livenessProbe.TerminationGracePeriodSeconds) * time.Second
 		Expect(gracePeriod).To(BeNumerically("<=", leaseDuration-renewDeadline),
 			"the liveness probe termination grace period (%s) must not exceed "+
 				"leaseDurationSeconds (%s) - renewDeadlineSeconds (%s): %s",
