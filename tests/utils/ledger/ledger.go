@@ -116,8 +116,8 @@ func (h Handover) Failover() bool {
 // first write acknowledged by another instance. It is not positive when the
 // two primaries both acknowledged writes at the same time, and zero when there
 // was no failover. The time of a write is when the writer received the
-// acknowledgement, after the commit: this can only shrink the margin, never
-// invent one.
+// acknowledgement, after the commit, so the margin is accurate to the latency
+// of the writer.
 func (h Handover) Margin() time.Duration {
 	if h.FirstNew == nil {
 		return 0
@@ -141,8 +141,7 @@ func FindHandover(acks []Ack, oldPrimary string) (Handover, error) {
 			continue
 		}
 		if h.FirstNew == nil || ack.At.Before(h.FirstNew.At) {
-			first := ack
-			h.FirstNew = &first
+			h.FirstNew = &ack
 		}
 	}
 	if !foundOld {

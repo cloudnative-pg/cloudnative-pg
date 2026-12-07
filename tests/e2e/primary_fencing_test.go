@@ -53,12 +53,12 @@ import (
 // The primary fencing tests check that, under a fault on the primary, no two
 // instances acknowledge writes at the same time and no acknowledged write is
 // lost. A writer pod inserts (writer, seq) rows into every instance, by pod IP,
-// and logs each acknowledged insert; only a primary acknowledges. The tests do
-// not require a failover: if one happens, the old primary's last acknowledged
-// write must precede the new primary's first one. The two faults are the ones
-// the primary lease must fence (see tla/primary-lease/README.md). Only
+// and logs each acknowledged insert; only a primary acknowledges. Only
 // acknowledged writes count: a primary blocked on a synchronous standby
-// acknowledges nothing, and is not seen.
+// acknowledges nothing, and is not seen. The tests do not require a failover:
+// if one happens, the old primary's last acknowledged write must precede the
+// new primary's first one. The two faults are the ones the primary lease must
+// fence (see tla/primary-lease/README.md):
 //
 //   - the instance manager (PID 1 of the postgres container) is frozen with
 //     SIGSTOP, while PostgreSQL keeps running;
@@ -73,9 +73,10 @@ var _ = Describe("Primary fencing", Serial, Label(tests.LabelDisruptive, tests.L
 		// faultLength is how long the fault stays in place
 		faultLength = 90 * time.Second
 		// leaseStallCheck is how long after the fault is in place the primary's
-		// lease must have stopped being renewed: longer than the lease duration,
-		// shorter than the ~39 s a frozen instance needs to be restarted
-		leaseStallCheck = 20 * time.Second
+		// lease must have stopped being renewed. A healthy primary renews it
+		// every 2 s. It is shorter than any take-over or restart, which do not
+		// renew the lease before about 25 s.
+		leaseStallCheck = 10 * time.Second
 		// observation is how long the writer keeps running after the fault is lifted
 		observation = 30 * time.Second
 	)
@@ -295,8 +296,8 @@ wait
 			podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
 			Expect(err).ToNot(HaveOccurred())
 
-			// The targets are the pod IPs now: a pod recreated during the
-			// fault gets a new IP, and is no longer written to
+			// The targets are the pod IPs at this point: a pod recreated during
+			// the fault gets a new IP, and is no longer written to
 			targets := make([]string, 0, len(podList.Items))
 			writerNode := ""
 			for _, pod := range podList.Items {
@@ -336,8 +337,8 @@ wait
 
 		// Without this check the test would pass if the fault did nothing,
 		// as no failover is required. The primary's lease is named after the
-		// Cluster. A frozen or cut-off primary cannot renew it, while a
-		// healthy one renews it every few seconds.
+		// Cluster. A frozen or cut-off primary cannot renew it. The check
+		// assumes no replica took over, nor the instance restarted, yet.
 		By("verifying that the primary stopped renewing its lease", func() {
 			time.Sleep(time.Until(faultInPlace.Add(leaseStallCheck)))
 			lease, err := env.Interface.CoordinationV1().Leases(namespace).Get(env.Ctx, clusterName,
