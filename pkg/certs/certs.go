@@ -380,8 +380,9 @@ func (pair *KeyPair) DoAltDNSNamesMatch(altDNSNames []string) (bool, error) {
 }
 
 // IsSignedBy checks if the certificate has been signed with the key of the
-// passed CA certificate. Only the signature is checked: the validity period
-// and the usages of the two certificates are not
+// first certificate of the passed CA bundle, the one used to sign new
+// certificates. Only the signature is checked: the validity period and the
+// usages are not.
 func (pair *KeyPair) IsSignedBy(caPair *KeyPair) (bool, error) {
 	cert, err := pair.ParseCertificate()
 	if err != nil {
