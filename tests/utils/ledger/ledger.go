@@ -115,7 +115,9 @@ func (h Handover) Failover() bool {
 // Margin is the time between the old primary's last acknowledged write and the
 // first write acknowledged by another instance. It is not positive when the
 // two primaries both acknowledged writes at the same time, and zero when there
-// was no failover.
+// was no failover. The time of a write is when the writer received the
+// acknowledgement, after the commit: this can only shrink the margin, never
+// invent one.
 func (h Handover) Margin() time.Duration {
 	if h.FirstNew == nil {
 		return 0
@@ -125,7 +127,9 @@ func (h Handover) Margin() time.Duration {
 
 // FindHandover finds the last write acknowledged by oldPrimary and the first
 // one acknowledged by any other writer. It fails when the old primary
-// acknowledged no write, as there is then nothing to compare.
+// acknowledged no write, as there is then nothing to compare. The last write
+// is searched in the whole log: if the old primary acknowledges writes again
+// after another instance did, the margin is not positive.
 func FindHandover(acks []Ack, oldPrimary string) (Handover, error) {
 	var h Handover
 	foundOld := false
@@ -137,7 +141,8 @@ func FindHandover(acks []Ack, oldPrimary string) (Handover, error) {
 			continue
 		}
 		if h.FirstNew == nil || ack.At.Before(h.FirstNew.At) {
-			h.FirstNew = &ack
+			first := ack
+			h.FirstNew = &first
 		}
 	}
 	if !foundOld {

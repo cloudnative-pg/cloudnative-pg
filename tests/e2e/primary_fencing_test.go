@@ -56,7 +56,9 @@ import (
 // and logs each acknowledged insert; only a primary acknowledges. The tests do
 // not require a failover: if one happens, the old primary's last acknowledged
 // write must precede the new primary's first one. The two faults are the ones
-// the primary lease must fence (see tla/primary-lease/README.md):
+// the primary lease must fence (see tla/primary-lease/README.md). Only
+// acknowledged writes count: a primary blocked on a synchronous standby
+// acknowledges nothing, and is not seen.
 //
 //   - the instance manager (PID 1 of the postgres container) is frozen with
 //     SIGSTOP, while PostgreSQL keeps running;
@@ -72,7 +74,7 @@ var _ = Describe("Primary fencing", Serial, Label(tests.LabelDisruptive, tests.L
 		faultLength = 90 * time.Second
 		// leaseStallCheck is how long after the fault is in place the primary's
 		// lease must have stopped being renewed: longer than the lease duration,
-		// shorter than the liveness probe needs to restart a frozen instance
+		// shorter than the ~39 s a frozen instance needs to be restarted
 		leaseStallCheck = 20 * time.Second
 		// observation is how long the writer keeps running after the fault is lifted
 		observation = 30 * time.Second
@@ -132,7 +134,11 @@ var _ = Describe("Primary fencing", Serial, Label(tests.LabelDisruptive, tests.L
 			metav1.ListOptions{LabelSelector: discoveryv1.LabelServiceName + "=kubernetes"})
 		Expect(err).ToNot(HaveOccurred())
 
-		var rules []string
+		type rule struct {
+			command, chain, address string
+			port                    int32
+		}
+		var rules []rule
 		for _, slice := range slices.Items {
 			for _, port := range slice.Ports {
 				if port.Port == nil {
@@ -147,8 +153,7 @@ var _ = Describe("Primary fencing", Serial, Label(tests.LabelDisruptive, tests.L
 						// OUTPUT is the kubelet's traffic, FORWARD the pods'
 						// traffic after the Service address is translated
 						for _, chain := range []string{"OUTPUT", "FORWARD"} {
-							rules = append(rules, fmt.Sprintf("%s %%s %s -d %s -p tcp --dport %d -j DROP",
-								command, chain, address, *port.Port))
+							rules = append(rules, rule{command, chain, address, *port.Port})
 						}
 					}
 				}
@@ -156,19 +161,24 @@ var _ = Describe("Primary fencing", Serial, Label(tests.LabelDisruptive, tests.L
 		}
 		Expect(rules).ToNot(BeEmpty(), "no API server endpoint found")
 
+		// command returns the docker command that inserts (-I) or deletes (-D) the rule
+		command := func(r rule, action string) string {
+			return fmt.Sprintf("docker exec %s %s %s %s -d %s -p tcp --dport %d -j DROP",
+				node, r.command, action, r.chain, r.address, r.port)
+		}
 		lift := once(func() {
-			for _, rule := range rules {
-				_, _, _ = run.Unchecked(fmt.Sprintf("docker exec %s %s", node, fmt.Sprintf(rule, "-D")))
+			for _, r := range rules {
+				_, _, _ = run.Unchecked(command(r, "-D"))
 			}
 		})
-		for _, rule := range rules {
-			_, _, err := run.Unchecked(fmt.Sprintf("docker exec %s %s", node, fmt.Sprintf(rule, "-I")))
+		for _, r := range rules {
+			_, _, err := run.Unchecked(command(r, "-I"))
 			if err != nil {
 				lift()
 			}
 			Expect(err).ToNot(HaveOccurred())
 		}
-		GinkgoWriter.Printf("Cut node %s from the API server: %v\n", node, rules)
+		GinkgoWriter.Printf("Cut node %s from the API server: %+v\n", node, rules)
 		return lift
 	}
 
@@ -285,18 +295,21 @@ wait
 			podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
 			Expect(err).ToNot(HaveOccurred())
 
+			// The targets are the pod IPs now: a pod recreated during the
+			// fault gets a new IP, and is no longer written to
 			targets := make([]string, 0, len(podList.Items))
 			writerNode := ""
 			for _, pod := range podList.Items {
 				Expect(pod.Status.PodIP).ToNot(BeEmpty())
 				targets = append(targets, fmt.Sprintf("%s=%s", pod.Name, pod.Status.PodIP))
-				// The writer runs next to a replica: away from the fault, and
-				// on a node that already has the image
-				if pod.Name != oldPrimary.Name && writerNode == "" {
+				// The writer runs next to a replica on another node than the
+				// primary's: away from the fault, and on a node that already
+				// has the image
+				if pod.Spec.NodeName != oldPrimary.Spec.NodeName && writerNode == "" {
 					writerNode = pod.Spec.NodeName
 				}
 			}
-			Expect(writerNode).ToNot(BeEmpty())
+			Expect(writerNode).ToNot(BeEmpty(), "no replica runs on a different node than the primary")
 
 			writer := ledgerWriterPod(namespace, cluster.Status.Image, writerNode,
 				clusterName+apiv1.ApplicationUserSecretSuffix, targets)
@@ -400,7 +413,8 @@ wait
 				handover.FirstNew.Writer, handover.FirstNew.Key, handover.FirstNew.At.Format(time.RFC3339Nano),
 				handover.Margin())
 			Expect(handover.Margin()).To(BeNumerically(">", 0),
-				"%s acknowledged %s after %s acknowledged %s: two primaries accepted writes",
+				"%s acknowledged %s after %s had acknowledged %s: two primaries accepted writes, "+
+					"or the old primary was promoted again",
 				oldPrimary.Name, handover.LastOld.Key, handover.FirstNew.Writer, handover.FirstNew.Key)
 		})
 
