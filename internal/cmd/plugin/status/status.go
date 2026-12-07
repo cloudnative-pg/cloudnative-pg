@@ -1367,6 +1367,12 @@ func (fullStatus *PostgresqlStatus) printPluginStatus(verbosity int) {
 				result[idx] = "Lifecycle Service"
 			case identity.PluginCapability_Service_TYPE_POSTGRES.String():
 				result[idx] = "Postgres Service"
+			case identity.PluginCapability_Service_TYPE_INSTANCE_SIDECAR_INJECTION.String():
+				result[idx] = "Instance Sidecar Injection"
+			case identity.PluginCapability_Service_TYPE_INSTANCE_JOB_SIDECAR_INJECTION.String():
+				result[idx] = "Instance Job Sidecar Injection"
+			case identity.PluginCapability_Service_TYPE_METRICS.String():
+				result[idx] = "Metrics"
 			case identity.PluginCapability_Service_TYPE_UNSPECIFIED.String():
 				continue
 			default:

@@ -22,8 +22,11 @@ package status
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"time"
 
+	"github.com/cloudnative-pg/cnpg-i/pkg/identity"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -175,5 +178,51 @@ var _ = Describe("status without the pods/exec permission", func() {
 
 		Expect(err).To(MatchError(utils.ErrorContainerNotFound))
 		Expect(client.Actions()).To(BeEmpty())
+	})
+})
+
+// capturePluginStatus returns what printPluginStatus writes to stdout for a
+// plugin reporting the given capabilities.
+func capturePluginStatus(capabilities ...string) string {
+	GinkgoHelper()
+
+	fullStatus := &PostgresqlStatus{
+		Cluster: &apiv1.Cluster{
+			Status: apiv1.ClusterStatus{
+				PluginStatus: []apiv1.PluginStatus{
+					{
+						Name:         "barman-cloud.cloudnative-pg.io",
+						Version:      "0.16.0",
+						Capabilities: capabilities,
+					},
+				},
+			},
+		},
+	}
+
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	Expect(err).ToNot(HaveOccurred())
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+
+	fullStatus.printPluginStatus(0)
+
+	Expect(w.Close()).To(Succeed())
+	output, err := io.ReadAll(r)
+	Expect(err).ToNot(HaveOccurred())
+	return string(output)
+}
+
+var _ = Describe("printPluginStatus", func() {
+	// Fails when a cnpg-i bump adds a capability without a label.
+	It("never prints the raw name of a known capability", func() {
+		for value, name := range identity.PluginCapability_Service_Type_name {
+			if value == int32(identity.PluginCapability_Service_TYPE_UNSPECIFIED) {
+				continue
+			}
+			Expect(capturePluginStatus(name)).ToNot(ContainSubstring(name),
+				"capability %s has no label in printPluginStatus", name)
+		}
 	})
 })
