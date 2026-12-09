@@ -289,7 +289,8 @@ func (r *InstanceReconciler) Reconcile(
 		//
 		// For this reason, before applying a new configuration we
 		// reset the FailoverQuorum object - de facto preventing any failover -
-		// and we update it after.
+		// and we update it after. The object is left as it is when the new
+		// configuration does not change the synchronous replication setup.
 		//
 		// These are the first two steps of the protocol described in
 		// updateFailoverQuorumObject, which also explains why the object
