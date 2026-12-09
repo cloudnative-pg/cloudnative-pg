@@ -7439,6 +7439,63 @@ var _ = Describe("getPrimaryIsolationTimingWarnings", func() {
 	})
 })
 
+var _ = Describe("getLivenessProbeGracePeriodWarnings", func() {
+	clusterWith := func(leaseDuration *int32, gracePeriod *int64) *apiv1.Cluster {
+		cluster := &apiv1.Cluster{Spec: apiv1.ClusterSpec{Instances: 3}}
+		if leaseDuration != nil {
+			cluster.Spec.PrimaryLease = &apiv1.PrimaryLeaseConfiguration{LeaseDurationSeconds: leaseDuration}
+		}
+		if gracePeriod != nil {
+			cluster.Spec.Probes = &apiv1.ProbesConfiguration{
+				Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{TerminationGracePeriodSeconds: gracePeriod}},
+			}
+		}
+		return cluster
+	}
+
+	It("returns no warning with the default timings", func() {
+		Expect(getLivenessProbeGracePeriodWarnings(&apiv1.Cluster{})).To(BeEmpty())
+	})
+
+	DescribeTable("checks the default grace period derived from the lease",
+		func(leaseDuration int32, expectWarning bool) {
+			warnings := getLivenessProbeGracePeriodWarnings(clusterWith(ptr.To(leaseDuration), nil))
+			if expectWarning {
+				Expect(warnings).To(HaveLen(1))
+				return
+			}
+			Expect(warnings).To(BeEmpty())
+		},
+		// The default is a third of the lease: 2s for 7s and 6s, against a
+		// limit of 2s and 1s.
+		Entry("at the shortest lease the default fits", int32(7), false),
+		Entry("below it", int32(6), true),
+		Entry("with a long lease", int32(60), false),
+	)
+
+	DescribeTable("checks the grace period set by the user",
+		func(leaseDuration *int32, gracePeriod int64, expectWarning bool) {
+			warnings := getLivenessProbeGracePeriodWarnings(clusterWith(leaseDuration, ptr.To(gracePeriod)))
+			if expectWarning {
+				Expect(warnings).To(HaveLen(1))
+				Expect(warnings[0]).To(ContainSubstring("%ds", gracePeriod))
+				return
+			}
+			Expect(warnings).To(BeEmpty())
+		},
+		Entry("at the limit of the default lease", nil, int64(10), false),
+		Entry("past the limit of the default lease", nil, int64(11), true),
+		Entry("a short lease with a value that fits", ptr.To(int32(6)), int64(1), false),
+		Entry("a long lease with a value past its limit", ptr.To(int32(30)), int64(26), true),
+	)
+
+	It("is reported through the admission warnings", func() {
+		v := &ClusterCustomValidator{}
+		Expect(v.getAdmissionWarnings(clusterWith(nil, ptr.To(int64(30))))).
+			To(ContainElement(ContainSubstring("stuck primary")))
+	})
+})
+
 var _ = Describe("getSynchronousReplicationWarnings", func() {
 	It("returns no warning for a single-instance cluster", func() {
 		cluster := &apiv1.Cluster{

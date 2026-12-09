@@ -1131,13 +1131,30 @@ var _ = Describe("instance probes", func() {
 		}
 	})
 
-	It("bounds the liveness probe termination grace period by the lease slack", func(ctx SpecContext) {
+	It("sets the default liveness probe termination grace period to a third of the lease", func(ctx SpecContext) {
 		pod, err := NewInstance(ctx, apiv1.Cluster{}, 1)
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
 			To(HaveValue(BeEquivalentTo(5)))
 	})
+
+	DescribeTable("derives the default liveness probe termination grace period from the primary lease",
+		func(ctx SpecContext, lease int32, expected int) {
+			cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{PrimaryLease: &apiv1.PrimaryLeaseConfiguration{
+				LeaseDurationSeconds: ptr.To(lease),
+			}}}
+			pod, err := NewInstance(ctx, cluster, 1)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
+				To(HaveValue(BeEquivalentTo(expected)))
+		},
+		Entry("a short lease", int32(9), 3),
+		Entry("a lease that is not a multiple of three", int32(10), 3),
+		Entry("a long lease", int32(60), 20),
+		Entry("a lease too short for a third, clamped to one second", int32(1), 1),
+	)
 
 	It("keeps the default grace period when the user tunes other liveness probe fields", func(ctx SpecContext) {
 		cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{Probes: &apiv1.ProbesConfiguration{
@@ -1222,11 +1239,16 @@ var _ = Describe("AddBootstrapInitContainer", func() {
 })
 
 // These tests tie the default primary lease and liveness timings to the
-// relation under which tla/primary-lease proves that no two instances are
-// writable at once. They do not check user-supplied values: the admission
-// webhook warns about those.
+// relations that keep two instances from being writable at once: the one under
+// which tla/primary-lease proves the isolation check safe, and the limit on the
+// liveness probe termination grace period that docs/src/instance_manager.md
+// documents. They do not check user-supplied values.
 var _ = Describe("primary lease timing defaults", func() {
-	const modelHint = "the defaults must keep the timing relation described in tla/primary-lease/README.md"
+	const (
+		modelHint = "the defaults must keep the timing relation described in tla/primary-lease/README.md"
+		graceHint = "the default must stay within the limit described in docs/src/instance_manager.md, " +
+			"\"Setting the value based on the primary lease\""
+	)
 
 	var cluster *apiv1.Cluster
 
@@ -1253,9 +1275,8 @@ var _ = Describe("primary lease timing defaults", func() {
 			renewDeadline, retryPeriod, requestTimeout, leaseDuration, modelHint)
 	})
 
-	It("kills a stuck instance manager within the lease slack", func() {
+	It("kills a stuck instance manager before a replica is promoted", func() {
 		leaseDuration := cluster.GetPrimaryLeaseDuration()
-		renewDeadline := cluster.GetPrimaryLeaseRenewDeadline()
 
 		containers := createPostgresContainers(*cluster, EnvConfig{})
 		Expect(containers).ToNot(BeEmpty())
@@ -1264,9 +1285,10 @@ var _ = Describe("primary lease timing defaults", func() {
 		Expect(livenessProbe.TerminationGracePeriodSeconds).ToNot(BeNil())
 
 		gracePeriod := time.Duration(*livenessProbe.TerminationGracePeriodSeconds) * time.Second
-		Expect(gracePeriod).To(BeNumerically("<=", leaseDuration-renewDeadline),
+		probeTimingMargin := LivenessProbeTerminationGraceMargin * time.Second
+		Expect(gracePeriod).To(BeNumerically("<=", leaseDuration-probeTimingMargin),
 			"the liveness probe termination grace period (%s) must not exceed "+
-				"leaseDurationSeconds (%s) - renewDeadlineSeconds (%s): %s",
-			gracePeriod, leaseDuration, renewDeadline, modelHint)
+				"leaseDurationSeconds (%s) - %s: %s",
+			gracePeriod, leaseDuration, probeTimingMargin, graceHint)
 	})
 })

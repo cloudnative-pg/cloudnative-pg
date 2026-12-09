@@ -282,17 +282,17 @@ out all the clusters at the same time.
 #### Default termination grace period of the liveness probe
 
 Starting from version 1.31.0, the liveness probe of the `postgres` container
-sets `terminationGracePeriodSeconds` to 5 seconds by default, the difference
-between the default `leaseDurationSeconds` and `renewDeadlineSeconds` of the
-primary lease. Previously the kubelet used the pod-level grace period
+sets `terminationGracePeriodSeconds` by default to a third of the
+`leaseDurationSeconds` of the primary lease (5 seconds with the default lease
+of 15 seconds). Previously the kubelet used the pod-level grace period
 (`.spec.stopDelay`, 1800 seconds by default) when it killed a container whose
 liveness probe failed. An instance manager that could no longer receive signals
 could keep the container running for that long while a replica was promoted.
 
 Clusters that already set
-`.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. If you
-change `.spec.primaryLease`, review the value as described in
-[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe).
+`.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. See
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
+for details.
 
 #### The `ServiceAccount` token is no longer mounted automatically
 

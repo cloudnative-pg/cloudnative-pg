@@ -255,6 +255,45 @@ primary is not necessarily the synchronous standby that has the data. The
 [failover quorum](#failover-quorum-quorum-based-failover) applies to failovers
 only, not to a switchover.
 
+#### Promoting while the instance manager of the primary is stuck
+
+The candidate's instance manager takes over the lease on its own, once it has
+observed the lease unchanged for `leaseDurationSeconds`. In a failover, that
+window starts when the operator marks the failover as `pending`. In a
+switchover, or when you change `.status.targetPrimary` yourself, it starts when
+the replica is named target primary. Nothing on the previous primary takes part
+in that decision.
+
+If the instance manager of the primary is stuck, for example because it no
+longer receives signals while PostgreSQL keeps running, two instances can be
+primary at the same time. The
+[termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
+narrows this window only for the failover that the operator starts once the
+primary Pod stops being ready. In that case the operator marks the failover as
+`pending` at about the time the liveness probe fails, and the candidate then
+waits for `leaseDurationSeconds`. The container is then killed before the
+promotion, as long as the termination grace period stays within the maximum
+given in
+[Setting the value based on the primary lease](instance_manager.md#setting-the-value-based-on-the-primary-lease).
+
+:::warning
+The termination grace period gives no guarantee when you promote a replica
+yourself. The wait of the candidate starts as soon as it is named target
+primary, whatever the state of the probes. The liveness probe needs
+`failureThreshold` times `periodSeconds` (30 seconds by default) plus the
+termination grace period to kill the container, which can be longer than
+`leaseDurationSeconds` (15 seconds by default). No value of
+`terminationGracePeriodSeconds` prevents the overlap.
+
+Do not promote a replica while the instance manager of the primary is stuck,
+unless you have first made sure that the primary is stopped, for example by
+killing its container or shutting down its node. Fencing does not help, as it
+relies on the instance manager that is stuck. Deleting the Pod stops the
+container only once the Pod's termination grace period expires. That period is
+`.spec.stopDelay`, 1800 seconds by default, unless you pass a shorter
+`--grace-period` to `kubectl delete pod`.
+:::
+
 ### Tuning the primary lease
 
 The lease timings are exposed under `.spec.primaryLease` and default to values
@@ -295,9 +334,10 @@ These timings also set how fast an isolated primary stops. See
 keep between them and the isolation check `requestTimeout`.
 :::
 
-:::warning
-The termination grace period of the liveness probe does not follow these
-timings. If you change `leaseDurationSeconds`, review it as described in
+:::note
+The default termination grace period of the liveness probe is a third of
+`leaseDurationSeconds`, so changing `leaseDurationSeconds` rolls out the
+instances when it changes that default. See
 [Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe).
 :::
 
@@ -320,7 +360,9 @@ cost of more frequent lease renewals against the API server.
 The primary instance captures these timings the first time it acquires the
 lease. Changing `.spec.primaryLease` on a running cluster therefore takes effect
 only after the affected primary Pod restarts; until then the primary keeps using
-the values it started with.
+the values it started with. A change of `leaseDurationSeconds` that changes the
+default grace period of the liveness probe restarts it through a rollout; other
+changes do not.
 :::
 
 ## RTO and RPO impact
@@ -432,8 +474,9 @@ the
 [kubelet systemd watchdog](https://kubernetes.io/docs/reference/node/systemd-watchdog/)
 (`WatchdogSec`, for example `15s`, in the kubelet unit). systemd restarts the
 hung kubelet, which fails the liveness probe and kills the container when the
-probe grace period ends. That period is 5 seconds by default, so the kill does
-not wait for the pod grace period (`.spec.stopDelay`, 1800 seconds by default).
+probe grace period ends. That period is a third of `leaseDurationSeconds`
+(5 seconds by default), so the kill does not wait for the pod grace period
+(`.spec.stopDelay`, 1800 seconds by default).
 See
 [Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
 to change it. Check that `systemctl show kubelet -p WatchdogUSec` shows the
