@@ -1239,11 +1239,20 @@ var _ = Describe("AddBootstrapInitContainer", func() {
 })
 
 // These tests tie the default primary lease and liveness timings to the
-// relation under which tla/primary-lease proves that no two instances are
-// writable at once. They do not check user-supplied values: the admission
-// webhook warns about those.
+// relations that keep two instances from being writable at once: the one under
+// which tla/primary-lease proves the isolation check safe, and the limit on the
+// liveness probe termination grace period that docs/src/instance_manager.md
+// documents. They do not check user-supplied values.
 var _ = Describe("primary lease timing defaults", func() {
-	const modelHint = "the defaults must keep the timing relation described in tla/primary-lease/README.md"
+	const (
+		modelHint = "the defaults must keep the timing relation described in tla/primary-lease/README.md"
+		graceHint = "the default must stay within the limit described in docs/src/instance_manager.md, " +
+			"\"Setting the value based on the primary lease\""
+
+		// probeTimingMargin covers the difference in timing between the
+		// readiness and the liveness probes, with the default probe settings.
+		probeTimingMargin = 5 * time.Second
+	)
 
 	var cluster *apiv1.Cluster
 
@@ -1270,9 +1279,8 @@ var _ = Describe("primary lease timing defaults", func() {
 			renewDeadline, retryPeriod, requestTimeout, leaseDuration, modelHint)
 	})
 
-	It("kills a stuck instance manager within the lease slack", func() {
+	It("kills a stuck instance manager before a replica is promoted", func() {
 		leaseDuration := cluster.GetPrimaryLeaseDuration()
-		renewDeadline := cluster.GetPrimaryLeaseRenewDeadline()
 
 		containers := createPostgresContainers(*cluster, EnvConfig{})
 		Expect(containers).ToNot(BeEmpty())
@@ -1281,9 +1289,9 @@ var _ = Describe("primary lease timing defaults", func() {
 		Expect(livenessProbe.TerminationGracePeriodSeconds).ToNot(BeNil())
 
 		gracePeriod := time.Duration(*livenessProbe.TerminationGracePeriodSeconds) * time.Second
-		Expect(gracePeriod).To(BeNumerically("<=", leaseDuration-renewDeadline),
+		Expect(gracePeriod).To(BeNumerically("<=", leaseDuration-probeTimingMargin),
 			"the liveness probe termination grace period (%s) must not exceed "+
-				"leaseDurationSeconds (%s) - renewDeadlineSeconds (%s): %s",
-			gracePeriod, leaseDuration, renewDeadline, modelHint)
+				"leaseDurationSeconds (%s) - %s: %s",
+			gracePeriod, leaseDuration, probeTimingMargin, graceHint)
 	})
 })
