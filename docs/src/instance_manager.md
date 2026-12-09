@@ -312,7 +312,17 @@ The maximum assumes that the liveness probe decides at about the same time as
 the readiness probe, which is true with the default settings (a period of 10
 seconds, and three failures for both probes). If you make the liveness probe
 slower than the readiness probe, for example by raising
-`livenessProbeTimeout`, subtract the difference from the maximum.
+`livenessProbeTimeout`, subtract the difference from the maximum. The same
+applies if you make the readiness probe faster than the liveness probe, for
+example by lowering its `failureThreshold`: the failover then starts earlier
+and the maximum shrinks by the difference. The admission webhook does not take
+the probe settings into account.
+:::
+
+:::warning
+The termination grace period gives no guarantee when you promote a replica
+yourself, for example with a switchover. See
+[Promoting while the instance manager of the primary is stuck](failover.md#promoting-while-the-instance-manager-of-the-primary-is-stuck).
 :::
 
 ### Primary Isolation
