@@ -87,6 +87,7 @@ Ceph
 CertificatesConfiguration
 CertificatesStatus
 Certmanager
+Chenal
 CiliumNetworkPolicy
 ClassName
 ClientCASecret
@@ -204,6 +205,7 @@ Francesco
 GC
 GCE
 GCS
+GEOS
 GHSA
 GID
 GIS
@@ -299,6 +301,7 @@ ManagedRoles
 ManagedRolesStatus
 ManagedService
 ManagedServices
+ManasBhole
 MaxItems
 MaxLength
 MetricDescription
@@ -1182,6 +1185,7 @@ maxSyncReplicas
 maximumLag
 maxlengdell
 maxwait
+mbiagetti
 mcache
 md
 mediatype
