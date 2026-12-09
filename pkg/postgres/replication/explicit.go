@@ -92,7 +92,6 @@ func explicitSynchronousStandbyNamesDataDurabilityPreferred(
 	if config.MaxStandbyNamesFromCluster != nil && len(instancesList) > *config.MaxStandbyNamesFromCluster {
 		instancesList = instancesList[:*config.MaxStandbyNamesFromCluster]
 	}
-	instancesList = stableOrderForAny(config.Method, instancesList)
 
 	// If data durability is not enforced, we cap the number of synchronous
 	// replicas to be required to the number or available replicas.
