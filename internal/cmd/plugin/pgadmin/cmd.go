@@ -34,7 +34,7 @@ import (
 )
 
 const pgadminExample = `
-  # Dry-run command with default values"
+  # Dry-run command with default values
   kubectl cnpg pgadmin4 <cluster-name> --dry-run
 
   # Create a pgAdmin4 deployment with default values.

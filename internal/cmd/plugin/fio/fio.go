@@ -49,7 +49,7 @@ const (
 )
 
 var jobExample = `
-  # Dry-run command with default values"
+  # Dry-run command with default values
   kubectl cnpg fio <fio-name> --dry-run
 
   # Create a fio job with default values.
