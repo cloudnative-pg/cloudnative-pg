@@ -258,19 +258,23 @@ only, not to a switchover.
 #### Promoting while the instance manager of the primary is stuck
 
 The candidate's instance manager takes over the lease on its own, once it has
-observed the lease unchanged for `leaseDurationSeconds` since it was named
-target primary. Nothing on the previous primary takes part in that decision.
-This holds whether the operator names the target, in a failover, or you do,
-with a switchover or by changing `.status.targetPrimary`.
+observed the lease unchanged for `leaseDurationSeconds`. In a failover, that
+window starts when the operator marks the failover as `pending`. In a
+switchover, or when you change `.status.targetPrimary` yourself, it starts when
+the replica is named target primary. Nothing on the previous primary takes part
+in that decision.
 
 If the instance manager of the primary is stuck, for example because it no
 longer receives signals while PostgreSQL keeps running, two instances can be
 primary at the same time. The
 [termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
 narrows this window only for the failover that the operator starts once the
-primary Pod stops being ready. In that case the Pod stops being ready at about
-the time the liveness probe fails, and the candidate then waits for
-`leaseDurationSeconds`, so the container is killed before the promotion.
+primary Pod stops being ready. In that case the operator marks the failover as
+`pending` at about the time the liveness probe fails, and the candidate then
+waits for `leaseDurationSeconds`. The container is then killed before the
+promotion, as long as the termination grace period stays within the maximum
+given in
+[Setting the value based on the primary lease](instance_manager.md#setting-the-value-based-on-the-primary-lease).
 
 :::warning
 The termination grace period gives no guarantee when you promote a replica
@@ -283,8 +287,11 @@ termination grace period to kill the container, which can be longer than
 
 Do not promote a replica while the instance manager of the primary is stuck,
 unless you have first made sure that the primary is stopped, for example by
-killing its container or shutting down its node. Fencing and a regular Pod
-deletion do not help, as they rely on the instance manager that is stuck.
+killing its container or shutting down its node. Fencing does not help, as it
+relies on the instance manager that is stuck. Deleting the Pod stops the
+container only once the Pod's termination grace period expires. That period is
+`.spec.stopDelay`, 1800 seconds by default, unless you pass a shorter
+`--grace-period` to `kubectl delete pod`.
 :::
 
 ### Tuning the primary lease
