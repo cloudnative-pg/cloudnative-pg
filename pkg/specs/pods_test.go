@@ -1248,10 +1248,6 @@ var _ = Describe("primary lease timing defaults", func() {
 		modelHint = "the defaults must keep the timing relation described in tla/primary-lease/README.md"
 		graceHint = "the default must stay within the limit described in docs/src/instance_manager.md, " +
 			"\"Setting the value based on the primary lease\""
-
-		// probeTimingMargin covers the difference in timing between the
-		// readiness and the liveness probes, with the default probe settings.
-		probeTimingMargin = 5 * time.Second
 	)
 
 	var cluster *apiv1.Cluster
@@ -1289,6 +1285,7 @@ var _ = Describe("primary lease timing defaults", func() {
 		Expect(livenessProbe.TerminationGracePeriodSeconds).ToNot(BeNil())
 
 		gracePeriod := time.Duration(*livenessProbe.TerminationGracePeriodSeconds) * time.Second
+		probeTimingMargin := LivenessProbeTerminationGraceMargin * time.Second
 		Expect(gracePeriod).To(BeNumerically("<=", leaseDuration-probeTimingMargin),
 			"the liveness probe termination grace period (%s) must not exceed "+
 				"leaseDurationSeconds (%s) - %s: %s",

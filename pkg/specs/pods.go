@@ -107,6 +107,14 @@ const (
 
 	// LivenessProbePeriod is the period set for the postgres instance liveness probe
 	LivenessProbePeriod = 10
+
+	// LivenessProbeTerminationGraceMargin is how much shorter than the primary
+	// lease duration, in seconds, the termination grace period of the liveness
+	// probe must be, so that the kubelet kills a stuck primary before a replica
+	// is promoted. It covers the difference in timing between the readiness and
+	// the liveness probes with the default probe settings. See
+	// docs/src/instance_manager.md.
+	LivenessProbeTerminationGraceMargin = 5
 )
 
 // EnvConfig carries the environment configuration of a container
@@ -348,6 +356,17 @@ func createPostgresContainers(cluster apiv1.Cluster, envConfig EnvConfig) []core
 // lease.
 func livenessProbeTerminationGracePeriod(cluster *apiv1.Cluster) int64 {
 	return max(1, int64(cluster.GetPrimaryLeaseDuration().Seconds())/3)
+}
+
+// GetLivenessProbeTerminationGracePeriod returns the termination grace period,
+// in seconds, of the liveness probe of the postgres container: the value set in
+// `.spec.probes.liveness.terminationGracePeriodSeconds`, or the default.
+func GetLivenessProbeTerminationGracePeriod(cluster *apiv1.Cluster) int64 {
+	if probes := cluster.Spec.Probes; probes != nil && probes.Liveness != nil &&
+		probes.Liveness.TerminationGracePeriodSeconds != nil {
+		return *probes.Liveness.TerminationGracePeriodSeconds
+	}
+	return livenessProbeTerminationGracePeriod(cluster)
 }
 
 // ensureCustomProbesConfiguration applies the custom probe configuration

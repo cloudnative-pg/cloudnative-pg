@@ -291,8 +291,9 @@ With the default probe settings, keep the termination grace period at most
 `leaseDurationSeconds` minus 5 seconds. The 5 seconds cover the difference in
 timing between the readiness and the liveness probes. For a
 `leaseDurationSeconds` of 7 or more, the default, one third of
-`leaseDurationSeconds`, stays within this maximum. Below 7, no value meets it,
-so the failover can start before the container is killed:
+`leaseDurationSeconds`, stays within this maximum. The admission webhook warns
+when the termination grace period, the default or the value you set, is above
+it:
 
 | `leaseDurationSeconds` | Default | Maximum |
 | ---------------------- | ------- | ------- |
