@@ -95,6 +95,58 @@ var _ = Describe("updateFailoverQuorumObject", func() {
 	})
 })
 
+var _ = Describe("resetFailoverQuorumObject", func() {
+	It("resets the status when it can't tell if the reload changes the standbys", func(ctx context.Context) {
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "default"},
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Synchronous: &apiv1.SynchronousReplicaConfiguration{
+						Method:         apiv1.SynchronousReplicaConfigurationMethodAny,
+						Number:         1,
+						FailoverQuorum: true,
+					},
+				},
+			},
+			Status: apiv1.ClusterStatus{
+				CurrentPrimary: "cluster-1",
+				TargetPrimary:  "cluster-1",
+			},
+		}
+
+		failoverQuorum := &apiv1.FailoverQuorum{
+			ObjectMeta: metav1.ObjectMeta{Name: cluster.Name, Namespace: cluster.Namespace},
+			Status: apiv1.FailoverQuorumStatus{
+				Method:        "ANY",
+				Primary:       "cluster-1",
+				StandbyNumber: 1,
+				StandbyNames:  []string{"cluster-2", "cluster-3"},
+			},
+		}
+
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+			WithObjects(failoverQuorum).
+			WithStatusSubresource(&apiv1.FailoverQuorum{}).
+			Build()
+
+		// There is no PostgreSQL behind this instance: reading the
+		// synchronous replication configuration fails
+		r := &InstanceReconciler{
+			client:   fakeClient,
+			instance: postgres.NewInstance().WithPodName("cluster-1"),
+		}
+		_, err := r.reloadKeepsFailoverQuorumStatus(ctx, cluster)
+		Expect(err).To(HaveOccurred())
+
+		Expect(r.resetFailoverQuorumObject(ctx, cluster)).To(Succeed())
+
+		var updated apiv1.FailoverQuorum
+		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(failoverQuorum), &updated)).To(Succeed())
+		Expect(updated.Status).To(Equal(apiv1.FailoverQuorumStatus{}))
+	})
+})
+
 var _ = Describe("failoverQuorumStatusSurvivesReload", func() {
 	r := &InstanceReconciler{instance: postgres.NewInstance().WithPodName("cluster-1")}
 

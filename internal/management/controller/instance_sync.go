@@ -43,11 +43,13 @@ func (r *InstanceReconciler) resetFailoverQuorumObject(ctx context.Context, clus
 		return nil
 	}
 
+	// Keeping the status is an optimization: if we can't tell, reset it, as
+	// we always did, so that the reload is never blocked by this check.
 	keep, err := r.reloadKeepsFailoverQuorumStatus(ctx, cluster)
 	if err != nil {
-		return err
-	}
-	if keep {
+		log.FromContext(ctx).Error(err, "cannot tell if the reload changes the synchronous standbys, "+
+			"resetting the FailoverQuorum status")
+	} else if keep {
 		return nil
 	}
 
