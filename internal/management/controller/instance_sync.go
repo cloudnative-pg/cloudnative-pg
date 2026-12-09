@@ -31,12 +31,23 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 )
 
 // resetFailoverQuorumObject resets the content of the sync quorum object
-// to prevent unsafe failovers when we are changing the configuration
+// to prevent unsafe failovers when we are changing the configuration.
+// The object is left as it is when the reload does not change what it
+// promises (see reloadKeepsFailoverQuorumStatus).
 func (r *InstanceReconciler) resetFailoverQuorumObject(ctx context.Context, cluster *apiv1.Cluster) error {
 	if !r.shouldManageFailoverQuorumObject(cluster) {
+		return nil
+	}
+
+	keep, err := r.reloadKeepsFailoverQuorumStatus(ctx, cluster)
+	if err != nil {
+		return err
+	}
+	if keep {
 		return nil
 	}
 
@@ -51,6 +62,57 @@ func (r *InstanceReconciler) resetFailoverQuorumObject(ctx context.Context, clus
 		livingQuorumStatus.Status = apiv1.FailoverQuorumStatus{}
 		return r.client.Status().Update(ctx, &livingQuorumStatus)
 	})
+}
+
+// reloadKeepsFailoverQuorumStatus tells if the published status stays true
+// across the reload of the configuration files. It does when the
+// configuration in force and the one in the files both promise what is
+// published: the same method, number and set of standbys. The reload then
+// changes at most their order, as with the FIRST method when a standby goes
+// down and up again, or something unrelated to synchronous replication.
+//
+// The configuration in the files is read from PostgreSQL and not computed
+// from the cluster, because a plugin can change it.
+//
+// The configuration in force is compared too: the published status may not
+// describe it. The files are written at every loop, also the ones that end
+// before the reload because PostgreSQL is down. If PostgreSQL starts on files
+// listing a different set of standbys, and the files go back to the published
+// set before a loop gets here, transactions have been acknowledged by
+// standbys the status does not list.
+func (r *InstanceReconciler) reloadKeepsFailoverQuorumStatus(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+) (bool, error) {
+	published, err := r.getFailoverQuorumStatus(ctx, cluster)
+	if err != nil {
+		return false, err
+	}
+
+	inForce, err := r.Instance().GetSynchronousReplicationMetadata(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	inFiles, err := r.Instance().GetSynchronousReplicationMetadataInFiles(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	return r.failoverQuorumStatusSurvivesReload(published, inForce, inFiles), nil
+}
+
+// failoverQuorumStatusSurvivesReload tells if a published status is promised
+// both by the synchronous replication configuration in force and by the one
+// in the files. A nil configuration means that synchronous replication is not
+// configured.
+func (r *InstanceReconciler) failoverQuorumStatusSurvivesReload(
+	published apiv1.FailoverQuorumStatus,
+	inForce *postgres.SynchronousStandbyNamesConfig,
+	inFiles *postgres.SynchronousStandbyNamesConfig,
+) bool {
+	return sameFailoverQuorumStatus(published, r.failoverQuorumStatusOf(inForce)) &&
+		sameFailoverQuorumStatus(published, r.failoverQuorumStatusOf(inFiles))
 }
 
 // failoverQuorumRequeueDelay is how long we wait before checking again if the
@@ -79,9 +141,11 @@ const failoverQuorumCheckpointTimeout = 15 * time.Second
 //
 //  1. Reset. Reconcile empties the object (resetFailoverQuorumObject) before
 //     it reloads the configuration, because while it is being applied we
-//     can't tell which standbys the transactions wait for. It is emptied
-//     again when a change is detected (captureFailoverQuorum), to not leave a
-//     status of the previous configuration.
+//     can't tell which standbys the transactions wait for. It is left as it
+//     is when the reload does not change them
+//     (reloadKeepsFailoverQuorumStatus). It is emptied again when a change is
+//     detected (captureFailoverQuorum), to not leave a status of the previous
+//     configuration.
 //  2. Reload. PostgreSQL loads the new configuration, and the loop waits for
 //     that to happen.
 //  3. Checkpoint. Committing backends may not wait for the standbys yet (see
@@ -362,27 +426,36 @@ func (r *InstanceReconciler) getDesiredFailoverQuorumStatus(
 		return apiv1.FailoverQuorumStatus{}, err
 	}
 
-	desired := apiv1.FailoverQuorumStatus{}
-	if metadata == nil {
-		return desired, nil
+	return r.failoverQuorumStatusOf(metadata), nil
+}
+
+// failoverQuorumStatusOf computes the FailoverQuorum status promised by a
+// synchronous replication configuration of this instance, which is nil when
+// synchronous replication is not configured
+func (r *InstanceReconciler) failoverQuorumStatusOf(
+	config *postgres.SynchronousStandbyNamesConfig,
+) apiv1.FailoverQuorumStatus {
+	status := apiv1.FailoverQuorumStatus{}
+	if config == nil {
+		return status
 	}
 
-	desired.Method = metadata.Method
+	status.Method = config.Method
 	// A new primary changes this field, which makes the status differ from
 	// the published one and starts the protocol after a promotion.
-	desired.Primary = r.instance.GetPodName()
-	desired.StandbyNumber = metadata.NumSync
+	status.Primary = r.instance.GetPodName()
+	status.StandbyNumber = config.NumSync
 
 	// We ensure the primary is not included in the standby names
-	desired.StandbyNames = make([]string, 0, len(metadata.StandbyNames))
-	for _, name := range metadata.StandbyNames {
-		if name == desired.Primary {
+	status.StandbyNames = make([]string, 0, len(config.StandbyNames))
+	for _, name := range config.StandbyNames {
+		if name == status.Primary {
 			continue
 		}
-		desired.StandbyNames = append(desired.StandbyNames, name)
+		status.StandbyNames = append(status.StandbyNames, name)
 	}
 
-	return desired, nil
+	return status
 }
 
 // getFailoverQuorumStatus reads the status of the FailoverQuorum object
