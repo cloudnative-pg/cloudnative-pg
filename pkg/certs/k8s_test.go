@@ -21,6 +21,7 @@ package certs
 
 import (
 	"context"
+	"crypto/x509"
 	"os"
 	"time"
 
@@ -264,6 +265,34 @@ var _ = Describe("Webhook certificate validation", func() {
 			Expect(cert.NotAfter).To(BeTemporally(">", time.Now()))
 		})
 	})
+
+	When("the CA secret has been replaced", func() {
+		It("must issue the webhook certificate again", func(ctx SpecContext) {
+			kubeClient := generateFakeClient()
+			pki := pkiEnvironmentTemplate
+			Expect(createFakeOperatorDeployment(ctx, kubeClient)).To(Succeed())
+
+			ca, err := CreateRootCA("ca-secret-name", operatorNamespaceName)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = pki.ensureCertificate(
+				ctx, kubeClient, ca.GenerateCASecret(operatorNamespaceName, "ca-secret-name"))
+			Expect(err).ToNot(HaveOccurred())
+
+			newCA, err := CreateRootCA("ca-secret-name", operatorNamespaceName)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = pki.ensureCertificate(
+				ctx, kubeClient, newCA.GenerateCASecret(operatorNamespaceName, "ca-secret-name"))
+			Expect(err).ToNot(HaveOccurred())
+
+			var webhookSecret corev1.Secret
+			Expect(kubeClient.Get(ctx,
+				client.ObjectKey{Namespace: pki.OperatorNamespace, Name: pki.SecretName},
+				&webhookSecret)).To(Succeed())
+			pair, err := ParseServerSecret(&webhookSecret)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(pair.IsValid(newCA, nil)).To(Succeed())
+		})
+	})
 })
 
 var _ = Describe("TLS certificates injection", func() {
@@ -372,5 +401,75 @@ var _ = Describe("Webhook environment creation", func() {
 			&updatedValidatingWebhook)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(updatedValidatingWebhook.Webhooks[0].ClientConfig.CABundle).To(Equal(webhookSecret.Data["tls.crt"]))
+	})
+})
+
+var _ = Describe("Leaf certificate renewal", func() {
+	const (
+		clusterName = "cluster-example"
+		namespace   = "default"
+	)
+
+	DescribeTable("renews a certificate signed by a CA that has been replaced",
+		func(commonName string, usage CertType, altDNSNames []string, extKeyUsage x509.ExtKeyUsage) {
+			// The CA generated after the deletion of the CA secret has the
+			// same subject as the previous one and a different key
+			oldCA, err := CreateRootCA(clusterName, namespace)
+			Expect(err).ToNot(HaveOccurred())
+			newCA, err := CreateRootCA(clusterName, namespace)
+			Expect(err).ToNot(HaveOccurred())
+			newCASecret := newCA.GenerateCASecret(namespace, clusterName+"-ca")
+
+			leaf, err := oldCA.CreateAndSignPair(commonName, usage, altDNSNames)
+			Expect(err).ToNot(HaveOccurred())
+			secret := leaf.GenerateCertificateSecret(namespace, clusterName+"-leaf")
+			originalKey := secret.Data[TLSPrivateKeyKey]
+
+			// The signature is the only reason left to renew
+			expiring, _, err := leaf.IsExpiring()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(expiring).To(BeFalse())
+			Expect(leaf.DoAltDNSNamesMatch(altDNSNames)).To(BeTrue())
+
+			renewed, err := RenewLeafCertificate(newCASecret, secret, altDNSNames)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(renewed).To(BeTrue())
+
+			pair, err := ParseServerSecret(secret)
+			Expect(err).ToNot(HaveOccurred())
+			opts := x509.VerifyOptions{KeyUsages: []x509.ExtKeyUsage{extKeyUsage}}
+			Expect(pair.IsValid(newCA, &opts)).To(Succeed())
+			Expect(secret.Data[TLSPrivateKeyKey]).To(Equal(originalKey))
+
+			renewed, err = RenewLeafCertificate(newCASecret, secret, altDNSNames)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(renewed).To(BeFalse())
+		},
+		Entry("server", "cluster-example-rw", CertType(CertTypeServer),
+			[]string{"cluster-example-rw", "cluster-example-rw.default"}, x509.ExtKeyUsageServerAuth),
+		Entry("client", "streaming_replica", CertType(CertTypeClient), nil, x509.ExtKeyUsageClientAuth),
+	)
+
+	It("renews only once when the CA in the secret is expired", func() {
+		// The operator only warns about an expired CA provided by the user
+		notAfter := time.Now().Add(-time.Hour)
+		expiredCA, err := createCAWithValidity(
+			notAfter.Add(-24*time.Hour), notAfter, nil, nil, clusterName, namespace)
+		Expect(err).ToNot(HaveOccurred())
+		expiredCASecret := expiredCA.GenerateCASecret(namespace, clusterName+"-ca")
+
+		oldCA, err := CreateRootCA(clusterName, namespace)
+		Expect(err).ToNot(HaveOccurred())
+		leaf, err := oldCA.CreateAndSignPair("streaming_replica", CertTypeClient, nil)
+		Expect(err).ToNot(HaveOccurred())
+		secret := leaf.GenerateCertificateSecret(namespace, clusterName+"-leaf")
+
+		renewed, err := RenewLeafCertificate(expiredCASecret, secret, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(renewed).To(BeTrue())
+
+		renewed, err = RenewLeafCertificate(expiredCASecret, secret, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(renewed).To(BeFalse())
 	})
 })
