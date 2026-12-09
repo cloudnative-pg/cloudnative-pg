@@ -177,10 +177,10 @@ Our support window is roughly six months for each release branch (latest
 minor release, plus 3 additional months), given that we produce a new final
 release every three months.
 
-In the following diagram, `release-1.27` is an example of a release branch.
+In the following diagram, `release-1.31` is an example of a release branch.
 
-For example, if the latest release is `v1.27.0`, you can expect a supplementary
-3-month support period for the preceding release, `v1.26.x`.
+For example, if the latest release is `v1.31.0`, you can expect a supplementary
+3-month support period for the preceding release, `v1.30.x`.
 
 **Only the last patch release of each branch is supported.**
 
@@ -188,14 +188,14 @@ For example, if the latest release is `v1.27.0`, you can expect a supplementary
 ------+---------------------------------------------> main (trunk development)
        \             \
         \             \
-         \             \             v1.27.0
-          \             \            Aug 12, 2025                   ^
-           \             \----------+---------------> release-1.27  |
+         \             \             v1.31.0
+          \             \            Dec 10, 2026                   ^
+           \             \----------+---------------> release-1.31  |
             \                                                       | SUPPORTED
              \                                                      | RELEASES
-              \   v1.26.0                                           | = last minor
-               \  May 23, 2025                                      |   release +
-                +-------------------+---------------> release-1.26  |   3 months
+              \   v1.30.0                                           | = last minor
+               \  Jun 29, 2026                                      |   release +
+                +-------------------+---------------> release-1.30  |   3 months
                                                                     v
 ```
 
