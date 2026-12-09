@@ -423,10 +423,14 @@ replication.
 :::info[Important]
     Users should not modify the `FailoverQuorum` resource directly.
 
-    The primary empties the resource before it reloads the PostgreSQL
-    configuration, and after a promotion, because it cannot tell which
-    replicas the transactions wait for. No failover is allowed while the
-    resource is empty. The primary fills it again in this order:
+    The primary empties the resource after a promotion, and before it
+    reloads a PostgreSQL configuration that changes the method, the number
+    or the set of the synchronous replicas, because it cannot tell which
+    replicas the transactions wait for. A reload that changes none of
+    them leaves the resource as it is: for example, one that only changes
+    the order of the replicas of the `first` method after one of them
+    restarted. No failover is allowed while the resource is empty. The
+    primary fills it again in this order:
 
     1. It reloads the configuration, if it changed.
     2. It requests a checkpoint, unless it already did so since synchronous
