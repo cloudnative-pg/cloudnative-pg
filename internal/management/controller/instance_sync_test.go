@@ -162,6 +162,8 @@ var _ = Describe("failoverQuorumStatusSurvivesReload", func() {
 	}
 	inForce := config("FIRST", 1, "cluster-2", "cluster-3", "cluster-1")
 	empty := apiv1.FailoverQuorumStatus{}
+	oldPrimary := published
+	oldPrimary.Primary = "cluster-0"
 
 	DescribeTable("decisions",
 		func(
@@ -196,6 +198,9 @@ var _ = Describe("failoverQuorumStatusSurvivesReload", func() {
 			published, nil, inForce, false),
 		Entry("resets an empty status when the files enable synchronous replication",
 			empty, nil, inForce, false),
+		// The same standbys, published by the previous primary
+		Entry("resets the status published by another primary",
+			oldPrimary, inForce, inForce, false),
 	)
 })
 
