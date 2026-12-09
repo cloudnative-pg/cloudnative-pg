@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
+	"github.com/cloudnative-pg/machinery/pkg/stringset"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -151,7 +152,7 @@ func (r *InstanceReconciler) updateFailoverQuorumObject(
 	for {
 		aligned := 0
 		if r.pendingFailoverQuorum != nil &&
-			equality.Semantic.DeepEqual(r.pendingFailoverQuorum.desired, desired) {
+			sameFailoverQuorumStatus(r.pendingFailoverQuorum.desired, desired) {
 			aligned, err = r.instance.CountStandbysFlushedAtLeast(
 				ctx, desired.StandbyNames, r.pendingFailoverQuorum.lsn)
 			if err != nil {
@@ -460,6 +461,32 @@ const (
 	failoverQuorumActionPublish
 )
 
+// sameFailoverQuorumStatus tells if two statuses promise the same, ignoring
+// the order of the standbys. A standby that goes down and up again can
+// reorder them. Reading that as a change would empty the published status
+// until the standbys are aligned again, and without a status the operator
+// denies any failover.
+//
+// The order is irrelevant with FIRST too. It decides which standbys
+// PostgreSQL waits for, and so does which of them are connected, that the
+// status never tracked. The promise is only that every acknowledged
+// transaction is on StandbyNumber of the listed standbys, whichever they
+// are, and the operator checks it on the set. It holds before, after and
+// while the new order is loaded: a walsender releases a commit only when
+// StandbyNumber listed standbys have flushed it.
+//
+// Repeated names are ignored too: PostgreSQL gives a walsender the priority
+// of the first name matching it, so a duplicate changes nothing.
+func sameFailoverQuorumStatus(a, b apiv1.FailoverQuorumStatus) bool {
+	if !stringset.From(a.StandbyNames).Eq(stringset.From(b.StandbyNames)) {
+		return false
+	}
+
+	// The standbys have been compared as sets, compare everything else
+	a.StandbyNames, b.StandbyNames = nil, nil
+	return equality.Semantic.DeepEqual(a, b)
+}
+
 // decideFailoverQuorumAction decides what to do with the FailoverQuorum
 // status given the desired and the published ones.
 //
@@ -476,7 +503,7 @@ func decideFailoverQuorumAction(
 	pending *pendingFailoverQuorum,
 	aligned int,
 ) failoverQuorumAction {
-	if equality.Semantic.DeepEqual(desired, published) {
+	if sameFailoverQuorumStatus(desired, published) {
 		return failoverQuorumActionNone
 	}
 
@@ -485,7 +512,7 @@ func decideFailoverQuorumAction(
 		return failoverQuorumActionPublish
 	}
 
-	if pending == nil || !equality.Semantic.DeepEqual(pending.desired, desired) {
+	if pending == nil || !sameFailoverQuorumStatus(pending.desired, desired) {
 		return failoverQuorumActionCapture
 	}
 
