@@ -1771,6 +1771,7 @@ validatingwebhookconfigurations
 validator
 valueFrom
 verifier
+verifiers
 virtualized
 virtualxid
 volumeMode
