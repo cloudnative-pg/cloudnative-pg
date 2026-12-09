@@ -573,14 +573,13 @@ kubectl delete secret -n <namespace> \
   <cluster-name>-pooler
 ```
 
-Omit `<cluster-name>-pooler` if the cluster has no `Pooler`. If the pooler
-secret is left in place, it keeps a certificate signed by the previous CA, and
-PostgreSQL rejects the connections of the pooler.
+Omit `<cluster-name>-pooler` if the cluster has no `Pooler`.
 
-The order matters. The operator does not sign a valid certificate again when
-its CA changes, so a certificate deleted before the CA is issued again under
-the old CA. Expect a short window of connection errors while the instances
-load the new secrets. The instances are not restarted.
+The operator issues the certificates again when the CA that signed them is no
+longer the one in the CA secret, so the order in which the secrets are deleted
+does not matter: a certificate left in place is signed again by the new CA on
+the next reconciliation. Expect a short window of connection errors while the
+instances load the new secrets. The instances are not restarted.
 
 See ["Certificates"](certificates.md) for how to check the key algorithm in use.
 
