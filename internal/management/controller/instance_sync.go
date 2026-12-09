@@ -35,9 +35,7 @@ import (
 )
 
 // resetFailoverQuorumObject resets the content of the sync quorum object
-// to prevent unsafe failovers when we are changing the configuration.
-// The object is left as it is when the reload does not change what it
-// promises (see reloadKeepsFailoverQuorumStatus).
+// to prevent unsafe failovers when we are changing the configuration
 func (r *InstanceReconciler) resetFailoverQuorumObject(ctx context.Context, cluster *apiv1.Cluster) error {
 	if !r.shouldManageFailoverQuorumObject(cluster) {
 		return nil
@@ -67,21 +65,20 @@ func (r *InstanceReconciler) resetFailoverQuorumObject(ctx context.Context, clus
 }
 
 // reloadKeepsFailoverQuorumStatus tells if the published status stays true
-// across the reload of the configuration files. It does when the
-// configuration in force and the one in the files both promise what is
-// published: the same method, number and set of standbys. The reload then
-// changes at most their order, as with the FIRST method when a standby goes
-// down and up again, or something unrelated to synchronous replication.
+// across the reload of the configuration files: when the configuration in
+// force and the one in the files both have the published method, number and
+// set of standbys. The reload then changes at most their order, or
+// something unrelated to synchronous replication.
 //
 // The configuration in the files is read from PostgreSQL and not computed
 // from the cluster, because a plugin can change it.
 //
 // The configuration in force is compared too: the published status may not
-// describe it. The files are written at every loop, also the ones that end
-// before the reload because PostgreSQL is down. If PostgreSQL starts on files
-// listing a different set of standbys, and the files go back to the published
-// set before a loop gets here, transactions have been acknowledged by
-// standbys the status does not list.
+// describe it. The files are written as soon as the cluster changes, also by
+// the loops that end before the reload because PostgreSQL is down. If
+// PostgreSQL starts on files listing a different set of standbys, and the
+// files go back to the published set before a loop gets here, transactions
+// have been acknowledged by standbys the status does not list.
 func (r *InstanceReconciler) reloadKeepsFailoverQuorumStatus(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
@@ -104,9 +101,9 @@ func (r *InstanceReconciler) reloadKeepsFailoverQuorumStatus(
 	return r.failoverQuorumStatusSurvivesReload(published, inForce, inFiles), nil
 }
 
-// failoverQuorumStatusSurvivesReload tells if a published status is promised
-// both by the synchronous replication configuration in force and by the one
-// in the files. A nil configuration means that synchronous replication is not
+// failoverQuorumStatusSurvivesReload tells if a published status matches
+// both the synchronous replication configuration in force and the one in the
+// files. A nil configuration means that synchronous replication is not
 // configured.
 func (r *InstanceReconciler) failoverQuorumStatusSurvivesReload(
 	published apiv1.FailoverQuorumStatus,
@@ -144,10 +141,10 @@ const failoverQuorumCheckpointTimeout = 15 * time.Second
 //  1. Reset. Reconcile empties the object (resetFailoverQuorumObject) before
 //     it reloads the configuration, because while it is being applied we
 //     can't tell which standbys the transactions wait for. It is left as it
-//     is when the reload does not change them
-//     (reloadKeepsFailoverQuorumStatus). It is emptied again when a change is
-//     detected (captureFailoverQuorum), to not leave a status of the previous
-//     configuration.
+//     is when the reload does not change the method, the number or the set of
+//     the standbys (reloadKeepsFailoverQuorumStatus). It is emptied again when
+//     a change is detected (captureFailoverQuorum), to not leave a status of
+//     the previous configuration.
 //  2. Reload. PostgreSQL loads the new configuration, and the loop waits for
 //     that to happen.
 //  3. Checkpoint. Committing backends may not wait for the standbys yet (see

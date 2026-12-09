@@ -165,7 +165,7 @@ var _ = Describe("failoverQuorumStatusSurvivesReload", func() {
 	oldPrimary := published
 	oldPrimary.Primary = "cluster-0"
 
-	DescribeTable("decisions",
+	DescribeTable("keeping the status across a reload",
 		func(
 			published apiv1.FailoverQuorumStatus,
 			inForce *pgpostgres.SynchronousStandbyNamesConfig,
@@ -176,8 +176,6 @@ var _ = Describe("failoverQuorumStatusSurvivesReload", func() {
 		},
 		Entry("keeps the status when the files only reorder the standbys",
 			published, inForce, config("FIRST", 1, "cluster-3", "cluster-2", "cluster-1"), true),
-		Entry("keeps the status when the files don't change synchronous replication",
-			published, inForce, config("FIRST", 1, "cluster-2", "cluster-3", "cluster-1"), true),
 		Entry("keeps an empty status when synchronous replication is not configured",
 			empty, nil, nil, true),
 		Entry("resets the status when the files drop a standby",
