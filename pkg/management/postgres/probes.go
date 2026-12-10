@@ -561,7 +561,11 @@ func (instance *Instance) fillStatusFromReplica(result *postgres.PostgresqlStatu
 }
 
 // IsWALReceiverActive check if the WAL receiver process is active by looking
-// at the number of records in the `pg_stat_wal_receiver` table
+// at the number of records in the `pg_stat_wal_receiver` table.
+//
+// PostgreSQL 19 keeps the WAL receiver alive while it retries the connection
+// to the primary, listing it with the `connecting` status. Such a receiver
+// is not receiving anything, so it is not counted.
 func (instance *Instance) IsWALReceiverActive() (bool, error) {
 	var result bool
 
@@ -570,7 +574,8 @@ func (instance *Instance) IsWALReceiverActive() (bool, error) {
 		return false, err
 	}
 
-	row := superUserDB.QueryRow("SELECT COUNT(*) FROM pg_catalog.pg_stat_wal_receiver")
+	row := superUserDB.QueryRow(
+		"SELECT COUNT(*) FROM pg_catalog.pg_stat_wal_receiver WHERE status <> 'connecting'")
 	err = row.Scan(&result)
 	if err != nil {
 		return false, err
