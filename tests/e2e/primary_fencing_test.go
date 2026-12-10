@@ -189,7 +189,11 @@ var _ = Describe("Primary fencing", Serial, Label(tests.LabelDisruptive, tests.L
 	// when psql exits successfully; a write still waiting after 5 seconds,
 	// for instance for a synchronous standby, is abandoned. The writers stop
 	// when /writer/stop exists.
-	ledgerWriterPod := func(namespace, image, node, appSecret string, targets []string) *corev1.Pod {
+	ledgerWriterPod := func(
+		namespace, image, node, appSecret string,
+		pullSecrets []corev1.LocalObjectReference,
+		targets []string,
+	) *corev1.Pod {
 		const script = `
 write() {
   name=$1 ip=$2 seq=0
@@ -219,8 +223,9 @@ wait
 		return &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: writerPodName},
 			Spec: corev1.PodSpec{
-				NodeName:      node,
-				RestartPolicy: corev1.RestartPolicyNever,
+				NodeName:         node,
+				ImagePullSecrets: pullSecrets,
+				RestartPolicy:    corev1.RestartPolicyNever,
 				SecurityContext: &corev1.PodSecurityContext{
 					RunAsNonRoot:   ptr.To(true),
 					SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
@@ -313,7 +318,7 @@ wait
 			Expect(writerNode).ToNot(BeEmpty(), "no replica runs on a different node than the primary")
 
 			writer := ledgerWriterPod(namespace, cluster.Status.Image, writerNode,
-				clusterName+apiv1.ApplicationUserSecretSuffix, targets)
+				clusterName+apiv1.ApplicationUserSecretSuffix, oldPrimary.Spec.ImagePullSecrets, targets)
 			Expect(podutils.CreateAndWaitForReady(env.Ctx, env.Client, writer, 120)).To(Succeed())
 
 			Eventually(func(g Gomega) {
