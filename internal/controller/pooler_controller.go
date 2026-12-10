@@ -438,6 +438,24 @@ func getPoolersUsingSecret(poolers apiv1.PoolerList, secret *corev1.Secret) (req
 			)
 			continue
 		}
+
+		// Match the remaining TLS secrets the PgBouncer instance consumes.
+		// These are recorded on the status once resolved, so a secret
+		// updated in place (for example on certificate renewal) maps back
+		// to the poolers that depend on it.
+		if secrets := pooler.Status.Secrets; secrets != nil {
+			if secrets.ServerCA.Name == secret.Name ||
+				secrets.ClientCA.Name == secret.Name ||
+				secrets.ClientTLS.Name == secret.Name {
+				requests = append(requests,
+					types.NamespacedName{
+						Name:      pooler.Name,
+						Namespace: pooler.Namespace,
+					},
+				)
+				continue
+			}
+		}
 	}
 	return requests
 }
