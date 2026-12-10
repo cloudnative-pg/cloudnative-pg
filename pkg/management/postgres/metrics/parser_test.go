@@ -21,8 +21,10 @@ package metrics
 
 import (
 	"database/sql"
+	"os"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"go.yaml.in/yaml/v4"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -96,6 +98,26 @@ test:
     bread`))
 		Expect(err).To(HaveOccurred())
 		Expect(result).To(BeNil())
+	})
+
+	It("parses config/manager/default-monitoring.yaml and verifies all queries specify target_databases", func() {
+		raw, err := os.ReadFile("../../../../config/manager/default-monitoring.yaml")
+		Expect(err).ToNot(HaveOccurred())
+
+		var cm struct {
+			Data map[string]string `yaml:"data"`
+		}
+		Expect(yaml.Unmarshal(raw, &cm)).To(Succeed())
+		Expect(cm.Data).To(HaveKey("queries"))
+
+		queries, err := ParseQueries([]byte(cm.Data["queries"]))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(queries).ToNot(BeEmpty())
+
+		for name, q := range queries {
+			Expect(q.TargetDatabases).ToNot(BeEmpty(),
+				"default monitoring query %q must explicitly set target_databases", name)
+		}
 	})
 })
 

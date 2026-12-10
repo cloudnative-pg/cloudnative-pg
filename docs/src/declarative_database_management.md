@@ -343,10 +343,11 @@ failed grant is retried.
     refuses the new connections of the application.
 
     The instance manager is not affected, as it connects as the superuser. The
-    metrics exporter is, as it connects as the `cnpg_metrics_exporter` role. It
-    queries the application database of the cluster by default, so if that
-    database loses `CONNECT`, all the [default metrics](monitoring.md#default-set-of-metrics) and the
-    user-defined ones without `target_databases` stop. For any other database,
+    metrics exporter is, as it connects as the `cnpg_metrics_exporter` role.
+    User-defined queries without `target_databases` run against the application
+    database of the cluster by default, so if that database loses `CONNECT`,
+    those user-defined queries stop (cluster-wide [default metrics](monitoring.md#default-set-of-metrics)
+    connect to the `postgres` database instead). For any other database,
     only the user-defined metrics that target it fail or are skipped. Grant
     `CONNECT` to `cnpg_metrics_exporter` too, for example with an entry in the
     `connect` list.
