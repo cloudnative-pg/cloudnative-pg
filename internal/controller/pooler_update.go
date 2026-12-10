@@ -125,6 +125,18 @@ func (r *PoolerReconciler) updateDeployment(
 			deployment.Spec = generatedDeployment.Spec
 		}
 
+		// Overwriting the spec drops annotations that other tools added to the
+		// pod template, most notably `kubectl.kubernetes.io/restartedAt` set by
+		// `kubectl rollout restart`. Carry that annotation over so a rollout
+		// restart is not silently lost and the pods are not rolled again on
+		// the next unrelated Pooler change.
+		if restartedAt, ok := resources.Deployment.Spec.Template.Annotations[utils.ClusterRestartAnnotationName]; ok {
+			if deployment.Spec.Template.Annotations == nil {
+				deployment.Spec.Template.Annotations = map[string]string{}
+			}
+			deployment.Spec.Template.Annotations[utils.ClusterRestartAnnotationName] = restartedAt
+		}
+
 		utils.MergeObjectsMetadata(deployment, generatedDeployment)
 
 		contextLog.Info("Updating deployment")
