@@ -1,6 +1,6 @@
 header:
   schema-version: 2.2.0
-  last-updated: '2026-12-04'
+  last-updated: '2026-12-10'
   last-reviewed: '2026-10-27'
   url: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/SECURITY-INSIGHTS.yml
 
@@ -129,12 +129,12 @@ repository:
     expression: Apache-2.0
 
   release:
-    changelog: https://github.com/cloudnative-pg/cloudnative-pg/releases/tag/v1.31.0-rc2
+    changelog: https://github.com/cloudnative-pg/cloudnative-pg/releases/tag/v1.31.0
     automated-pipeline: true
     distribution-points:
       - uri: https://github.com/cloudnative-pg/cloudnative-pg/pkgs/container/cloudnative-pg
         comment: GitHub packages for CloudNativePG
-      - uri: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/refs/tags/v1.31.0-rc2/releases/cnpg-1.31.0-rc2.yaml
+      - uri: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/refs/tags/v1.31.0/releases/cnpg-1.31.0.yaml
         comment: Kubernetes manifests
 
   security:
