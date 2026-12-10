@@ -52,6 +52,9 @@ const (
 	BackupPhaseFailed = "failed"
 
 	// BackupPhaseWalArchivingFailing means wal archiving isn't properly working
+	//
+	// Deprecated: this phase is no longer set, the backup fails instead. It
+	// can still be found on backups started by an older instance manager.
 	BackupPhaseWalArchivingFailing = "walArchivingFailing"
 
 	// BackupPhaseDefinitionInvalid means the backup definition is invalid
