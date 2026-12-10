@@ -905,6 +905,13 @@ spec:
         x-descriptors:
           - 'urn:alm:descriptor:com.tectonic.ui:text'
           - 'urn:alm:descriptor:com.tectonic.ui:advanced'
+      - path: strategy
+        displayName: Creation strategy
+        description: The strategy used to copy the template when creating the database
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:select:wal_log'
+          - 'urn:alm:descriptor:com.tectonic.ui:select:file_copy'
+          - 'urn:alm:descriptor:com.tectonic.ui:advanced'
       - path: tablespace
         displayName: Tablespace
         description: The name of the tablespace that will be associated with the database.
