@@ -44,8 +44,12 @@ spec:
         - Databases, extensions, schemas, foreign data wrappers (FDW), and foreign
           servers.
         - Tablespaces (including temporary tablespaces).
+        - Database and schema privileges, and operator-generated passwords and
+          TLS client certificates for roles.
     - Flexible instance definition, supporting any number of instances (minimum 1
       primary server).
+    - In-place resizing of the CPU and memory resources of running instances,
+      on Kubernetes versions that support it.
     - Scale-up/down capabilities to dynamically adjust cluster size, with a scale
       subresource compatible with the Kubernetes Horizontal and Vertical Pod
       Autoscalers.
@@ -53,7 +57,9 @@ spec:
         - *Read-Write Service*: Routes connections to the primary server.
         - *Read-Only Service*: Distributes connections among replicas for read workloads.
     - Support for quorum-based and priority-based PostgreSQL Synchronous
-      Replication.
+      Replication, with optional failure domain awareness when selecting
+      synchronous standbys (the `minSyncReplicas` and `maxSyncReplicas` fields
+      are deprecated in favor of `.spec.postgresql.synchronous`).
     - Replica clusters enabling PostgreSQL distributed topologies across multiple
       Kubernetes clusters (private, public, hybrid, and multi-cloud).
     - Delayed Replica clusters for point-in-time access to historical data.
@@ -76,8 +82,10 @@ spec:
         - Continuous backup and full/PITR recovery via volume snapshots (if
           supported by the storage class).
         - Native integration with Barman Cloud for object store backups via
-          `.spec.backup.barmanObjectStore` (*deprecated since v1.26*).
-    - Offline in-place major upgrades of PostgreSQL
+          `.spec.backup.barmanObjectStore` (*deprecated since v1.26, removed in
+          v1.32*).
+    - Offline in-place major upgrades of PostgreSQL, with support for
+      PostgreSQL 15 to 19.
     - Offline and online import of PostgreSQL databases, including major upgrades:
         - *Offline Import*: Direct restore from existing databases.
         - *Online Import*: PostgreSQL native logical replication via the `Subscription` resource.
@@ -94,7 +102,8 @@ spec:
         - PostgreSQL minor versions.
         - Operator upgrades (in-place or rolling updates).
     - Standard output logging of PostgreSQL error messages in JSON format for
-      easier integration with log aggregation tools.
+      easier integration with log aggregation tools, with optional export to an
+      OpenTelemetry collector without the need for a DaemonSet.
     - Prometheus-compatible metrics exporter (`metrics` port 9187) for custom
       monitoring.
     - `cnpg` plugin for `kubectl` to simplify cluster operations.
@@ -258,13 +267,13 @@ spec:
           - 'urn:alm:descriptor:com.tectonic.ui:podCount'
       - path: minSyncReplicas
         displayName: Min Synchronous Replicas
-        description: Minimum number of instances required in synchronous replication with the primary. Undefined or 0 allow writes to complete when no standby is available.
+        description: Deprecated, use `postgresql.synchronous`. Minimum number of instances required in synchronous replication with the primary. Undefined or 0 allow writes to complete when no standby is available.
         x-descriptors:
           - 'urn:alm:descriptor:com.tectonic.ui:number'
           - 'urn:alm:descriptor:com.tectonic.ui:advanced'
       - path: maxSyncReplicas
         displayName: Max Synchronous Replicas
-        description: The target value for the synchronous replication quorum, that can be decreased if the number of ready standbys is lower than this. Undefined or 0 disable synchronous replication.
+        description: Deprecated, use `postgresql.synchronous`. The target value for the synchronous replication quorum, that can be decreased if the number of ready standbys is lower than this. Undefined or 0 disable synchronous replication.
         x-descriptors:
           - 'urn:alm:descriptor:com.tectonic.ui:number'
           - 'urn:alm:descriptor:com.tectonic.ui:advanced'
@@ -349,6 +358,16 @@ spec:
           - 'urn:alm:descriptor:com.tectonic.ui:select:any'
           - 'urn:alm:descriptor:com.tectonic.ui:select:first'
           - 'urn:alm:descriptor:com.tectonic.ui:advanced'
+      - path: postgresql.synchronous.podFailureDomainKeys
+        displayName: Synchronous Replication Pod Failure Domain Keys
+        description: Pod label keys defining the failure domains used to prefer synchronous standbys outside the failure domain of the primary. Mutually exclusive with `nodeFailureDomainKeys`
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:advanced'
+      - path: postgresql.synchronous.nodeFailureDomainKeys
+        displayName: Synchronous Replication Node Failure Domain Keys
+        description: Node label keys defining the failure domains used to prefer synchronous standbys outside the failure domain of the primary. Mutually exclusive with `podFailureDomainKeys`
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:advanced'
       - path: tablespaces
         displayName: Tablespaces
         description: Configuration of the tablespaces
@@ -369,6 +388,12 @@ spec:
         displayName: Bootstrap Configuration
         description: Instructions to bootstrap the cluster
         x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:advanced'
+      - path: bootstrap.initdb.allowPublicConnectToPostgres
+        displayName: Allow public connect to postgres
+        description: Keeps the `CONNECT` privilege of the `PUBLIC` pseudo-role on the `postgres` database. When `false` (the default), the operator revokes it at bootstrap
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:booleanSwitch'
           - 'urn:alm:descriptor:com.tectonic.ui:advanced'
       - path: bootstrap.initdb.secret.name
         displayName: Bootstrap Configuration Secret Name
@@ -458,6 +483,13 @@ spec:
           - 'urn:alm:descriptor:com.tectonic.ui:advanced'
       - path: smartShutdownTimeout
         displayName: Smart Shutdown Timeout
+        description: The time in seconds reserved for the smart shutdown of PostgreSQL. The default is 0, which requests a fast shutdown right away
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:number'
+          - 'urn:alm:descriptor:com.tectonic.ui:advanced'
+      - path: immediateShutdownTimeout
+        displayName: Immediate Shutdown Timeout
+        description: The time in seconds to wait for PostgreSQL to stop after an immediate shutdown request. The default is 30
         x-descriptors:
           - 'urn:alm:descriptor:com.tectonic.ui:number'
           - 'urn:alm:descriptor:com.tectonic.ui:advanced'
@@ -505,6 +537,13 @@ spec:
         x-descriptors:
           - 'urn:alm:descriptor:com.tectonic.ui:selector:core:v1:Node'
       # Resources section
+      - path: resourcesUpdateStrategy
+        displayName: Resources Update Strategy
+        description: How changes to `resources` reach running instances. `recreate` (the default) rolls the Pods, `inPlace` resizes them when possible and rolls them otherwise
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:select:recreate'
+          - 'urn:alm:descriptor:com.tectonic.ui:select:inPlace'
+          - 'urn:alm:descriptor:com.tectonic.ui:advanced'
       - path: resources
         displayName: PostgreSQL Resources requirement
         description: Resources requirement for the PostgreSQL instances
@@ -933,6 +972,11 @@ spec:
         x-descriptors:
           - 'urn:alm:descriptor:com.tectonic.ui:text'
           - 'urn:alm:descriptor:com.tectonic.ui:advanced'
+      - path: permissions
+        displayName: Database permissions
+        description: Privileges to grant or revoke on the database itself, keyed by privilege (`connect`, `create`, `temporary`, `all`)
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:advanced'
       # ICU section
       - path: icuLocale
         displayName: ICU locale
@@ -953,6 +997,9 @@ spec:
       - path: message
         displayName: Message
         description: Message is the reconciliation output message
+      - path: permissions
+        displayName: Permissions
+        description: Status of the managed database permissions, with one entry per privilege and role
     - kind: Publication
       name: publications.postgresql.cnpg.io
       displayName: Postgres Publication
@@ -1047,6 +1094,29 @@ spec:
           description: Secret containing the password of the role, in `kubernetes.io/basic-auth` format
           x-descriptors:
             - 'urn:alm:descriptor:io.kubernetes:Secret'
+        - path: password.mode
+          displayName: Password mode
+          description: How the operator manages the password of the role. `generate` creates and rotates it in a Secret owned by the operator, `secret` reads it from a Secret, `external` leaves it unmanaged, `setNull` sets it to NULL
+          x-descriptors:
+            - 'urn:alm:descriptor:com.tectonic.ui:select:generate'
+            - 'urn:alm:descriptor:com.tectonic.ui:select:secret'
+            - 'urn:alm:descriptor:com.tectonic.ui:select:external'
+            - 'urn:alm:descriptor:com.tectonic.ui:select:setNull'
+        - path: password.secret
+          displayName: Password secret name
+          description: Name of the Secret that holds, or receives, the password, depending on the mode
+          x-descriptors:
+            - 'urn:alm:descriptor:io.kubernetes:Secret'
+        - path: password.duration
+          displayName: Generated password lifetime
+          description: Lifetime of the generated password. It is rotated when it expires
+          x-descriptors:
+            - 'urn:alm:descriptor:com.tectonic.ui:advanced'
+        - path: password.renewBefore
+          displayName: Generated password renewal
+          description: How long before the end of its lifetime the generated password is rotated
+          x-descriptors:
+            - 'urn:alm:descriptor:com.tectonic.ui:advanced'
         - path: comment
           displayName: Comment
           description: Description of the role, stored as a comment on the role in PostgreSQL
@@ -1130,6 +1200,12 @@ spec:
       - path: message
         displayName: Message
         description: Message is the reconciliation output message
+      - path: password.expiration
+        displayName: Generated password expiration
+        description: Expiration time of the generated password, in RFC3339 format
+      - path: password.message
+        displayName: Generated password message
+        description: Human-readable explanation of the current generated password status
       - path: clientCertificate.expiration
         displayName: Client certificate expiration
         description: Expiration time of the generated TLS client certificate, in RFC3339 format
