@@ -20,10 +20,15 @@ SPDX-License-Identifier: Apache-2.0
 package logicalimport
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	"github.com/jackc/pgx/v5"
+	"k8s.io/utils/ptr"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -140,5 +145,59 @@ var _ = Describe("", func() {
 
 		_, err := rm.getRoleInheritance(ctx)
 		Expect(err).To(HaveOccurred())
+	})
+})
+
+var _ = Describe("roleManager", func() {
+	const verifier = "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy"
+
+	It("creates roles with a password with statement logging suppressed", func(ctx SpecContext) {
+		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+		Expect(err).ToNot(HaveOccurred())
+		rm := roleManager{destination: fakePooler{db: db}}
+
+		var logged bytes.Buffer
+		logCtx := logr.NewContext(ctx, funcr.New(func(_, args string) {
+			logged.WriteString(args + "\n")
+		}, funcr.Options{Verbosity: 2}))
+
+		mock.ExpectExec(`CREATE ROLE "nopass" WITH NOLOGIN CONNECTION LIMIT -1`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec("SET log_transaction_sample_rate = 0").WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectBegin()
+		for _, setting := range []string{
+			"SET LOCAL log_statement = 'none'",
+			"SET LOCAL log_min_error_statement = 'PANIC'",
+			"SET LOCAL log_min_duration_statement = -1",
+			"SET LOCAL log_min_duration_sample = -1",
+			"SET LOCAL debug_print_parse = off",
+			"SET LOCAL debug_print_rewritten = off",
+			"SELECT pg_catalog.set_config('debug_print_raw_parse', 'off', true) " +
+				"FROM pg_catalog.pg_settings WHERE name = 'debug_print_raw_parse'",
+		} {
+			mock.ExpectExec(setting).WillReturnResult(sqlmock.NewResult(0, 0))
+		}
+		mock.ExpectExec(`CREATE ROLE "app" WITH LOGIN CONNECTION LIMIT -1 PASSWORD '` + verifier + `'`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectCommit()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
+
+		Expect(rm.importRoles(logCtx, []Role{
+			{Rolname: "nopass", Rolconnlimit: -1},
+			{Rolname: "app", Rolcanlogin: true, Rolconnlimit: -1, Rolpassword: ptr.To(verifier)},
+		})).To(Succeed())
+		Expect(mock.ExpectationsWereMet()).To(Succeed())
+
+		// The statement is logged, without the password
+		Expect(logged.String()).To(ContainSubstring("executing import role query"))
+		Expect(logged.String()).To(ContainSubstring("CREATE ROLE"))
+		Expect(logged.String()).ToNot(ContainSubstring("PASSWORD"))
+		Expect(logged.String()).ToNot(ContainSubstring(verifier))
+	})
+
+	It("keeps the password out of the logged role", func() {
+		out, err := json.Marshal(Role{Rolname: "app", Rolpassword: ptr.To(verifier)})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(out)).ToNot(ContainSubstring("SCRAM-SHA-256"))
 	})
 })

@@ -5512,6 +5512,64 @@ var _ = Describe("Validate hibernation", func() {
 	})
 })
 
+var _ = Describe("Validate skipEmptyWalArchiveCheck", func() {
+	var v *ClusterCustomValidator
+	BeforeEach(func() {
+		v = &ClusterCustomValidator{}
+	})
+
+	newCluster := func(value string) *apiv1.Cluster {
+		return &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{
+					utils.SkipEmptyWalArchiveCheck: value,
+				},
+			},
+		}
+	}
+
+	annotationPath := field.NewPath("metadata", "annotations", utils.SkipEmptyWalArchiveCheck).String()
+
+	It("should not warn if the annotation is not set", func() {
+		Expect(getSkipEmptyWalArchiveCheckWarnings(&apiv1.Cluster{})).To(BeEmpty())
+	})
+
+	DescribeTable("should not warn if the annotation has an allowed value",
+		func(value utils.AnnotationStatus) {
+			Expect(getSkipEmptyWalArchiveCheckWarnings(newCluster(string(value)))).To(BeEmpty())
+		},
+		Entry("enabled", utils.AnnotationStatusEnabled),
+		Entry("disabled", utils.AnnotationStatusDisabled),
+	)
+
+	DescribeTable("should warn and list the allowed values if the annotation has any other value",
+		func(value string) {
+			warnings := getSkipEmptyWalArchiveCheckWarnings(newCluster(value))
+			Expect(warnings).To(HaveLen(1))
+			Expect(warnings[0]).To(ContainSubstring(annotationPath))
+			Expect(warnings[0]).To(ContainSubstring(`%q`, value))
+			Expect(warnings[0]).To(ContainSubstring(`"enabled"`))
+			Expect(warnings[0]).To(ContainSubstring(`"disabled"`))
+		},
+		Entry("a misspelled value", "enable"),
+		Entry("an empty value", ""),
+	)
+
+	// The reconciliation loop validates existing clusters as if they were being
+	// created, and stops reconciling a cluster that fails validation.
+	It("is a warning and not an error", func() {
+		cluster := newCluster("enable")
+		cluster.Name = "cluster-example"
+		cluster.Spec.Instances = 3
+		cluster.Spec.StorageConfiguration.Size = "1Gi"
+		cluster.SetDefaults()
+
+		warnings, err := v.ValidateCreate(context.Background(), cluster)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(warnings).To(ContainElement(ContainSubstring(annotationPath)))
+	})
+})
+
 var _ = Describe("validateManagedServices", func() {
 	var cluster *apiv1.Cluster
 	var v *ClusterCustomValidator
@@ -7051,6 +7109,77 @@ var _ = Describe("failoverQuorum validation", func() {
 		errList := v.validateFailoverQuorum(cluster)
 		Expect(errList).To(HaveLen(1))
 	})
+
+	Context("with the wildcard in the standby names", func() {
+		newCluster := func(pre, post []string, failoverQuorum bool) *apiv1.Cluster {
+			return &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					Instances: 3,
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Synchronous: &apiv1.SynchronousReplicaConfiguration{
+							Number:           2,
+							StandbyNamesPre:  pre,
+							StandbyNamesPost: post,
+							FailoverQuorum:   failoverQuorum,
+						},
+					},
+				},
+			}
+		}
+
+		initialized := []metav1.Condition{{
+			Type:   string(apiv1.ConditionInitialized),
+			Status: metav1.ConditionTrue,
+		}}
+
+		DescribeTable("rejects the wildcard on a cluster that is not initialized",
+			func(pre, post []string) {
+				Expect(v.validateFailoverQuorum(newCluster(pre, post, false))).To(BeEmpty())
+				Expect(v.validateFailoverQuorum(newCluster(pre, post, true))).To(HaveLen(1))
+			},
+			Entry("in standbyNamesPre", []string{"*"}, nil),
+			Entry("in standbyNamesPost", nil, []string{"*"}),
+		)
+
+		It("accepts the wildcard on an initialized cluster and warns about it", func() {
+			cluster := newCluster([]string{"*"}, nil, true)
+			cluster.Status.Conditions = initialized
+
+			Expect(v.validateFailoverQuorum(cluster)).To(BeEmpty())
+			Expect(v.getAdmissionWarnings(cluster)).To(ContainElement(ContainSubstring(`"*"`)))
+			Expect(v.getAdmissionWarnings(newCluster([]string{"*"}, nil, false))).
+				ToNot(ContainElement(ContainSubstring(`"*"`)))
+		})
+
+		It("rejects an update that introduces it", func() {
+			running := func(pre []string, failoverQuorum bool) *apiv1.Cluster {
+				cluster := newCluster(pre, nil, failoverQuorum)
+				cluster.Status.Conditions = initialized
+				return cluster
+			}
+
+			Expect(v.validateClusterChanges(running([]string{"*"}, true), running([]string{"*"}, true))).
+				To(BeEmpty())
+			Expect(v.validateClusterChanges(running([]string{"*"}, false), running(nil, true))).
+				To(BeEmpty())
+			Expect(v.validateClusterChanges(running([]string{"*"}, true), running(nil, true))).
+				To(HaveLen(1))
+			Expect(v.validateClusterChanges(running([]string{"*"}, true), running([]string{"*"}, false))).
+				To(HaveLen(1))
+		})
+
+		It("reports the wildcard error once on a cluster that is not initialized", func() {
+			updated := newCluster([]string{"*"}, nil, true)
+			errs := append(v.validate(updated), v.validateClusterChanges(updated, newCluster(nil, nil, true))...)
+			var wildcardErrs field.ErrorList
+			for _, err := range errs {
+				if strings.Contains(err.Detail, `"*"`) {
+					wildcardErrs = append(wildcardErrs, err)
+				}
+			}
+			Expect(wildcardErrs).To(HaveLen(1))
+		})
+	})
 })
 
 var _ = Describe("podSelectorRefs validation", func() {
@@ -7307,6 +7436,63 @@ var _ = Describe("getPrimaryIsolationTimingWarnings", func() {
 		})
 		v := &ClusterCustomValidator{}
 		Expect(v.getAdmissionWarnings(cluster)).To(ContainElement(ContainSubstring("isolated primary")))
+	})
+})
+
+var _ = Describe("getLivenessProbeGracePeriodWarnings", func() {
+	clusterWith := func(leaseDuration *int32, gracePeriod *int64) *apiv1.Cluster {
+		cluster := &apiv1.Cluster{Spec: apiv1.ClusterSpec{Instances: 3}}
+		if leaseDuration != nil {
+			cluster.Spec.PrimaryLease = &apiv1.PrimaryLeaseConfiguration{LeaseDurationSeconds: leaseDuration}
+		}
+		if gracePeriod != nil {
+			cluster.Spec.Probes = &apiv1.ProbesConfiguration{
+				Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{TerminationGracePeriodSeconds: gracePeriod}},
+			}
+		}
+		return cluster
+	}
+
+	It("returns no warning with the default timings", func() {
+		Expect(getLivenessProbeGracePeriodWarnings(&apiv1.Cluster{})).To(BeEmpty())
+	})
+
+	DescribeTable("checks the default grace period derived from the lease",
+		func(leaseDuration int32, expectWarning bool) {
+			warnings := getLivenessProbeGracePeriodWarnings(clusterWith(ptr.To(leaseDuration), nil))
+			if expectWarning {
+				Expect(warnings).To(HaveLen(1))
+				return
+			}
+			Expect(warnings).To(BeEmpty())
+		},
+		// The default is a third of the lease: 2s for 7s and 6s, against a
+		// limit of 2s and 1s.
+		Entry("at the shortest lease the default fits", int32(7), false),
+		Entry("below it", int32(6), true),
+		Entry("with a long lease", int32(60), false),
+	)
+
+	DescribeTable("checks the grace period set by the user",
+		func(leaseDuration *int32, gracePeriod int64, expectWarning bool) {
+			warnings := getLivenessProbeGracePeriodWarnings(clusterWith(leaseDuration, ptr.To(gracePeriod)))
+			if expectWarning {
+				Expect(warnings).To(HaveLen(1))
+				Expect(warnings[0]).To(ContainSubstring("%ds", gracePeriod))
+				return
+			}
+			Expect(warnings).To(BeEmpty())
+		},
+		Entry("at the limit of the default lease", nil, int64(10), false),
+		Entry("past the limit of the default lease", nil, int64(11), true),
+		Entry("a short lease with a value that fits", ptr.To(int32(6)), int64(1), false),
+		Entry("a long lease with a value past its limit", ptr.To(int32(30)), int64(26), true),
+	)
+
+	It("is reported through the admission warnings", func() {
+		v := &ClusterCustomValidator{}
+		Expect(v.getAdmissionWarnings(clusterWith(nil, ptr.To(int64(30))))).
+			To(ContainElement(ContainSubstring("stuck primary")))
 	})
 })
 

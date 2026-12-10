@@ -114,8 +114,8 @@
         '/^tests\\/utils\\/opentelemetry\\/collector\\.go$/',
       ],
       matchStrings: [
-        'collectorImage = "(?<depName>.+?):(?<currentValue>.*?)"',
-        'busyboxImage = "(?<depName>.+?):(?<currentValue>.*?)"',
+        'collectorImage = "(?<depName>.+?):(?<currentValue>.*?)(@(?<currentDigest>sha256:[a-f0-9]+))?"',
+        'busyboxImage = "(?<depName>.+?):(?<currentValue>.*?)(@(?<currentDigest>sha256:[a-f0-9]+))?"',
       ],
       datasourceTemplate: 'docker',
       versioningTemplate: 'semver',
@@ -231,6 +231,15 @@
         '!sigs.k8s.io{/,}**',
         '!github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring{/,}**',
         '!github.com/cloudnative-pg/{/,}**',
+      ],
+    },
+    {
+      // The go.mod dependency and the `go install` pins in CI and hack
+      // scripts must move together. Placed after the go group so it wins.
+      groupName: 'ginkgo',
+      matchPackageNames: [
+        'onsi/ginkgo',
+        'github.com/onsi/ginkgo/v2',
       ],
     },
     {

@@ -14,12 +14,12 @@ title: Installation and upgrades
 The operator can be installed like any other resource in Kubernetes,
 through a YAML manifest applied via `kubectl`.
 
-You can install the [latest operator manifest](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.31.0-rc1.yaml)
+You can install the [latest operator manifest](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.31.0-rc2.yaml)
 for this minor release as follows:
 
 ```sh
 kubectl apply --server-side -f \
-  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.31.0-rc1.yaml
+  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.31.0-rc2.yaml
 ```
 
 You can verify that with:
@@ -269,6 +269,31 @@ only the operator itself.
 
 ### Upgrading to 1.31.0
 
+:::warning
+Upgrading to 1.31.0 triggers a one-time rolling update of every cluster, because
+two changes modify the Pod definition: the default termination grace period of
+the liveness probe, and the `ServiceAccount` token that is no longer mounted
+automatically. The update is governed by the `primaryUpdateStrategy` option, as
+described in the ["Upgrades"](#upgrades) section. You can plan it in a
+maintenance window, and use [Spread Upgrades](#spread-upgrades) to avoid rolling
+out all the clusters at the same time.
+:::
+
+#### Default termination grace period of the liveness probe
+
+Starting from version 1.31.0, the liveness probe of the `postgres` container
+sets `terminationGracePeriodSeconds` by default to a third of the
+`leaseDurationSeconds` of the primary lease (5 seconds with the default lease
+of 15 seconds). Previously the kubelet used the pod-level grace period
+(`.spec.stopDelay`, 1800 seconds by default) when it killed a container whose
+liveness probe failed. An instance manager that could no longer receive signals
+could keep the container running for that long while a replica was promoted.
+
+Clusters that already set
+`.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. See
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
+for details.
+
 #### The `ServiceAccount` token is no longer mounted automatically
 
 Starting from version 1.31.0, CloudNativePG sets
@@ -282,10 +307,8 @@ explicit `kube-api-access` projected volume that the operator adds at the
 canonical path `/var/run/secrets/kubernetes.io/serviceaccount` of the
 containers that need it.
 A `ServiceAccount` that you provide through `serviceAccountName` is left
-untouched. Existing Pods don't have the new setting, so upgrading the operator
-triggers a one-time rolling update of every cluster, governed by the
-`primaryUpdateStrategy` option, as described in the
-["Upgrades"](#upgrades) section. You can plan it in a maintenance window.
+untouched. Existing Pods don't have the new setting, so they are rolled out, as
+described in the warning above.
 If you have policies, sidecars, or tooling that depend on the automatic mount
 in the instance Pods, review them before upgrading.
 
@@ -522,6 +545,43 @@ The `min` and `max` values are deprecated and are removed in CloudNativePG
 it is configured, instead of being `0`. Use `expected` and `observed` instead.
 See ["Synchronous replication metrics"](monitoring.md#synchronous-replication-metrics)
 for details and a recommended alert.
+
+#### Default certificate keys changed to ECDSA P-384
+
+Starting from version 1.31.0, the operator generates the cluster CA, the server
+certificate, the streaming replication client certificate and the pooler
+certificate using ECDSA keys on the NIST P-384 curve, signed with SHA-384.
+Previous versions used the NIST P-256 curve. Certificates that you provide
+yourself, or that cert-manager issues, are not affected.
+
+Clusters created before 1.31.0 are not rotated. Their certificates and CA keep
+the P-256 keys, which are kept when the certificates are renewed, and
+certificates issued from a P-256 CA continue to be verified and renewed
+correctly. No action is required.
+
+Moving a cluster to P-384 replaces its CA, so plan for the impact on clients
+first. Applications that verify the server using the previous `ca.crt` must be
+given the new one, and the client certificates issued from the previous CA must
+be issued again. The same applies to replica clusters and `externalClusters`
+that hold a copy of the previous `ca.crt`.
+
+To move a cluster, delete the operator-managed secrets with a single command:
+
+```sh
+kubectl delete secret -n <namespace> \
+  <cluster-name>-ca <cluster-name>-server <cluster-name>-replication \
+  <cluster-name>-pooler
+```
+
+Omit `<cluster-name>-pooler` if the cluster has no `Pooler`.
+
+The operator issues the certificates again when the CA that signed them is no
+longer the one in the CA secret, so the order in which the secrets are deleted
+does not matter: a certificate left in place is signed again by the new CA on
+the next reconciliation. Expect a short window of connection errors while the
+instances load the new secrets. The instances are not restarted.
+
+See ["Certificates"](certificates.md) for how to check the key algorithm in use.
 
 ### Upgrading to 1.30.0
 

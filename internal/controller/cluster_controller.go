@@ -67,6 +67,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/persistentvolumeclaim"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/podselector"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/replicaclusterswitch"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
@@ -223,6 +224,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	ctx = cluster.SetInContext(ctx)
+	ctx = status.WithReconciledGeneration(ctx, cluster.Generation)
 
 	// Load the plugins required to bootstrap and reconcile this cluster
 	enabledPluginNames := getPluginsNeededForReconcile(cluster)
@@ -801,7 +803,11 @@ func (r *ClusterReconciler) handleSwitchover(
 		contextLogger.Info("All instances ready, will proceed",
 			"currentPrimary", cluster.Status.CurrentPrimary,
 			"targetPrimary", cluster.Status.TargetPrimary)
-		if err := r.RegisterPhase(ctx, cluster, apiv1.PhaseHealthy, ""); err != nil {
+		// Only the phase: the loop goes on, and the Ready condition is set at
+		// the end, after reconcileResources has evaluated the generation.
+		if err := status.PatchWithOptimisticLock(
+			ctx, r.Client, cluster, status.SetPhase(apiv1.PhaseHealthy, ""),
+		); err != nil {
 			return nil, err
 		}
 		return nil, nil
@@ -1031,7 +1037,7 @@ func (r *ClusterReconciler) reconcileResources(
 				ctx,
 				cluster,
 				apiv1.PhaseWaitingForInstancesToBeActive,
-				"Some instances are not yet active. Please wait.",
+				"Some instances are not yet active. Check the conditions for further details.",
 			); err != nil {
 				return ctrl.Result{}, err
 			}

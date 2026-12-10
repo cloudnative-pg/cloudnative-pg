@@ -313,7 +313,12 @@ func (r *InstanceReconciler) Reconcile(
 		//
 		// For this reason, before applying a new configuration we
 		// reset the FailoverQuorum object - de facto preventing any failover -
-		// and we update it after.
+		// and we update it after. The object is left as it is when the new
+		// configuration does not change the synchronous replication setup.
+		//
+		// These are the first two steps of the protocol described in
+		// updateFailoverQuorumObject, which also explains why the object
+		// is not filled in right after the reload.
 		if err = r.resetFailoverQuorumObject(ctx, cluster); err != nil {
 			return reconcile.Result{}, err
 		}
@@ -326,7 +331,8 @@ func (r *InstanceReconciler) Reconcile(
 		}
 	}
 
-	if err = r.updateFailoverQuorumObject(ctx, cluster); err != nil {
+	waitingForFailoverQuorum, err := r.updateFailoverQuorumObject(ctx, cluster)
+	if err != nil {
 		return reconcile.Result{}, err
 	}
 
@@ -399,6 +405,15 @@ func (r *InstanceReconciler) Reconcile(
 	//    operator. Without another reconciliation loop we would have an incoherent
 	//    state of electable synchronous_names inside the configuration.
 	//    (this is only relevant if syncReplicaElectionConstraint is enabled)
+	//
+	// 3. The FailoverQuorum status is not published yet, because the standbys
+	//    are still catching up with the primary. This has the shortest delay
+	//    and, as every loop evaluates the other conditions again, it doesn't
+	//    hide them.
+	if waitingForFailoverQuorum {
+		return reconcile.Result{RequeueAfter: failoverQuorumRequeueDelay}, nil
+	}
+
 	if requeueOnMissingPermissions || r.shouldRequeueForMissingTopology(ctx, cluster) {
 		return reconcile.Result{RequeueAfter: 30 * time.Second}, nil
 	}
@@ -433,8 +448,10 @@ func (r *InstanceReconciler) restartPrimaryInplaceIfRequested(
 			return true, err
 		}
 
+		// The instance manager does not evaluate the spec: keep the generation
+		// the operator recorded, so a newer one is not reported as reconciled.
 		return true, clusterstatus.PatchWithOptimisticLock(
-			ctx,
+			clusterstatus.KeepReconciledGeneration(ctx, cluster),
 			r.client,
 			cluster,
 			clusterstatus.SetPhase(apiv1.PhaseHealthy, "Primary instance restarted in-place"),
@@ -1359,7 +1376,18 @@ func (r *InstanceReconciler) reconcilePrimary(ctx context.Context, cluster *apiv
 		cluster.Status.CurrentPrimary = r.instance.GetPodName()
 		cluster.Status.CurrentPrimaryTimestamp = pgTime.GetCurrentTimestamp()
 
-		if err := r.client.Status().Patch(ctx, cluster, client.MergeFrom(oldCluster)); err != nil {
+		// The resource version makes the patch fail if the Cluster changed since
+		// it was read, for example when the switchover was canceled while this
+		// instance promoted. The next reconciliation reads it again: a target
+		// reports itself, any other instance is shut down by reconcileOldPrimary.
+		if err := r.client.Status().Patch(
+			ctx, cluster, client.MergeFromWithOptions(oldCluster, client.MergeFromWithOptimisticLock{}),
+		); err != nil {
+			if apierrors.IsConflict(err) {
+				// Expected during a switchover: the Cluster changes meanwhile
+				contextLogger.Info("Conflict while setting myself as the current primary, retrying")
+				return reconcile.Result{RequeueAfter: time.Second}, nil
+			}
 			return reconcile.Result{}, err
 		}
 
@@ -1401,6 +1429,19 @@ func (r *InstanceReconciler) handlePromotion(ctx context.Context, cluster *apiv1
 		if err := waitWalReceiverDown(ctx); err != nil {
 			return err
 		}
+	}
+
+	// A switchover may have been canceled during the waits above. A promoted
+	// instance can only be shut down. A cancel after this check is caught by
+	// the patch in reconcilePrimary.
+	latestCluster, err := r.GetCluster(ctx)
+	if err != nil {
+		return fmt.Errorf("while reading the Cluster before promoting: %w", err)
+	}
+	if latestCluster.Status.TargetPrimary != r.instance.GetPodName() {
+		contextLogger.Info("I'm not the target primary anymore, not promoting my instance",
+			"targetPrimary", latestCluster.Status.TargetPrimary)
+		return controller.ErrNextLoop
 	}
 
 	contextLogger.Info("I'm the target primary, applying WALs and promoting my instance")

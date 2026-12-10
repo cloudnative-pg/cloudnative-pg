@@ -299,7 +299,12 @@ func isTargetPrimaryAvailable(cluster *apiv1.Cluster, resources *managedResource
 			})
 	}
 
-	if cluster.Status.ReadyInstances == 0 {
+	// With no ready instance the target cannot be promoted, and the current
+	// primary is the one that can start again. After a canceled switchover
+	// that instance is already the target, and the current primary is a
+	// marker: sending the target back to it would leave no instance to start.
+	if cluster.Status.ReadyInstances == 0 &&
+		cluster.Status.CurrentPrimary != apiv1.CanceledSwitchoverMarker {
 		return false
 	}
 
@@ -812,13 +817,13 @@ func (r *ClusterReconciler) RegisterPhase(ctx context.Context,
 	phase string,
 	reason string,
 ) error {
-	return status.PatchWithOptimisticLock(
-		ctx,
-		r.Client,
-		cluster,
-		status.SetPhase(phase, reason),
-		status.SetClusterReadyCondition,
-	)
+	txs := []status.Transaction{status.SetPhase(phase, reason)}
+	// A patch refreshed the cluster with a newer generation, so this loop did
+	// not evaluate all of it: skip Ready, the next loop sets it.
+	if phase != apiv1.PhaseHealthy || status.IsReconciledGeneration(ctx, cluster) {
+		txs = append(txs, status.SetClusterReadyCondition)
+	}
+	return status.PatchWithOptimisticLock(ctx, r.Client, cluster, txs...)
 }
 
 // updateClusterStatusThatRequiresInstancesState updates all the cluster status fields that require the instances status
@@ -856,6 +861,7 @@ func (r *ClusterReconciler) updateClusterStatusThatRequiresInstancesState(
 	// timeline. Always runs; containment is handled separately, see
 	// reconcileDivergedReplicaContainment.
 	r.evaluateReplicaDivergence(cluster, statuses)
+	updateNoPromotableInstanceCondition(cluster, statuses)
 
 	// we update the system ID field in the cluster status
 	switch detectedSystemID.Len() {

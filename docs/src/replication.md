@@ -192,7 +192,7 @@ With this configuration, CloudNativePG automatically sets the content of
 `synchronous_standby_names` as follows:
 
 ```console
-ANY 1 (cluster-example-2, cluster-example-3, cluster-example-1)
+ANY 1 (cluster-example-1, cluster-example-2, cluster-example-3)
 ```
 
 #### Migrating from Deprecated Synchronous Replication Implementation
@@ -384,6 +384,10 @@ The list is then truncated based on `maxStandbyNamesFromCluster` if this value
 is set, prioritizing healthy instances and ensuring `synchronous_standby_names`
 is populated.
 
+With the `any` method the order of the names has no meaning for PostgreSQL, so
+the selected names are then sorted by name: a standby that becomes unavailable,
+or available again, does not change their order.
+
 ##### Example
 
 Consider the following example:
@@ -397,7 +401,7 @@ spec:
   instances: 3
   postgresql:
     synchronous:
-      method: any
+      method: first
       number: 1
       dataDurability: required
 ```
@@ -405,19 +409,19 @@ spec:
 1. Initial state. The content of `synchronous_standby_names` is:
 
     ```
-    ANY 1 ("foo-2","foo-3","foo-1")
+    FIRST 1 ("foo-2","foo-3","foo-1")
     ```
 
 2. `foo-2` becomes unavailable. It gets pushed back in priority:
 
     ```
-    ANY 1 ("foo-3","foo-2","foo-1")
+    FIRST 1 ("foo-3","foo-2","foo-1")
     ```
 
 3. `foo-3` also becomes unavailable. The list contains no healthy standbys:
 
     ```
-    ANY 1 ("foo-2","foo-3","foo-1")
+    FIRST 1 ("foo-2","foo-3","foo-1")
     ```
 
     At this point no write operations will be allowed until at least one of the
@@ -425,6 +429,13 @@ spec:
 
 4. When the standbys are available again, `synchronous_standby_names` will
    be back to the initial state.
+
+With `method: any`, the content of `synchronous_standby_names` is the following
+in all the steps above, and write operations stop at the same point:
+
+```
+ANY 1 ("foo-1","foo-2","foo-3")
+```
 
 #### Preferred Data Durability
 
@@ -953,6 +964,26 @@ relevant WAL, ensuring that:
   received by the replicas of the publisher, and
 - logical replication clients can seamlessly reconnect to a promoted standby
   without missing data after failover.
+
+After a switchover or a failover, the former primary keeps the failover slots
+it created, which are not marked as `synced`. PostgreSQL's slot
+synchronization stops with an error when it finds one of them, so the slots
+on that replica stop advancing and retain WAL. For this reason, when
+`sync_replication_slots` is on, CloudNativePG drops, on the replicas, the
+logical replication slots that have `failover` enabled and are not `synced`,
+letting PostgreSQL recreate them from the primary. A slot in use is dropped
+once its client disconnects. A slot is dropped even if the primary has none
+with that name: nothing can consume it on a replica, and it would retain WAL.
+If this instance is promoted again, that slot is not there.
+
+PostgreSQL recreates each slot as a temporary one, and makes it persistent
+only when the slot on the primary has advanced far enough, which normally
+requires its client to consume changes from the new primary. A temporary slot
+does not survive a promotion: if the former primary is promoted again before
+then, that slot is lost.
+
+In a replica cluster the slots are left in place, as PostgreSQL synchronizes
+them only from a primary.
 
 For more details on logical replication slot synchronization, see the
 PostgreSQL documentation on [Logical Replication Failover](https://www.postgresql.org/docs/current/logical-replication-failover.html).

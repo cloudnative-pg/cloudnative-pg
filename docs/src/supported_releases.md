@@ -35,7 +35,7 @@ Subsequent patch releases on a minor release contain backward-compatible changes
 
 CloudNativePG produces new builds for each commit.
 
-Approximately every two months, we create a minor release that undergoes
+Approximately every three months, we create a minor release that undergoes
 several additional tests and a thorough release qualification process. We
 release patch versions for issues found in supported minor releases.
 
@@ -64,8 +64,6 @@ You can find available releases on the [releases page](https://github.com/cloudn
 You can find high-level more information for each minor and patch release in
 the [release notes](release_notes.md).
 
-Sure, here’s an improved version of the naming scheme section:
-
 ## Naming Scheme
 
 Our naming scheme follows [Semantic Versioning 2.0.0](https://semver.org/) and
@@ -86,11 +84,10 @@ Git tags for versions are prefixed with `v`.
 
 ## Support status of CloudNativePG releases
 
-<!-- TODO: Complete dates and versions below -->
 | Version         | Currently supported  | Release date | End of life     | Supported Kubernetes versions | Tested, but not supported | Supported Postgres versions |
 |-----------------|----------------------|--------------|-----------------|-------------------------------|---------------------------|-----------------------------|
-| 1.31.x          | No, preview (RC)     | ~ Dec 2026   | ~  Jun 2027     | 1.35, 1.36, 1.37              | 1.34, 1.33                | 15 - 19                     |
-| 1.30.x          | Yes                  | 29 Jun 2026  | ~  Mar 2027     | 1.34, 1.35, 1.36              | 1.37, 1.33, 1.32, 1.31    | 15 - 18                     |
+| 1.31.x          | Yes                  | 10 Dec 2026  | ~  Jun 2027     | 1.35, 1.36, 1.37              | 1.34, 1.33                | 15 - 19                     |
+| 1.30.x          | Yes                  | 29 Jun 2026  | 10 Mar 2027     | 1.34, 1.35, 1.36              | 1.37, 1.33, 1.32, 1.31    | 15 - 19                     |
 | main            | No, development only |              |                 |                               |                           | 15 - 19                     |
 
 The list of supported Kubernetes versions in the table depends on what
@@ -128,9 +125,9 @@ version of PostgreSQL, we might not be able to help you.
 
 | Version | Release date | End of life |
 |---------|--------------|-------------|
-| 1.31.0  | ~ Dec, 2026  | ~ Jun, 2027 |
 | 1.32.0  | ~ Mar, 2027  | ~ Sep, 2027 |
 | 1.33.0  | ~ Jun, 2027  | ~ Dec, 2027 |
+| 1.34.0  | ~ Sep, 2027  | ~ Mar, 2028 |
 
 :::warning
     CloudNativePG 1.31 is the last minor release that ships with native Barman
@@ -176,14 +173,14 @@ version of PostgreSQL, we might not be able to help you.
 
 ## What we mean by support
 
-Our support window is roughly five/six months for each release branch (latest
+Our support window is roughly six months for each release branch (latest
 minor release, plus 3 additional months), given that we produce a new final
-release every two/three months.
+release every three months.
 
-In the following diagram, `release-1.27` is an example of a release branch.
+In the following diagram, `release-1.31` is an example of a release branch.
 
-For example, if the latest release is `v1.27.0`, you can expect a supplementary
-3-month support period for the preceding release, `v1.26.x`.
+For example, if the latest release is `v1.31.0`, you can expect a supplementary
+3-month support period for the preceding release, `v1.30.x`.
 
 **Only the last patch release of each branch is supported.**
 
@@ -191,14 +188,14 @@ For example, if the latest release is `v1.27.0`, you can expect a supplementary
 ------+---------------------------------------------> main (trunk development)
        \             \
         \             \
-         \             \             v1.27.0
-          \             \            Aug 12, 2025                   ^
-           \             \----------+---------------> release-1.27  |
+         \             \             v1.31.0
+          \             \            Dec 10, 2026                   ^
+           \             \----------+---------------> release-1.31  |
             \                                                       | SUPPORTED
              \                                                      | RELEASES
-              \   v1.26.0                                           | = last minor
-               \  May 23, 2025                                      |   release +
-                +-------------------+---------------> release-1.26  |   3 months
+              \   v1.30.0                                           | = last minor
+               \  Jun 29, 2026                                      |   release +
+                +-------------------+---------------> release-1.30  |   3 months
                                                                     v
 ```
 

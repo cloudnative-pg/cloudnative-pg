@@ -238,7 +238,7 @@ each pod. Since version 1.29, the recommended approach is to leverage [image
 catalogs](image_catalog.md), which allow the operator to automatically resolve
 image references and directory paths based on the PostgreSQL version.
 Image volumes require the `extension_control_path` parameter (PostgreSQL 18+)
-and the `ImageVolume` feature (Kubernetes 1.35+, or 1.33+ with feature gate).
+and the `ImageVolume` feature (Kubernetes 1.35+).
 If these requirements are not met, extensions must be included directly in the
 operand image.
 Once available on the system, the [`Database` resource](declarative_database_management.md#managing-extensions-in-a-database)
@@ -836,12 +836,14 @@ promoting. When a primary steps down on a stale lease, the instance manager
 tries a fast shutdown first, which lets the remaining WAL reach the new primary
 whenever possible. See
 [Safe primary election](failover.md#safe-primary-election).
-The primary publishes its position on the lease, so that, during a switchover,
-the new primary promotes only once it has all the data of the previous one: if
-it is still catching up, for example from the WAL archive, it waits and then
-promotes as soon as it is ready. The reason is reported in an event on the
-`Cluster`, and a switchover in progress can be canceled with
-`kubectl cnpg promote --force`. See
+The primary publishes its position on the lease. When the previous primary
+leaves its final position, the new primary promotes only once it has all the
+data of the previous one: if it is still catching up, for example from the WAL
+archive, it waits and then promotes as soon as it is ready. Otherwise the check
+is skipped, see
+[When a switchover can lose data](failover.md#when-a-switchover-can-lose-data).
+The reason is reported in an event on the `Cluster`, and a switchover in
+progress can be canceled with `kubectl cnpg promote --force`. See
 [Promotion held back](failover.md#promotion-held-back).
 A replica that diverged from the timeline of the primary, for example after a
 replica that was not the most advanced one has been promoted, is detected,

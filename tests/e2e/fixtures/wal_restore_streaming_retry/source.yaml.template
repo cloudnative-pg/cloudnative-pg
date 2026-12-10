@@ -6,6 +6,10 @@ spec:
   instances: 1
 
   postgresql:
+    # Debug logging to see whether the standby ever connects
+    parameters:
+      log_replication_commands: "on"
+      log_connections: "on"
     pg_hba:
       - host replication streaming_retry all md5
 

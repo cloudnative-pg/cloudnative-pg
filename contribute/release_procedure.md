@@ -75,6 +75,20 @@ activities:
   [`docs/src/index.md`](../docs/src/index.md) page, and the OLM CSV file
   [`config/olm-manifests/bases/cloudnative-pg.clusterserviceversion.yaml`](config/olm-manifests/bases/cloudnative-pg.clusterserviceversion.yaml).
 
+- **Threat assessment:** in case of a new minor release (including its release
+  candidates), verify that the Gemara threat assessment is still accurate:
+  [`.github/threat-catalog.yaml`](../.github/threat-catalog.yaml) and
+  [`.github/capability-catalog.yaml`](../.github/capability-catalog.yaml).
+  Compare them with what changed since the previous minor release: new or
+  changed CRDs and admission webhooks, the RBAC of the operator
+  (`config/rbac/role.yaml`) and of the instance manager (`pkg/specs/roles.go`),
+  exposed ports, TLS and authentication defaults, logging and metrics
+  endpoints, and any removed or deprecated feature (for example, the native
+  Barman Cloud support). Run `make validate-gemara` and send the changes in a
+  PR against `main`, to be approved by the maintainers. For a patch release,
+  update the catalogs on the release branch only if one of the changes being
+  released alters what they state.
+
 - **Documentation on website:** Remember that after the release, you will
   need to update the documentation in the
   [website project](https://github.com/cloudnative-pg/cloudnative-pg.github.io)

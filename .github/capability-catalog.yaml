@@ -77,7 +77,8 @@ imports:
         remarks: |
           Log Publication: Database log publication via stdout in JSON format.
           No log is stored on volumes. Each component logs on a different channel
-          (e.g. audit logs are on a different channel).
+          (e.g. audit logs are on a different channel). Logs can optionally also
+          be exported over OTLP to an OpenTelemetry Collector.
       - reference-id: CCC.Core.CP11
         remarks: |
           Backup: PostgreSQL continuous online backup support through
@@ -175,6 +176,13 @@ capabilities:
       split-brain. Planned switchovers allow graceful primary transitions
       with minimal downtime. Failover quorum prevents promotion unless
       it is guaranteed that the promoted instance has all committed data.
+      A primary that cannot renew its lease and cannot reach a peer is
+      stopped by the primary isolation check (enabled by default, not for
+      single-instance clusters). A planned switchover to a replica that is
+      missing WAL is held back until the data arrives; failovers are not. A
+      replica that diverged from the primary's timeline fails its readiness
+      probe, so it leaves the read services, and the operator fences it so it
+      is not promoted.
 
   - id: CNPG.CP02
     title: Admission Webhooks
@@ -183,9 +191,11 @@ capabilities:
       Validating and mutating admission webhooks are deployed for core CRDs
       (Cluster, Backup, Database, Pooler, ScheduledBackup) with
       failurePolicy set to Fail. Webhooks cover create and update
-      operations only (not delete). Publication, Subscription,
+      operations only (not delete). Publication, Subscription, DatabaseRole,
       ImageCatalog, and ClusterImageCatalog CRDs do not have admission
       webhooks. Webhooks enforce configuration validity and set defaults.
+      They are advisory, not a security boundary: the `cnpg.io/validation`
+      annotation lets a Cluster writer disable them for that Cluster.
 
   - id: CNPG.CP03
     title: Connection Pooling
@@ -199,10 +209,10 @@ capabilities:
     title: Declarative Database Objects
     group: data-management
     description: |
-      The operator manages declarative databases, publications, and
-      subscriptions as dedicated CRDs, and managed roles within the
-      Cluster spec. These are reconciled continuously to match the
-      desired state.
+      The operator manages declarative databases, publications,
+      subscriptions, and database roles as dedicated CRDs, and managed
+      roles within the Cluster spec. These are reconciled continuously to
+      match the desired state.
 
   - id: CNPG.CP05
     title: Pod Security Hardening
@@ -246,4 +256,5 @@ capabilities:
     description: |
       The ScheduledBackup CRD provides cron-based backup scheduling,
       supporting object store backups via CNPG-I plugins or the
-      built-in barman-cloud integration, and volume snapshot backups.
+      deprecated built-in barman-cloud integration (removed in 1.32.0), and
+      volume snapshot backups.

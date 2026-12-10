@@ -195,7 +195,7 @@ func (pair KeyPair) createAndSignPairWithValidity(
 	}
 
 	// Generate a new private key
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -321,6 +321,9 @@ func (pair *KeyPair) RenewCertificate(
 	newCertificate.NotAfter = notAfter
 	newCertificate.SerialNumber = serialNumber
 	newCertificate.DNSNames = altDNSNames
+	// Clear the signature algorithm inherited from the old certificate, so
+	// that x509 derives it from the key signing now.
+	newCertificate.SignatureAlgorithm = x509.UnknownSignatureAlgorithm
 
 	if parentCertificate == nil {
 		parentCertificate = &newCertificate
@@ -374,6 +377,38 @@ func (pair *KeyPair) DoAltDNSNamesMatch(altDNSNames []string) (bool, error) {
 	sort.Strings(altDNSNames)
 
 	return slices.Equal(cert.DNSNames, altDNSNames), nil
+}
+
+// IsSignedBy checks if the certificate has been signed with the key of the
+// first certificate of the passed CA bundle, the one used to sign new
+// certificates.
+//
+// Only the first certificate is considered, as it is the one whose private key
+// is in the CA secret and that the operator uses to sign. A certificate issued
+// by another certificate of the bundle, which clients may still trust, is
+// reported as not signed by this CA, so that it is issued again.
+//
+// Only the signature is checked: the validity period and the usages are not.
+//
+// A signature that does not verify, including the one made with a different
+// key or curve, is not an error: it is reported as false. The same applies to
+// the errors returned by x509.Certificate.CheckSignature, such as an
+// unsupported or mismatching algorithm, as they can't be told apart from a
+// mismatch without relying on the text of the error. The error is returned
+// only when one of the certificates can't be parsed.
+func (pair *KeyPair) IsSignedBy(caPair *KeyPair) (bool, error) {
+	cert, err := pair.ParseCertificate()
+	if err != nil {
+		return false, err
+	}
+
+	caCert, err := caPair.ParseCertificate()
+	if err != nil {
+		return false, err
+	}
+
+	err = caCert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature)
+	return err == nil, nil
 }
 
 // CreateDerivedCA create a new CA derived from the certificate in the
@@ -462,7 +497,7 @@ func createCAWithValidity(
 	if err != nil {
 		return nil, err
 	}
-	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	rootKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}

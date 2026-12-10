@@ -107,6 +107,12 @@ const (
 	// PendingFailoverMarker is used as target primary to signal that a failover is required
 	PendingFailoverMarker = "pending"
 
+	// CanceledSwitchoverMarker is used as current primary when a switchover
+	// is canceled. It names no instance, so the current and the target primary
+	// still differ and the old primary, which is the target again, knows it
+	// must act
+	CanceledSwitchoverMarker = "cancel"
+
 	// PGBouncerPoolerUserName is the name of the role to be used for
 	PGBouncerPoolerUserName = "cnpg_pooler_pgbouncer"
 
@@ -380,9 +386,9 @@ type ClusterSpec struct {
 
 	// The time in seconds that controls the window of time reserved for the smart shutdown of Postgres to complete.
 	// Make sure you reserve enough time for the operator to request a fast shutdown of Postgres
-	// (that is: `stopDelay` - `smartShutdownTimeout`). Default is 0 seconds, which
+	// (that is: `stopDelay` - `smartShutdownTimeout`). The default is 0 seconds, which
 	// skips the smart shutdown and requests a fast shutdown right away.
-	// +kubebuilder:default:=0
+	// Before version 1.31, the default was 180 seconds.
 	// +optional
 	SmartShutdownTimeout *int32 `json:"smartShutdownTimeout,omitempty"`
 
@@ -1281,6 +1287,11 @@ const (
 	// instance is reported in ClusterStatus.DivergedInstances, and True
 	// otherwise.
 	ConditionReplicasHealthy ClusterConditionType = "ReplicasHealthy"
+
+	// ConditionNoPromotableInstance is True while every active instance is
+	// in ClusterStatus.DivergedInstances: a diverged instance is never
+	// promoted, so no instance can replace the primary.
+	ConditionNoPromotableInstance ClusterConditionType = "NoPromotableInstance"
 )
 
 // ConditionStatus defines conditions of resources
@@ -1360,6 +1371,10 @@ const (
 	// ConditionReplicasHealthy=False when at least one instance is reported
 	// in ClusterStatus.DivergedInstances.
 	ConditionReasonReplicasDiverged ConditionReason = "ReplicasDiverged"
+
+	// ConditionReasonOnlyDivergedInstances is the reason set on
+	// ConditionNoPromotableInstance=True.
+	ConditionReasonOnlyDivergedInstances ConditionReason = "OnlyDivergedInstances"
 )
 
 // EmbeddedObjectMetadata contains metadata to be inherited by all resources related to a Cluster
@@ -1576,6 +1591,9 @@ const (
 	// DefaultPgCtlTimeoutForPromotion is the default for the pg_ctl timeout when a promotion is performed.
 	// It is greater than one year in seconds, big enough to simulate an infinite timeout
 	DefaultPgCtlTimeoutForPromotion = 40000000
+
+	// DefaultSmartShutdownTimeout is the default time reserved for the smart shutdown of Postgres to complete.
+	DefaultSmartShutdownTimeout = 0
 
 	// DefaultMaxSwitchoverDelay is the default for the pg_ctl timeout in seconds when a primary PostgreSQL instance
 	// is gracefully shutdown during a switchover.

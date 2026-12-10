@@ -466,7 +466,17 @@ func runSubCommand( //nolint: gocyclo,gocognit
 	}
 
 	contextLogger.Info("starting controller-runtime manager")
-	if err := mgr.Start(onlineUpgradeCtx); err != nil {
+	err = mgr.Start(onlineUpgradeCtx)
+
+	// Release the primary lease as soon as the manager stops, also on error, so
+	// that nothing avoidable, like the WAL space probe below, delays the final
+	// position. The deferred Release retries if this one failed and covers the
+	// early returns.
+	if releaseErr := leaseRunnable.Release(context.Background()); releaseErr != nil {
+		contextLogger.Error(releaseErr, "failed to release primary lease")
+	}
+
+	if err != nil {
 		contextLogger.Error(err, "unable to run controller-runtime manager")
 		if errors.Is(err, postgres.ErrNoFreeWALSpace) {
 			return makeUnretryableError(postgres.ErrNoFreeWALSpace)

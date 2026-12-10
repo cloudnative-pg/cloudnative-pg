@@ -1,3 +1,4 @@
+ABI
 AES
 API's
 APIGroup
@@ -217,6 +218,7 @@ Francesco
 GC
 GCE
 GCS
+GEOS
 GHSA
 GID
 GIS
@@ -316,6 +318,7 @@ ManagedRoles
 ManagedRolesStatus
 ManagedService
 ManagedServices
+ManasBhole
 MaxItems
 MaxLength
 MetricDescription
@@ -333,6 +336,7 @@ MonolithSnapshotType
 MultiNamespace
 NFS
 NGINX
+NIST
 NOBYPASSRLS
 NOCREATEDB
 NOCREATEROLE
@@ -1232,6 +1236,7 @@ maxSyncReplicas
 maximumLag
 maxlengdell
 maxwait
+mbiagetti
 mcache
 md
 mediatype
@@ -1609,6 +1614,7 @@ snapshotownerreference
 snapshotted
 snapshotting
 snapshottype
+soname
 sourceNamespace
 specDescriptors
 sql
@@ -1651,6 +1657,7 @@ strflocaltime
 subcommand
 subcommands
 subdirectory
+subprocesses
 subresource
 subresources
 subscriptionReclaimPolicy
@@ -1764,6 +1771,7 @@ validatingwebhookconfigurations
 validator
 valueFrom
 verifier
+verifiers
 virtualized
 virtualxid
 volumeMode
