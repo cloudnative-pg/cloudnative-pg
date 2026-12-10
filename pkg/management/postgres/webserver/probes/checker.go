@@ -144,7 +144,7 @@ func getProbeRunnerFromCluster(probeType probeType, cluster apiv1.Cluster) runne
 	case probe.Type == apiv1.ProbeStrategyStreaming:
 		result := pgStreamingChecker{}
 		if probe.MaximumLag != nil {
-			result.maximumLag = ptr.To(probe.MaximumLag.AsDec().UnscaledBig().Uint64())
+			result.maximumLag = ptr.To(uint64(max(probe.MaximumLag.Value(), 0)))
 		}
 		return result
 	}
