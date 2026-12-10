@@ -2895,6 +2895,7 @@ func (v *ClusterCustomValidator) getAdmissionWarnings(r *apiv1.Cluster) admissio
 	list = append(list, getSynchronousReplicationWarnings(r)...)
 	list = append(list, getLegacySynchronousReplicationWarnings(r)...)
 	list = append(list, getPrimaryIsolationTimingWarnings(r)...)
+	list = append(list, getLivenessProbeGracePeriodWarnings(r)...)
 	list = append(list, getSkipEmptyWalArchiveCheckWarnings(r)...)
 	list = append(list, getFailoverQuorumWildcardWarnings(r)...)
 	return append(list, getFailureDomainTopologyWarnings(r)...)
@@ -3492,6 +3493,30 @@ func getPrimaryIsolationTimingWarnings(r *apiv1.Cluster) admission.Warnings {
 			"isolationCheck.requestTimeout) to request its shutdown, which is not less than the %s lease duration. "+
 			"Increase .spec.primaryLease.leaseDurationSeconds or reduce the other timings.",
 			stepDownBound, leaseDuration),
+	}
+}
+
+// getLivenessProbeGracePeriodWarnings warns when the kubelet may kill a stuck
+// primary only after a replica is promoted. With the default probe settings,
+// the termination grace period of the liveness probe must be at most the lease
+// duration minus specs.LivenessProbeTerminationGraceMargin. The check uses the
+// value set in .spec.probes.liveness.terminationGracePeriodSeconds or, if it is
+// not set, the default derived from the lease, which is too long for a lease
+// shorter than 7 seconds.
+func getLivenessProbeGracePeriodWarnings(r *apiv1.Cluster) admission.Warnings {
+	gracePeriod := time.Duration(specs.GetLivenessProbeTerminationGracePeriod(r)) * time.Second
+	leaseDuration := r.GetPrimaryLeaseDuration()
+	margin := specs.LivenessProbeTerminationGraceMargin * time.Second
+	if gracePeriod <= leaseDuration-margin {
+		return nil
+	}
+
+	return admission.Warnings{
+		fmt.Sprintf("A stuck primary may keep running after a replica is promoted: "+
+			"the liveness probe termination grace period (%s) is longer than the %s lease duration "+
+			"minus %s. Increase .spec.primaryLease.leaseDurationSeconds or set a lower "+
+			".spec.probes.liveness.terminationGracePeriodSeconds.",
+			gracePeriod, leaseDuration, margin),
 	}
 }
 

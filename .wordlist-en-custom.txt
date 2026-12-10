@@ -1,5 +1,6 @@
 ABI
 AES
+allowPublicConnectToPostgres
 API's
 APIGroup
 APIs
@@ -250,6 +251,7 @@ Homebrew
 HoniSanders
 Huß
 IAM
+immediateShutdownTimeout
 INPLACE
 IOPS
 IPs
@@ -490,6 +492,7 @@ QuickStart
 RBAC
 RCE
 README
+resourcesUpdateStrategy
 RHSA
 RLS
 RPO
@@ -1771,6 +1774,7 @@ validatingwebhookconfigurations
 validator
 valueFrom
 verifier
+verifiers
 virtualized
 virtualxid
 volumeMode

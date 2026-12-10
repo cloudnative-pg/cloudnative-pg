@@ -14,12 +14,12 @@ title: Installation and upgrades
 The operator can be installed like any other resource in Kubernetes,
 through a YAML manifest applied via `kubectl`.
 
-You can install the [latest operator manifest](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.31.0-rc2.yaml)
+You can install the [latest operator manifest](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.31/releases/cnpg-1.31.0.yaml)
 for this minor release as follows:
 
 ```sh
 kubectl apply --server-side -f \
-  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.31.0-rc2.yaml
+  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.31/releases/cnpg-1.31.0.yaml
 ```
 
 You can verify that with:
@@ -282,17 +282,17 @@ out all the clusters at the same time.
 #### Default termination grace period of the liveness probe
 
 Starting from version 1.31.0, the liveness probe of the `postgres` container
-sets `terminationGracePeriodSeconds` to 5 seconds by default, the difference
-between the default `leaseDurationSeconds` and `renewDeadlineSeconds` of the
-primary lease. Previously the kubelet used the pod-level grace period
+sets `terminationGracePeriodSeconds` by default to a third of the
+`leaseDurationSeconds` of the primary lease (5 seconds with the default lease
+of 15 seconds). Previously the kubelet used the pod-level grace period
 (`.spec.stopDelay`, 1800 seconds by default) when it killed a container whose
 liveness probe failed. An instance manager that could no longer receive signals
 could keep the container running for that long while a replica was promoted.
 
 Clusters that already set
-`.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. If you
-change `.spec.primaryLease`, review the value as described in
-[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe).
+`.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. See
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
+for details.
 
 #### The `ServiceAccount` token is no longer mounted automatically
 
@@ -573,14 +573,13 @@ kubectl delete secret -n <namespace> \
   <cluster-name>-pooler
 ```
 
-Omit `<cluster-name>-pooler` if the cluster has no `Pooler`. If the pooler
-secret is left in place, it keeps a certificate signed by the previous CA, and
-PostgreSQL rejects the connections of the pooler.
+Omit `<cluster-name>-pooler` if the cluster has no `Pooler`.
 
-The order matters. The operator does not sign a valid certificate again when
-its CA changes, so a certificate deleted before the CA is issued again under
-the old CA. Expect a short window of connection errors while the instances
-load the new secrets. The instances are not restarted.
+The operator issues the certificates again when the CA that signed them is no
+longer the one in the CA secret, so the order in which the secrets are deleted
+does not matter: a certificate left in place is signed again by the new CA on
+the next reconciliation. Expect a short window of connection errors while the
+instances load the new secrets. The instances are not restarted.
 
 See ["Certificates"](certificates.md) for how to check the key algorithm in use.
 

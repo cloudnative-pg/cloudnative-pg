@@ -22,6 +22,7 @@ package controller
 import (
 	"database/sql"
 	"fmt"
+	"regexp"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	corev1 "k8s.io/api/core/v1"
@@ -193,12 +194,31 @@ var _ = Describe("reconcileSuperuserPassword", func() {
 		enabled := true
 		cluster.Spec.EnableSuperuserAccess = &enabled
 
-		dbMock.ExpectBegin()
-		dbMock.ExpectExec("SET LOCAL log_statement").WillReturnResult(sqlmock.NewResult(0, 0))
-		dbMock.ExpectExec("SET LOCAL log_min_error_statement").WillReturnResult(sqlmock.NewResult(0, 0))
+		expectSuppressedLogging(dbMock)
 		dbMock.ExpectExec("ALTER ROLE").WillReturnResult(sqlmock.NewResult(0, 1))
 		dbMock.ExpectCommit()
+		dbMock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 
 		Expect(reconciler.reconcileSuperuserPassword(ctx, cluster, db)).To(Succeed())
 	})
 })
+
+// expectSuppressedLogging expects the statements that ExecWithSuppressedLogging
+// runs before the statement it protects
+func expectSuppressedLogging(mock sqlmock.Sqlmock) {
+	mock.ExpectExec("SET log_transaction_sample_rate = 0").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectBegin()
+	for _, setting := range []string{
+		"SET LOCAL log_statement = 'none'",
+		"SET LOCAL log_min_error_statement = 'PANIC'",
+		"SET LOCAL log_min_duration_statement = -1",
+		"SET LOCAL log_min_duration_sample = -1",
+		"SET LOCAL debug_print_parse = off",
+		"SET LOCAL debug_print_rewritten = off",
+		// This suite matches statements as regular expressions
+		regexp.QuoteMeta("SELECT pg_catalog.set_config('debug_print_raw_parse', 'off', true) " +
+			"FROM pg_catalog.pg_settings WHERE name = 'debug_print_raw_parse'"),
+	} {
+		mock.ExpectExec(setting).WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+}

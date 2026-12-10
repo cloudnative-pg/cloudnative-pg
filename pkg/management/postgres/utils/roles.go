@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/jackc/pgx/v5"
 	"github.com/lib/pq"
 )
@@ -60,20 +61,49 @@ func DisableSuperuserPassword(db *sql.DB) error {
 }
 
 // ExecWithSuppressedLogging executes a SQL statement within a transaction that
-// suppresses PostgreSQL statement logging, preventing passwords from appearing
-// in server logs.
+// suppresses PostgreSQL statement, error statement, duration, sampled statement
+// and parse tree logging, preventing passwords from appearing in server logs.
 func ExecWithSuppressedLogging(ctx context.Context, db *sql.DB, statement string) error {
-	tx, err := db.BeginTx(ctx, nil)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		// database/sql can reuse the connection, and settings made with SET
+		// survive until it closes, so undo the SET below
+		if _, resetErr := conn.ExecContext(ctx, "RESET log_transaction_sample_rate"); resetErr != nil {
+			log.FromContext(ctx).Error(resetErr, "while resetting log_transaction_sample_rate")
+		}
+		_ = conn.Close()
+	}()
+
+	// Transaction sampling is decided when the transaction starts, so a
+	// SET LOCAL inside it would come too late
+	if _, err = conn.ExecContext(ctx, "SET log_transaction_sample_rate = 0"); err != nil {
+		return err
+	}
+
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err = tx.ExecContext(ctx, "SET LOCAL log_statement = 'none'"); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, "SET LOCAL log_min_error_statement = 'PANIC'"); err != nil {
-		return err
+	for _, setting := range []string{
+		"SET LOCAL log_statement = 'none'",
+		"SET LOCAL log_min_error_statement = 'PANIC'",
+		"SET LOCAL log_min_duration_statement = -1",
+		"SET LOCAL log_min_duration_sample = -1",
+		"SET LOCAL debug_print_parse = off",
+		"SET LOCAL debug_print_rewritten = off",
+		// debug_print_raw_parse exists only from PostgreSQL 19, and SET LOCAL
+		// on an unknown setting fails. set_config runs only if the setting exists
+		"SELECT pg_catalog.set_config('debug_print_raw_parse', 'off', true) " +
+			"FROM pg_catalog.pg_settings WHERE name = 'debug_print_raw_parse'",
+	} {
+		if _, err = tx.ExecContext(ctx, setting); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.ExecContext(ctx, statement); err != nil {
 		return err

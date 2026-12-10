@@ -187,12 +187,13 @@ parameters:
 failureThreshold: FAILURE_THRESHOLD
 periodSeconds: 10
 successThreshold: 1
-terminationGracePeriodSeconds: 5
+terminationGracePeriodSeconds: TERMINATION_GRACE_PERIOD
 timeoutSeconds: 5
 ```
 
 The `failureThreshold` value is automatically calculated by dividing
-`livenessProbeTimeout` by `periodSeconds`.
+`livenessProbeTimeout` by `periodSeconds`. The `terminationGracePeriodSeconds`
+value is a third of `leaseDurationSeconds`, which is 5 with the default lease.
 
 The grace period starts only once the probe is declared failed, that is after
 `failureThreshold` consecutive failures: the kubelet then waits for
@@ -244,9 +245,9 @@ then the instance manager can neither renew the
 [isolation check](#primary-isolation).
 
 CloudNativePG sets the `terminationGracePeriodSeconds` of the liveness probe to
-`5` seconds by default, which is the difference between the default
-`leaseDurationSeconds` (15) and `renewDeadlineSeconds` (10) of the
-[primary lease](failover.md#tuning-the-primary-lease). Without it, the kubelet
+a third of the `leaseDurationSeconds` of the
+[primary lease](failover.md#tuning-the-primary-lease), and at least 1 second.
+That is `5` seconds with the default lease of 15 seconds. Without it, the kubelet
 would use the grace period of the Pod, `.spec.stopDelay`, which is 1800 seconds
 by default, and the container would keep running for about 30 minutes after
 the liveness probe failure.
@@ -288,40 +289,40 @@ manager stops receiving signals.
 
 With the default probe settings, keep the termination grace period at most
 `leaseDurationSeconds` minus 5 seconds. The 5 seconds cover the difference in
-timing between the readiness and the liveness probes. A good starting point is
-one third of `leaseDurationSeconds`:
+timing between the readiness and the liveness probes. For a
+`leaseDurationSeconds` of 7 or more, the default, one third of
+`leaseDurationSeconds`, stays within this maximum. The admission webhook warns
+when the termination grace period, the default or the value you set, is above
+it:
 
-| `leaseDurationSeconds` | Starting point | Maximum |
-| ---------------------- | -------------- | ------- |
-| 10                     | 3              | 5       |
-| 15 (default)           | 5 (default)    | 10      |
-| 30                     | 10             | 25      |
-| 60                     | 20             | 55      |
+| `leaseDurationSeconds` | Default | Maximum |
+| ---------------------- | ------- | ------- |
+| 10                     | 3       | 5       |
+| 15 (default)           | 5       | 10      |
+| 30                     | 10      | 25      |
+| 60                     | 20      | 55      |
 
-For example, with a lease of 30 seconds:
-
-```yaml
-spec:
-  primaryLease:
-    leaseDurationSeconds: 30
-    renewDeadlineSeconds: 20
-  probes:
-    liveness:
-      terminationGracePeriodSeconds: 10
-```
-
-:::warning
-The default of 5 seconds does not follow `.spec.primaryLease`. If you set
-`leaseDurationSeconds` to less than 10, set the termination grace period
-explicitly as well.
-:::
+Changing `leaseDurationSeconds` rolls out the instances when it changes the
+default (a third of the lease, rounded down), unless you set the termination
+grace period yourself. The primary follows `primaryUpdateStrategy`; with
+`supervised`, the cluster waits for a manual switchover.
 
 :::note
 The maximum assumes that the liveness probe decides at about the same time as
 the readiness probe, which is true with the default settings (a period of 10
 seconds, and three failures for both probes). If you make the liveness probe
 slower than the readiness probe, for example by raising
-`livenessProbeTimeout`, subtract the difference from the maximum.
+`livenessProbeTimeout`, subtract the difference from the maximum. The same
+applies if you make the readiness probe faster than the liveness probe, for
+example by lowering its `failureThreshold`: the failover then starts earlier
+and the maximum shrinks by the difference. The admission webhook does not take
+the probe settings into account.
+:::
+
+:::warning
+The termination grace period gives no guarantee when you promote a replica
+yourself, for example with a switchover. See
+[Promoting while the instance manager of the primary is stuck](failover.md#promoting-while-the-instance-manager-of-the-primary-is-stuck).
 :::
 
 ### Primary Isolation
@@ -548,8 +549,8 @@ PostgreSQL is restarted without deleting the Pod.
 :::note
 `.spec.stopDelay` is the grace period of the Pod. A container that the kubelet
 kills because the liveness probe failed uses the
-`terminationGracePeriodSeconds` of the liveness probe instead, 5 seconds by
-default. See
+`terminationGracePeriodSeconds` of the liveness probe instead, a third of
+`leaseDurationSeconds` (5 seconds by default). See
 [Termination grace period of the liveness probe](#termination-grace-period-of-the-liveness-probe).
 :::
 

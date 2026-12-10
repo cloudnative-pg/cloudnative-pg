@@ -460,11 +460,10 @@ var _ = Describe("DatabaseRole reconcileRole VALID UNTIL", func() {
 			"rolcanlogin", "rolreplication", "rolconnlimit", "rolpassword",
 			"rolvaliduntil", "rolbypassrls", "comment", "xmin", "inroles",
 		}))
-		dbMock.ExpectBegin()
-		dbMock.ExpectExec("").WillReturnResult(sqlmock.NewResult(0, 0))
-		dbMock.ExpectExec("").WillReturnResult(sqlmock.NewResult(0, 0))
+		expectSuppressedLogging(dbMock)
 		dbMock.ExpectExec("").WillReturnResult(sqlmock.NewResult(0, 1))
 		dbMock.ExpectCommit()
+		dbMock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 
 		expiration := time.Now().Add(1008 * time.Hour).UTC().Truncate(time.Second)
 		role := newTestDatabaseRole()
