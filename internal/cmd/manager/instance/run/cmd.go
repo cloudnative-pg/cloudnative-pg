@@ -286,6 +286,8 @@ func runSubCommand( //nolint: gocyclo,gocognit
 		webhookv1.NewClusterAdmissionGuard(),
 		mgr.GetEventRecorderFor("instance-manager"), //nolint:staticcheck
 	)
+	// The checks before a fence is lifted must not use a stale cache
+	reconciler.SetAPIReader(mgr.GetAPIReader())
 	err = ctrl.NewControllerManagedBy(mgr).
 		For(&apiv1.Cluster{}).
 		Named("instance-cluster").
