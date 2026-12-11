@@ -34,6 +34,21 @@ import (
 	postgresutils "github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/utils"
 )
 
+// managedMembershipsQuery aggregates, per member, the roles it belongs to
+// through a membership the operator could have created: a plain GRANT issued
+// by the bootstrap superuser (oid 10), hence without ADMIN OPTION.
+//
+// PostgreSQL 16 and later also record, when a role with CREATEROLE creates a
+// role, an ADMIN OPTION grant by the bootstrap superuser, and the creator can
+// then grant memberships with itself as grantor. Those are not the operator's
+// to revoke, and revoking the first fails when the second exists.
+const managedMembershipsQuery = `
+			SELECT pg_catalog.array_agg(pg_catalog.pg_get_userbyid(roleid)) as inroles, member
+			FROM pg_catalog.pg_auth_members
+			WHERE grantor = 10 AND NOT admin_option
+			GROUP BY member
+		`
+
 // List the available roles excluding all the roles that start with `pg_`
 func List(ctx context.Context, db *sql.DB) ([]DatabaseRole, error) {
 	logger := log.FromContext(ctx).WithName("roles_reconciler")
@@ -48,10 +63,7 @@ func List(ctx context.Context, db *sql.DB) ([]DatabaseRole, error) {
 				pg_catalog.shobj_description(auth.oid, 'pg_authid') as comment, auth.xmin,
 				mem.inroles
 		FROM pg_catalog.pg_authid as auth
-		LEFT JOIN (
-			SELECT pg_catalog.array_agg(pg_catalog.pg_get_userbyid(roleid)) as inroles, member
-			FROM pg_catalog.pg_auth_members GROUP BY member
-		) mem ON member = oid
+		LEFT JOIN (`+managedMembershipsQuery+`) mem ON member = oid
 		WHERE rolname not like 'pg\_%'`)
 	if err != nil {
 		return nil, wrapErr(err)
@@ -296,7 +308,8 @@ func UpdateMembership(
 	return tx.Commit()
 }
 
-// GetParentRoles get the in roles of this role
+// GetParentRoles get the in roles of this role, limited to the memberships
+// that the operator manages (see managedMembershipsQuery)
 func GetParentRoles(ctx context.Context, db *sql.DB, role DatabaseRole) ([]string, error) {
 	contextLog := log.FromContext(ctx).WithName("roles_reconciler")
 	contextLog.Trace("Invoked", "role", role)
@@ -305,10 +318,7 @@ func GetParentRoles(ctx context.Context, db *sql.DB, role DatabaseRole) ([]strin
 	}
 	query := `SELECT mem.inroles 
 		FROM pg_catalog.pg_authid as auth
-		LEFT JOIN (
-			SELECT pg_catalog.array_agg(pg_catalog.pg_get_userbyid(roleid)) as inroles, member
-			FROM pg_catalog.pg_auth_members GROUP BY member
-		) mem ON member = oid
+		LEFT JOIN (` + managedMembershipsQuery + `) mem ON member = oid
 		WHERE rolname = $1`
 	contextLog.Debug("get parent role", "query", query)
 	var parentRoles pq.StringArray
