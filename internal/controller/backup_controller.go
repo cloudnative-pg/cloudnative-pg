@@ -902,7 +902,7 @@ func (r *BackupReconciler) getBackupTargetPod(ctx context.Context, //nolint: goc
 		return true
 	}
 
-	// Step 1: Elect the target pod based on backup target policy
+	// Elect the target pod based on backup target policy
 	var targetPod *corev1.Pod
 	pods, err := GetManagedInstances(ctx, cluster, r.Client)
 	if err != nil {
@@ -917,36 +917,63 @@ func (r *BackupReconciler) getBackupTargetPod(ctx context.Context, //nolint: goc
 		backupTarget = backup.Spec.Target
 	}
 
-	// Find eligible pod based on target policy
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		if !utils.IsPodReady(*pod) {
-			contextLogger.Debug("Instance not ready, discarded as target for backup",
-				"pod", pod.Name)
-			continue
+	switch backupTarget {
+	case apiv1.BackupTargetStandby, "":
+		// Elect the most up-to-date standby. GetStatusFromInstances returns
+		// the instances sorted by replication progress (received LSN, then
+		// replayed LSN, then name), so the first eligible standby in the list
+		// is the most advanced one. A standby that is running but no longer
+		// replicating (for example one that diverged from the new primary
+		// after a failover) sorts after every standby that received more WAL,
+		// instead of being chosen just because its name sorts first.
+		statusList := r.instanceStatusClient.GetStatusFromInstances(ctx, pods)
+		for i := range statusList.Items {
+			item := &statusList.Items[i]
+			if item.Error != nil || item.Pod == nil {
+				continue
+			}
+
+			if item.Pod.Name == cluster.Status.TargetPrimary {
+				continue
+			}
+
+			if !item.IsPodReady {
+				contextLogger.Debug("Instance not ready, discarded as target for backup",
+					"pod", item.Pod.Name)
+				continue
+			}
+
+			if !podHasLatestMajorImage(item.Pod) {
+				continue
+			}
+
+			contextLogger.Debug("Standby Instance is elected as backup target",
+				"instance", item.Pod.Name,
+				"receivedLSN", item.ReceivedLsn,
+				"replayLSN", item.ReplayLsn)
+			return item, nil
 		}
 
-		if !podHasLatestMajorImage(pod) {
-			continue
-		}
+	case apiv1.BackupTargetPrimary:
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if pod.Name != cluster.Status.TargetPrimary {
+				continue
+			}
 
-		// Check if this pod matches the backup target policy
-		isPrimary := pod.Name == cluster.Status.TargetPrimary
-		switch backupTarget {
-		case apiv1.BackupTargetPrimary:
-			if isPrimary {
-				contextLogger.Debug("Primary Instance is elected as backup target",
-					"instance", pod.Name)
-				targetPod = pod
+			if !utils.IsPodReady(*pod) {
+				contextLogger.Debug("Instance not ready, discarded as target for backup",
+					"pod", pod.Name)
+				break
 			}
-		case apiv1.BackupTargetStandby, "":
-			if !isPrimary {
-				contextLogger.Debug("Standby Instance is elected as backup target",
-					"instance", pod.Name)
-				targetPod = pod
+
+			if !podHasLatestMajorImage(pod) {
+				break
 			}
-		}
-		if targetPod != nil {
+
+			contextLogger.Debug("Primary Instance is elected as backup target",
+				"instance", pod.Name)
+			targetPod = pod
 			break
 		}
 	}
