@@ -144,6 +144,10 @@ var (
 	// ErrNoFreeWALSpace is returned when there isn't enough disk space
 	// available to store at least two WAL files.
 	ErrNoFreeWALSpace = errors.New("no free disk space for WALs")
+
+	// ErrExitAfterLiftingFence is returned when the fence was lifted on a former
+	// primary, and the instance manager has to exit instead of starting PostgreSQL
+	ErrExitAfterLiftingFence = errors.New("the fence was lifted on a former primary, the instance manager has to exit")
 )
 
 // Instance represent a PostgreSQL instance to be executed
@@ -1565,9 +1569,14 @@ func PgIsReady() error {
 }
 
 func (instance *Instance) buildPgControldataCommand() *exec.Cmd {
-	pgControlDataCmd := exec.Command(pgControlDataName)
+	return instance.buildPgControldataCommandContext(context.Background())
+}
+
+func (instance *Instance) buildPgControldataCommandContext(ctx context.Context) *exec.Cmd {
+	pgControlDataCmd := exec.CommandContext(ctx, pgControlDataName)
 	pgControlDataCmd.Env = os.Environ()
-	pgControlDataCmd.Env = append(pgControlDataCmd.Env, "PGDATA="+instance.PgData)
+	// The callers parse the output by its English keys
+	pgControlDataCmd.Env = append(pgControlDataCmd.Env, "PGDATA="+instance.PgData, "LC_ALL=C")
 
 	return pgControlDataCmd
 }
@@ -1722,7 +1731,7 @@ func (instance *Instance) RequestAndWaitFencingOff(ctx context.Context, timeout 
 
 		defer instance.SetMightBeUnavailable(false)
 		now := time.Now()
-		instance.requestFencingOff()
+		instance.requestFencingOff(ctxWithTimeout)
 		err := instance.waitForInstanceRestarted(ctxWithTimeout, now)
 		if err != nil {
 			return fmt.Errorf("while waiting for instance restart: %w", err)
@@ -1743,8 +1752,12 @@ func (instance *Instance) RequestAndWaitFencingOff(ctx context.Context, timeout 
 }
 
 // requestFencingOff request the lifecycle manager to remove the fencing and restart postgres if needed
-func (instance *Instance) requestFencingOff() {
-	instance.instanceCommandChan <- fenceOff
+func (instance *Instance) requestFencingOff(ctx context.Context) {
+	// The lifecycle can exit after an earlier request without receiving this one
+	select {
+	case instance.instanceCommandChan <- fenceOff:
+	case <-ctx.Done():
+	}
 }
 
 // waitForInstanceRestarted waits until the instance reports being started
@@ -1818,6 +1831,20 @@ func (instance *Instance) HandleInstanceCommandRequests(
 	if instance.IsFenced() {
 		switch req {
 		case fenceOff:
+			if instance.mustExitAfterLiftingFence(ctx) {
+				// Starting PostgreSQL would make this former primary a primary while
+				// another instance is the target, writing WAL that the target does not
+				// have. The next instance manager goes through the startup checks,
+				// which wait for the switchover or failover and then demote it.
+				contextLogger.Info("Fence lifting request received on a former primary, " +
+					"exiting instead of starting PostgreSQL")
+				return false, ErrExitAfterLiftingFence
+			}
+			// The instance manager is stopping: keep the fence and leave the
+			// shutdown to the lifecycle, without starting PostgreSQL
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
 			contextLogger.Info("Fence lifting request received, will proceed with restarting the instance if needed")
 			instance.SetFencing(false)
 			return true, nil
@@ -1894,4 +1921,80 @@ func (instance *Instance) tryCheckpointBeforeShutdown(ctx context.Context, mode 
 	}
 
 	contextLogger.Info("Checkpoint completed successfully")
+}
+
+// pgControldataTimeout bounds the checks made after lifting the fence
+var pgControldataTimeout = 10 * time.Second
+
+// mustExitAfterLiftingFence is true when the fence is lifted on a former
+// primary that another instance, or a pending failover, replaces. It requires
+// a cleanly shut down primary PGDATA and no running postmaster. In any other
+// case, including when something cannot be read, PostgreSQL starts again as
+// before: a primary that was not cleanly shut down runs crash recovery, and
+// the promotion gate checks the position it publishes when it is demoted.
+func (instance *Instance) mustExitAfterLiftingFence(ctx context.Context) bool {
+	// This runs in the loop that receives the lifecycle commands and signals: a
+	// hung volume must not block it, so the checks run aside with a deadline.
+	// Canceling the context also stops pg_controldata. A hung os.Stat or
+	// os.ReadDir keeps its goroutine until the call returns.
+	checkCtx, cancel := context.WithTimeout(ctx, pgControldataTimeout)
+	defer cancel()
+	result := make(chan bool, 1)
+	go func() { result <- instance.isCleanlyStoppedFormerPrimary(checkCtx) }()
+	select {
+	case exit := <-result:
+		return exit
+	case <-checkCtx.Done():
+		log.FromContext(ctx).Info("The checks after lifting the fence did not finish in time, starting PostgreSQL")
+		return false
+	}
+}
+
+// isCleanlyStoppedFormerPrimary runs the checks of mustExitAfterLiftingFence
+func (instance *Instance) isCleanlyStoppedFormerPrimary(ctx context.Context) bool {
+	contextLogger := log.FromContext(ctx)
+	targetPrimary := instance.GetClusterOrDefault().Status.TargetPrimary
+	if targetPrimary == "" || targetPrimary == instance.GetPodName() {
+		return false
+	}
+	if isPrimary, err := instance.IsPrimary(); err != nil || !isPrimary {
+		return false
+	}
+	// A clean shutdown removes the PID file: any PID file means that PostgreSQL
+	// may be running. It is not cleaned up here.
+	if _, err := os.Stat(filepath.Join(instance.PgData, PostgresqlPidFile)); !os.IsNotExist(err) {
+		return false
+	}
+	// The target may need WAL files that are not archived yet. The demotion
+	// path archives them only after the new primary is available, so let
+	// PostgreSQL archive them now
+	archiveStatus, err := os.ReadDir(filepath.Join(instance.PgData, "pg_wal", "archive_status"))
+	if err != nil {
+		contextLogger.Error(err, "while reading the WAL archive status after lifting the fence, starting PostgreSQL")
+		return false
+	}
+	for _, entry := range archiveStatus {
+		if strings.HasSuffix(entry.Name(), ".ready") {
+			contextLogger.Info("The former primary has WAL files to archive, starting it", "walFile", entry.Name())
+			return false
+		}
+	}
+	cmd := instance.buildPgControldataCommandContext(ctx)
+	output, err := cmd.CombinedOutput()
+	controlData := string(output)
+	if err != nil {
+		contextLogger.Error(err, "while reading pg_controldata after lifting the fence, starting PostgreSQL")
+		return false
+	}
+	if strings.Contains(controlData, "Calculated CRC checksum does not match") {
+		contextLogger.Info("pg_control failed its CRC check after lifting the fence, starting PostgreSQL")
+		return false
+	}
+	state := utils.PgDataState(utils.ParsePgControldataOutput(controlData).GetDatabaseClusterState())
+	if state != utils.PgDataStateShutDown {
+		contextLogger.Info("The former primary was not cleanly shut down, starting it to run crash recovery",
+			"state", state, "targetPrimary", targetPrimary)
+		return false
+	}
+	return true
 }
