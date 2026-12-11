@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 package bootstrap
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/cloudnative-pg/machinery/pkg/fileutils"
@@ -45,13 +46,13 @@ func NewCmd() *cobra.Command {
 				"build", versions.Info)
 			err := fileutils.CopyFile(cmd.Root().Name(), dest)
 			if err != nil {
-				panic(err)
+				return fmt.Errorf("copying manager executable to %q: %w", dest, err)
 			}
 
 			contextLogger.Info("Setting 0750 permissions")
 			err = os.Chmod(dest, 0o750) // #nosec
 			if err != nil {
-				panic(err)
+				return fmt.Errorf("setting 0750 permissions on %q: %w", dest, err)
 			}
 
 			contextLogger.Info("Bootstrap completed")
