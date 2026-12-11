@@ -577,7 +577,7 @@ func IsOnlineBackupSnapshot(object *metav1.ObjectMeta) bool {
 	return err == nil && online
 }
 
-// GetInstanceRole tries to fetch the ClusterRoleLabelName andClusterInstanceRoleLabelName value from a given labels map
+// GetInstanceRole tries to fetch the ClusterRoleLabelName and ClusterInstanceRoleLabelName value from a given labels map
 func GetInstanceRole(labels map[string]string) (string, bool) {
 	if value := labels[ClusterRoleLabelName]; value != "" {
 		return value, true
