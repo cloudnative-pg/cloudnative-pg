@@ -79,6 +79,9 @@ func (in *Pooler) GetClientTLSSecretNameOrDefault(cluster *Cluster) string {
 // GetAuthQuery returns the specified AuthQuery name for PgBouncer
 // if provided or the default name otherwise.
 func (in *Pooler) GetAuthQuery() string {
+	if in.Spec.PgBouncer == nil {
+		return DefaultPgBouncerPoolerAuthQuery
+	}
 	if in.Spec.PgBouncer.AuthQuery != "" {
 		return in.Spec.PgBouncer.AuthQuery
 	}
