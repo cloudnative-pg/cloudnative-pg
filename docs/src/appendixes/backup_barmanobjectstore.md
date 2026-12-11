@@ -35,9 +35,7 @@ be *tarballs*. Both base backups and WAL files can be compressed
 and encrypted.
 
 For this, it is required to use an image with `barman-cli-cloud` included.
-You can use the image `ghcr.io/cloudnative-pg/postgresql` for this scope,
-as it is composed of a community PostgreSQL image and the latest
-`barman-cli-cloud` package.
+Use a [system flavor image](../index.md#operands), such as `ghcr.io/cloudnative-pg/postgresql:19-system-trixie` for this purpose.
 
 :::info[Important]
     Always ensure that you are running the latest version of the operands
