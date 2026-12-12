@@ -284,7 +284,7 @@ kubectl cnpg status sandbox
 Cluster Summary
 Name:                default/sandbox
 System ID:           7423474350493388827
-PostgreSQL Image:    ghcr.io/cloudnative-pg/postgresql:16.4
+PostgreSQL Image:    ghcr.io/cloudnative-pg/postgresql:16.15-minimal-trixie
 Primary instance:    sandbox-1
 Primary start time:  2024-10-08 18:31:57 +0000 UTC (uptime 1m14s)
 Status:              Cluster in healthy state
@@ -322,7 +322,7 @@ kubectl cnpg status sandbox --verbose
 Cluster Summary
 Name:                default/sandbox
 System ID:           7423474350493388827
-PostgreSQL Image:    ghcr.io/cloudnative-pg/postgresql:16.4
+PostgreSQL Image:    ghcr.io/cloudnative-pg/postgresql:16.15-minimal-trixie
 Primary instance:    sandbox-1
 Primary start time:  2024-10-08 18:31:57 +0000 UTC (uptime 2m4s)
 Status:              Cluster in healthy state
