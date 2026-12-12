@@ -52,6 +52,8 @@ data:
         - max_tx_duration_seconds:
             usage: "GAUGE"
             description: "Maximum duration of a transaction in seconds"
+      target_databases:
+        - postgres
 
     backends_waiting:
       query: |
@@ -75,6 +77,8 @@ data:
         - total:
             usage: "GAUGE"
             description: "Total number of backends that are currently waiting on other queries"
+      target_databases:
+        - postgres
 
     pg_database:
       query: |
@@ -97,6 +101,8 @@ data:
         - mxid_age:
             usage: "GAUGE"
             description: "Number of multiple transactions (Multixact) from the frozen XID to the current one"
+      target_databases:
+        - postgres
 
     pg_postmaster:
       query: |
@@ -106,6 +112,8 @@ data:
         - start_time:
             usage: "GAUGE"
             description: "Time at which postgres started (based on epoch)"
+      target_databases:
+        - postgres
 
     pg_replication:
       query: "SELECT CASE WHEN (
@@ -131,6 +139,8 @@ data:
         - streaming_replicas:
             usage: "GAUGE"
             description: "Number of streaming replicas connected to the instance"
+      target_databases:
+        - postgres
 
     pg_replication_slots:
       query: |
@@ -160,6 +170,8 @@ data:
         - pg_wal_lsn_diff:
             usage: "GAUGE"
             description: "Replication lag in bytes"
+      target_databases:
+        - postgres
 
     pg_stat_archiver:
       query: |
@@ -204,6 +216,8 @@ data:
         - stats_reset_time:
             usage: "GAUGE"
             description: "Time at which these statistics were last reset"
+      target_databases:
+        - postgres
 
     pg_stat_bgwriter:
       runonserver: "<17.0.0"
@@ -250,6 +264,8 @@ data:
         - buffers_alloc:
             usage: "COUNTER"
             description: "Number of buffers allocated"
+      target_databases:
+        - postgres
 
     pg_stat_bgwriter_17:
       runonserver: ">=17.0.0"
@@ -273,6 +289,8 @@ data:
         - stats_reset_time:
             usage: "GAUGE"
             description: "Time at which these statistics were last reset"
+      target_databases:
+        - postgres
 
     pg_stat_checkpointer:
       runonserver: ">=17.0.0"
@@ -315,6 +333,8 @@ data:
         - stats_reset_time:
             usage: "GAUGE"
             description: "Time at which these statistics were last reset"
+      target_databases:
+        - postgres
 
     pg_stat_database:
       query: |
@@ -384,6 +404,8 @@ data:
         - blk_write_time:
             usage: "COUNTER"
             description: "Time spent writing data file blocks by backends in this database, in milliseconds"
+      target_databases:
+        - postgres
 
     pg_stat_replication:
       primary: true
@@ -442,6 +464,8 @@ data:
         - replay_lag_seconds:
             usage: "GAUGE"
             description: "Time elapsed between flushing recent WAL locally and receiving notification that this standby server has written, flushed and applied it"
+      target_databases:
+        - postgres
 
     pg_settings:
       query: |
@@ -457,6 +481,8 @@ data:
         - setting:
             usage: "GAUGE"
             description: "Setting value"
+      target_databases:
+        - postgres
 
     pg_extensions:
       query: |
