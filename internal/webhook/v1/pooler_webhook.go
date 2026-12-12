@@ -45,6 +45,7 @@ var AllowedPgbouncerGenericConfigurationParameters = stringset.From([]string{
 	"client_idle_timeout",
 	"client_login_timeout",
 	"client_tls_ciphers",
+	"client_tls_protocols",
 	"client_tls_sslmode",
 	"client_tls13_ciphers",
 	"default_pool_size",
