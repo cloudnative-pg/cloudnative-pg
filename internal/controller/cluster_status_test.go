@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
@@ -332,6 +333,36 @@ var _ = Describe("cluster_status unit tests", func() {
 			Expect(selector.Matches(labels.Set(pods[i].Labels))).To(BeTrue(),
 				"selector %q must match pod %s labels %v", selectorString, pods[i].Name, pods[i].Labels)
 		}
+	})
+
+	It("lists Nodes only when node label keys are set", func(ctx SpecContext) {
+		nodeLists := 0
+		crReconciler := *env.clusterReconciler
+		crReconciler.Client = interceptor.NewClient(env.client,
+			interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, ok := list.(*corev1.NodeList); ok {
+						nodeLists++
+					}
+					return c.List(ctx, list, opts...)
+				},
+			})
+
+		namespace := newFakeNamespace(env.client)
+		cluster := newFakeCNPGCluster(env.client, namespace)
+		pods := generateFakeClusterPods(env.client, cluster, true)
+		resources := &managedResources{instances: corev1.PodList{Items: pods}}
+
+		// the topology is computed before the operator binary lookup, which
+		// fails in unit tests, so only the Node List count is checked here
+		_ = crReconciler.updateResourceStatus(ctx, cluster, resources)
+		Expect(nodeLists).To(BeZero())
+
+		cluster.Spec.PostgresConfiguration.Synchronous = &apiv1.SynchronousReplicaConfiguration{
+			NodeFailureDomainKeys: []string{"topology.kubernetes.io/zone"},
+		}
+		_ = crReconciler.updateResourceStatus(ctx, cluster, resources)
+		Expect(nodeLists).To(Equal(1))
 	})
 })
 
