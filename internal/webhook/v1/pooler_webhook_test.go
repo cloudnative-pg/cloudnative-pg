@@ -142,6 +142,17 @@ var _ = Describe("Pooler validation", func() {
 		Expect(v.validatePgbouncerGenericParameters(pooler)).To(BeEmpty())
 	})
 
+	It("does not complain when restricting the client TLS protocols", func() {
+		pooler := &apiv1.Pooler{
+			Spec: apiv1.PoolerSpec{
+				PgBouncer: &apiv1.PgBouncerSpec{
+					Parameters: map[string]string{"client_tls_protocols": "tlsv1.3"},
+				},
+			},
+		}
+		Expect(v.validatePgbouncerGenericParameters(pooler)).To(BeEmpty())
+	})
+
 	It("does not complain when overriding auth_user", func() {
 		pooler := &apiv1.Pooler{
 			Spec: apiv1.PoolerSpec{
