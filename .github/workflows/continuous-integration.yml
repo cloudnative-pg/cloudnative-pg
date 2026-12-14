@@ -973,7 +973,7 @@ jobs:
           persist-credentials: false
 
       - name: Login into docker registry
-        uses: redhat-actions/podman-login@50c2d9a331bb67c8fdab99b86455fad05e2e3252 # v2
+        uses: redhat-actions/podman-login@7719287bc958425c28c9137c5c95a2c13dae854b # v2
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ env.REGISTRY_USER }}
