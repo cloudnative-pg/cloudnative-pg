@@ -42,7 +42,7 @@ import (
 //nolint:lll
 const (
 	// collectorImage is the image used to run the OpenTelemetry Collector
-	collectorImage = "docker.io/otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f"
+	collectorImage = "docker.io/otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
 	// busyboxImage is the image used to read the records written by the
 	// collector, whose image has no shell
 	busyboxImage = "docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
