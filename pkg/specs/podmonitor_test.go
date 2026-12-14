@@ -48,7 +48,7 @@ var _ = Describe("PodMonitor test", func() {
 					TargetLabel:  "cnpg_cluster",
 				},
 				{
-					Regex:  "cluster",
+					Regex:  ptr.To("cluster"),
 					Action: "labeldrop",
 				},
 			}
