@@ -662,6 +662,7 @@ _Appears in:_
 | `topologySpreadConstraints` _[TopologySpreadConstraint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#topologyspreadconstraint-v1-core) array_ | TopologySpreadConstraints specifies how to spread matching pods among the given topology.<br />More info:<br />https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/ |  |  |  |
 | `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#resourcerequirements-v1-core)_ | Resources requirements of every generated Pod. Please refer to<br />https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/<br />for more information. |  |  |  |
 | `resourcesUpdateStrategy` _[ResourcesUpdateStrategy](#resourcesupdatestrategy)_ | How changes to `resources` reach running instances: `recreate`<br />(default) rolls the Pods, `inPlace` resizes them when possible and<br />rolls them otherwise. `inPlace` requires Kubernetes 1.33 or later. |  |  | Enum: [recreate inPlace] <br /> |
+| `pluginsUpdateStrategy` _[PluginsUpdateStrategy](#pluginsupdatestrategy)_ | How a change to the image of a plugin sidecar reaches running<br />instances: `recreate` (default) rolls the Pods, `inPlace` replaces the<br />image on the existing Pods, restarting only the sidecar container, when<br />the image is the only change and the sidecar is a native one (an init<br />container with `restartPolicy: Always`). Any other change rolls the Pods.<br />`inPlace` is experimental: it can change in incompatible ways, or be<br />removed, in any release. |  |  | Enum: [recreate inPlace] <br /> |
 | `ephemeralVolumesSizeLimit` _[EphemeralVolumesSizeLimitConfiguration](#ephemeralvolumessizelimitconfiguration)_ | EphemeralVolumesSizeLimit allows the user to set the limits for the ephemeral<br />volumes |  |  |  |
 | `priorityClassName` _string_ | Name of the priority class which will be used in every generated Pod, if the PriorityClass<br />specified does not exist, the pod will not be able to schedule.  Please refer to<br />https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#priorityclass<br />for more information |  |  |  |
 | `primaryUpdateStrategy` _[PrimaryUpdateStrategy](#primaryupdatestrategy)_ | Deployment strategy to follow to upgrade the primary server during a rolling<br />update procedure, after all replicas have been successfully updated:<br />it can be automated (`unsupervised` - default) or manual (`supervised`) |  | unsupervised | Enum: [unsupervised supervised] <br /> |
@@ -2125,6 +2126,25 @@ _Appears in:_
 | `restoreJobHookCapabilities` _string array_ | RestoreJobHookCapabilities are the list of capabilities of the<br />plugin regarding the RestoreJobHook management |  |  |  |
 | `postgresCapabilities` _string array_ | PostgresCapabilities are the list of capabilities of the<br />plugin regarding the PostgreSQL configuration |  |  |  |
 | `status` _string_ | Status contain the status reported by the plugin through the SetStatusInCluster interface |  |  |  |
+
+
+#### PluginsUpdateStrategy
+
+_Underlying type:_ _string_
+
+PluginsUpdateStrategy defines how a change to the image of a plugin
+sidecar reaches running instances
+
+
+
+_Appears in:_
+
+- [ClusterSpec](#clusterspec)
+
+| Field | Description |
+| --- | --- |
+| `recreate` | PluginsUpdateStrategyRecreate rolls the Pods when the image of a<br />plugin sidecar changes (`recreate`, default)<br /> |
+| `inPlace` | PluginsUpdateStrategyInPlace replaces the image of a plugin sidecar<br />on the existing Pods when possible, and rolls them otherwise (`inPlace`)<br /> |
 
 
 #### PodName

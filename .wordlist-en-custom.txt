@@ -413,6 +413,9 @@ PgBouncerSecrets
 PgBouncerSpec
 Philippe
 PluginStatus
+PluginsUpdateStrategy
+PluginsUpdateStrategyInPlace
+PluginsUpdateStrategyRecreate
 PoLA
 PodAffinity
 PodAntiAffinity
@@ -1373,7 +1376,9 @@ pluginConfiguration
 pluginMetadata
 pluginStatus
 pluginconfiguration
+pluginsUpdateStrategy
 pluginstatus
+pluginsupdatestrategy
 png
 podAffinityTerm
 podAntiAffinity

@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
@@ -106,6 +107,11 @@ type ClusterReconciler struct {
 	drainTaints    []string
 	rolloutManager *rolloutManager.Manager
 	admission      *guard.Admission[*apiv1.Cluster]
+
+	// pluginImagesRejections holds the UID of the pods for which the API
+	// server rejected the replacement of the plugin images in place. They go
+	// through the ordinary rollout instead. A recreated pod has a new UID.
+	pluginImagesRejections sync.Map
 }
 
 // NewClusterReconciler creates a new ClusterReconciler initializing it
@@ -1230,6 +1236,19 @@ func (r *ClusterReconciler) reconcilePods(
 	// pods joining the node that we already have.
 	if cluster.Status.Instances == 0 {
 		return r.createPrimaryInstance(ctx, cluster)
+	}
+
+	// Replace the images of the plugin sidecars in place, if the cluster asks
+	// for it. This must happen before waiting for the Pods to be ready, as a
+	// Pod with a broken sidecar is not ready and has to be fixed.
+	replaced, wait, err := r.reconcilePluginImages(ctx, cluster, &instancesStatus)
+	switch {
+	case err != nil:
+		return ctrl.Result{}, err
+	case replaced:
+		return ctrl.Result{}, ErrNextLoop
+	case wait > 0:
+		return ctrl.Result{RequeueAfter: wait}, ErrNextLoop
 	}
 
 	// Stop acting here if there are non-ready Pods unless in maintenance reusing PVCs.

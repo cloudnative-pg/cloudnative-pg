@@ -445,6 +445,17 @@ type ClusterSpec struct {
 	// +optional
 	ResourcesUpdateStrategy ResourcesUpdateStrategy `json:"resourcesUpdateStrategy,omitempty"`
 
+	// How a change to the image of a plugin sidecar reaches running
+	// instances: `recreate` (default) rolls the Pods, `inPlace` replaces the
+	// image on the existing Pods, restarting only the sidecar container, when
+	// the image is the only change and the sidecar is a native one (an init
+	// container with `restartPolicy: Always`). Any other change rolls the Pods.
+	// `inPlace` is experimental: it can change in incompatible ways, or be
+	// removed, in any release.
+	// +kubebuilder:validation:Enum=recreate;inPlace
+	// +optional
+	PluginsUpdateStrategy PluginsUpdateStrategy `json:"pluginsUpdateStrategy,omitempty"`
+
 	// EphemeralVolumesSizeLimit allows the user to set the limits for the ephemeral
 	// volumes
 	// +optional
@@ -1560,12 +1571,24 @@ type PrimaryUpdateMethod string
 // ResourcesUpdateStrategy defines how changes to `resources` reach running instances
 type ResourcesUpdateStrategy string
 
+// PluginsUpdateStrategy defines how a change to the image of a plugin
+// sidecar reaches running instances
+type PluginsUpdateStrategy string
+
 const (
 	// ResourcesUpdateStrategyRecreate rolls the Pods (`recreate`, default)
 	ResourcesUpdateStrategyRecreate ResourcesUpdateStrategy = "recreate"
 
 	// ResourcesUpdateStrategyInPlace resizes the Pods when possible, and rolls them otherwise (`inPlace`)
 	ResourcesUpdateStrategyInPlace ResourcesUpdateStrategy = "inPlace"
+
+	// PluginsUpdateStrategyRecreate rolls the Pods when the image of a
+	// plugin sidecar changes (`recreate`, default)
+	PluginsUpdateStrategyRecreate PluginsUpdateStrategy = "recreate"
+
+	// PluginsUpdateStrategyInPlace replaces the image of a plugin sidecar
+	// on the existing Pods when possible, and rolls them otherwise (`inPlace`)
+	PluginsUpdateStrategyInPlace PluginsUpdateStrategy = "inPlace"
 
 	// PrimaryUpdateStrategySupervised means that the operator need to wait for the
 	// user to manually issue a switchover request before updating the primary
