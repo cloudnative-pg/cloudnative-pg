@@ -18,7 +18,7 @@ branches="main $(git for-each-ref --format '%(refname)' 'refs/heads/release*' | 
 found=0
 for branch in $branches; do
     echo "Checking branch: $branch"
-    if git log "origin/$branch" --grep="#${search_string}" -i --oneline | grep -q .; then
+    if [[ -n $(git log "origin/$branch" --grep="#${search_string}" -i --oneline) ]]; then
         echo "✅ Found \"$search_string\" in commits on branch: $branch"
         found=1
     else

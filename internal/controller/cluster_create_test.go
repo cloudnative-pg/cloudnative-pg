@@ -24,7 +24,6 @@ import (
 
 	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -511,6 +510,36 @@ var _ = Describe("check if bootstrap recovery can proceed", func() {
 			true),
 		Entry("when bootstrapping a backup that is not there",
 			nil, true),
+		Entry(
+			"when bootstrapping without a recovery source from an online volume snapshot backup",
+			&apiv1.Backup{
+				Spec: apiv1.BackupSpec{Method: apiv1.BackupMethodVolumeSnapshot},
+				Status: apiv1.BackupStatus{
+					Phase:  apiv1.BackupPhaseCompleted,
+					Online: ptr.To(true),
+				},
+			},
+			true),
+		Entry(
+			"when bootstrapping without a recovery source from a cold volume snapshot backup",
+			&apiv1.Backup{
+				Spec: apiv1.BackupSpec{Method: apiv1.BackupMethodVolumeSnapshot},
+				Status: apiv1.BackupStatus{
+					Phase:  apiv1.BackupPhaseCompleted,
+					Online: ptr.To(false),
+				},
+			},
+			false),
+		Entry(
+			"when bootstrapping without a recovery source from an online plugin backup",
+			&apiv1.Backup{
+				Spec: apiv1.BackupSpec{Method: apiv1.BackupMethodPlugin},
+				Status: apiv1.BackupStatus{
+					Phase:  apiv1.BackupPhaseCompleted,
+					Online: ptr.To(true),
+				},
+			},
+			false),
 	)
 })
 
@@ -653,6 +682,35 @@ var _ = Describe("check if bootstrap recovery can proceed from volume snapshot",
 		res, err := newClusterReconciler.checkReadyForRecovery(ctx, nil, cluster)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(res).ToNot(BeNil())
+		Expect(res).ToNot(Equal(reconcile.Result{}))
+	})
+
+	It("should requeue if the WAL storage snapshot is missing for a backup that has it", func(ctx SpecContext) {
+		cluster.Spec.WalStorage = &apiv1.StorageConfiguration{Size: "1G"}
+		snapshot := &volumesnapshotv1.VolumeSnapshot{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "pgdata",
+				Namespace: namespace,
+				Labels: map[string]string{
+					utils.BackupNameLabelName: "backup-one",
+				},
+				Annotations: map[string]string{
+					utils.PvcRoleLabelName: string(utils.PVCRolePgData),
+				},
+			},
+		}
+		newClusterReconciler := &ClusterReconciler{
+			Client: fake.NewClientBuilder().
+				WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+				WithObjects(snapshot).
+				Build(),
+			Scheme:          env.scheme,
+			Recorder:        record.NewFakeRecorder(120),
+			DiscoveryClient: env.discoveryClient,
+		}
+
+		res, err := newClusterReconciler.checkReadyForRecovery(ctx, nil, cluster)
+		Expect(err).ToNot(HaveOccurred())
 		Expect(res).ToNot(Equal(reconcile.Result{}))
 	})
 })
@@ -1583,79 +1641,22 @@ var _ = Describe("generateNodeSerial", func() {
 	})
 })
 
-var _ = Describe("ensureJobAdoptable", func() {
-	const (
-		clusterName = "cluster-example"
-		namespace   = "default"
-		jobName     = "cluster-example-2-join"
-	)
-
-	newCluster := func() *apiv1.Cluster {
-		return &apiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace},
+var _ = Describe("attachReplicaBootstrapInitContainer", func() {
+	It("fails when the snapshot of the PGDATA PVC no longer exists", func(ctx SpecContext) {
+		reconciler := &ClusterReconciler{
+			Client:   fake.NewClientBuilder().WithScheme(schemeBuilder.BuildWithAllKnownScheme()).Build(),
+			Recorder: record.NewFakeRecorder(10),
 		}
-	}
-
-	ownedJob := func() *batchv1.Job {
-		cluster := newCluster()
-		return &batchv1.Job{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      jobName,
-				Namespace: namespace,
-				OwnerReferences: []metav1.OwnerReference{
-					{
-						APIVersion: apiv1.SchemeGroupVersion.String(),
-						Kind:       apiv1.ClusterKind,
-						Name:       cluster.Name,
-						Controller: ptr.To(true),
-					},
-				},
-			},
+		cluster := &apiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "default"}}
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "cluster-2"}}
+		dataSource := &corev1.TypedLocalObjectReference{
+			APIGroup: ptr.To(volumesnapshotv1.GroupName),
+			Kind:     apiv1.VolumeSnapshotKind,
+			Name:     "gone",
 		}
-	}
 
-	It("returns a zero result when the Job is owned by this cluster", func(ctx SpecContext) {
-		cli := fake.NewClientBuilder().
-			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
-			WithObjects(ownedJob()).
-			Build()
-		r := &ClusterReconciler{Client: cli}
-		result, err := r.ensureJobAdoptable(ctx, newCluster(), jobName)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(result.IsZero()).To(BeTrue())
-	})
+		_, err := reconciler.attachReplicaBootstrapInitContainer(ctx, cluster, pod, 2, dataSource, true)
 
-	It("requeues when the Job is not yet in the cache", func(ctx SpecContext) {
-		cli := fake.NewClientBuilder().
-			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
-			Build()
-		r := &ClusterReconciler{Client: cli}
-		result, err := r.ensureJobAdoptable(ctx, newCluster(), jobName)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(result.RequeueAfter).To(BeNumerically(">", 0))
-	})
-
-	It("returns an error when the Job is not owned by this cluster", func(ctx SpecContext) {
-		job := ownedJob()
-		job.OwnerReferences[0].Name = "other-cluster"
-		cli := fake.NewClientBuilder().
-			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
-			WithObjects(job).
-			Build()
-		r := &ClusterReconciler{Client: cli}
-		_, err := r.ensureJobAdoptable(ctx, newCluster(), jobName)
-		Expect(err).To(MatchError(ContainSubstring("refusing to adopt job")))
-	})
-
-	It("returns an error when the Job has no owner reference", func(ctx SpecContext) {
-		job := ownedJob()
-		job.OwnerReferences = nil
-		cli := fake.NewClientBuilder().
-			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
-			WithObjects(job).
-			Build()
-		r := &ClusterReconciler{Client: cli}
-		_, err := r.ensureJobAdoptable(ctx, newCluster(), jobName)
-		Expect(err).To(MatchError(ContainSubstring("refusing to adopt job")))
+		Expect(err).To(MatchError(ContainSubstring("no longer exists")))
 	})
 })

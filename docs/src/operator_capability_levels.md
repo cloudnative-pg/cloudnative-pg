@@ -188,11 +188,17 @@ Using the convention-over-configuration approach, the operator creates a
 database called `app`, by default owned by a regular Postgres user with the
 same name. You can specify both the database name and the user name, if
 required, as part of the bootstrap.
+In a new cluster, the application database and the `postgres` and `template1`
+databases are closed to `PUBLIC` by default: other roles need to be granted
+`CONNECT`. The same applies to the databases created from a `Database`
+resource. See
+[Managing Database Permissions](declarative_database_management.md#managing-database-permissions)
+for details.
 
 Additional databases can be created or managed via
 [declarative database management](declarative_database_management.md) using
 the `Database` CRD, also supporting extensions, schemas, foreign data wrappers
-(FDW), and foreign servers.
+(FDW), foreign servers, and the privileges granted on the database itself.
 
 Although no configuration is required to run the cluster, you can customize
 both PostgreSQL runtime configuration and PostgreSQL host-based
@@ -216,9 +222,13 @@ Both methods provide automated reconciliation of role attributes (e.g.,
 `login`, `superuser`, `connectionLimit`) and secure, versioned password
 management via Kubernetes Secrets. Passwords are SCRAM-SHA-256 encoded
 operator-side before they are sent to PostgreSQL, so the cleartext value never
-reaches the server log or extensions. A `DatabaseRole` can additionally request
-a TLS client certificate that the operator generates and renews automatically,
-enabling password-free `cert` authentication.
+reaches the server log or extensions.
+
+A `DatabaseRole` states how the password is managed through a single
+`password.mode` field, and can have the operator generate it into a Secret it
+owns and rotate it on a schedule. It can also request a TLS client certificate
+that the operator generates and renews automatically, enabling password-free
+`cert` authentication.
 
 ### Configuration of Postgres extensions
 
@@ -228,7 +238,7 @@ each pod. Since version 1.29, the recommended approach is to leverage [image
 catalogs](image_catalog.md), which allow the operator to automatically resolve
 image references and directory paths based on the PostgreSQL version.
 Image volumes require the `extension_control_path` parameter (PostgreSQL 18+)
-and the `ImageVolume` feature (Kubernetes 1.35+, or 1.33+ with feature gate).
+and the `ImageVolume` feature (Kubernetes 1.35+).
 If these requirements are not met, extensions must be included directly in the
 operand image.
 Once available on the system, the [`Database` resource](declarative_database_management.md#managing-extensions-in-a-database)
@@ -535,6 +545,11 @@ Both quorum-based and priority-based synchronous replication are supported, and
 the operator provides full flexibility in configuring the
 `synchronous_standby_names` setting to match your durability and performance
 requirements.
+The selection of the synchronous standbys can also be restricted to instances
+in a failure domain different from the primary's, such as another availability
+zone, so that a single-zone outage doesn't affect the primary and all its
+synchronous replicas at once. See
+[Failure Domain-Aware Synchronous Replication](replication.md#failure-domain-aware-synchronous-replication).
 
 ### Replica clusters
 
@@ -679,6 +694,12 @@ Because the `Cluster` exposes a label selector through its scale subresource,
 it can also be used as a target for the
 [Vertical Pod Autoscaler](resource_management.md#integration-with-the-vertical-pod-autoscaler-vpa)
 in recommendation-only mode, to obtain sizing suggestions for these values.
+With `.spec.resourcesUpdateStrategy` set to `inPlace`, a change to `resources`
+resizes the running pods through the Kubernetes `pods/resize` subresource
+instead of restarting them, so that, whenever the change can be applied in
+place, no restart or switchover is needed. The pods are recreated, as usual,
+when the change cannot be applied in place. See
+[In-place resource updates](resource_management.md#in-place-resource-updates).
 
 ### Connection pooling with PgBouncer
 
@@ -744,6 +765,17 @@ As a result, every pod managed by CloudNativePG can be easily and directly
 integrated with any downstream log processing stack that supports JSON as source
 data type.
 
+### Export of logs via OpenTelemetry
+
+The operator, the instance manager, and the PgBouncer instance manager can
+also push their logs, including the PostgreSQL and PGAudit records, to an
+[OpenTelemetry](https://opentelemetry.io/) collector via OTLP. The export is
+configured with the standard `OTEL_*` environment variables, so each `Cluster`
+and `Pooler` can use its own collector, and it never slows down PostgreSQL:
+the standard output is unchanged and keeps every record.
+See [Exporting Logs via OpenTelemetry](logging.md#exporting-logs-via-opentelemetry)
+for details.
+
 ### Real-time query monitoring
 
 CloudNativePG transparently and natively supports:
@@ -796,6 +828,26 @@ becomes even more sophisticated: it will actively block a promotion if a quorum
 of replicas cannot verify the transaction state. This prevents accidental data
 loss during complex failure scenarios, such as network partitions affecting
 both the primary and its synchronous standby.
+The primary also stops on its own when it can no longer renew its lease and its
+peers are unreachable, or one of them reports a different target primary, so
+that the time it takes to react follows the time a replica waits before
+promoting. When a primary steps down on a stale lease, the instance manager
+tries a fast shutdown first, which lets the remaining WAL reach the new primary
+whenever possible. See
+[Safe primary election](failover.md#safe-primary-election).
+The primary publishes its position on the lease. When the previous primary
+leaves its final position, the new primary promotes only once it has all the
+data of the previous one: if it is still catching up, for example from the WAL
+archive, it waits and then promotes as soon as it is ready. Otherwise the check
+is skipped, see
+[When a switchover can lose data](failover.md#when-a-switchover-can-lose-data).
+The reason is reported in an event on the `Cluster`, and a switchover in
+progress can be canceled with `kubectl cnpg promote --force`. See
+[Promotion held back](failover.md#promotion-held-back).
+A replica that diverged from the timeline of the primary, for example after a
+replica that was not the most advanced one has been promoted, is detected,
+kept out of the read services and of the election, and reported in the status
+of the `Cluster`.
 
 ### Automated recreation of a standby
 

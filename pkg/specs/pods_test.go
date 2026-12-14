@@ -22,6 +22,7 @@ package specs
 import (
 	"encoding/json"
 	"strconv"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -1003,6 +1004,17 @@ var _ = Describe("Compute startup probe failure threshold", func() {
 })
 
 var _ = Describe("NewInstance", func() {
+	It("passes --status-port-tls so that plugins before 1.31 detect TLS", func(ctx SpecContext) {
+		cluster := apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"},
+			Spec:       apiv1.ClusterSpec{ImageName: "postgres:18.0"},
+		}
+
+		pod, err := NewInstance(ctx, cluster, 1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pod.Spec.Containers[0].Command).To(ContainElement("--status-port-tls"))
+	})
+
 	It("applies correct labels", func(ctx SpecContext) {
 		cluster := apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{
@@ -1014,7 +1026,7 @@ var _ = Describe("NewInstance", func() {
 			},
 		}
 
-		pod, err := NewInstance(ctx, cluster, 1, true)
+		pod, err := NewInstance(ctx, cluster, 1)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pod).NotTo(BeNil())
 		Expect(pod.Labels).To(BeEquivalentTo(map[string]string{
@@ -1043,7 +1055,7 @@ var _ = Describe("NewInstance", func() {
 			},
 		}
 
-		pod, err := NewInstance(ctx, cluster, 1, true)
+		pod, err := NewInstance(ctx, cluster, 1)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pod).NotTo(BeNil())
 		Expect(pod.Spec.Containers[0].Image).To(Equal("new-image:latest"))
@@ -1060,8 +1072,223 @@ var _ = Describe("NewInstance", func() {
 			},
 		}
 
-		_, err := NewInstance(ctx, cluster, 1, true)
+		_, err := NewInstance(ctx, cluster, 1)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("while decoding JSON patch from annotation"))
+	})
+})
+
+var _ = Describe("service account token", func() {
+	const tokenMountPath = "/var/run/secrets/kubernetes.io/serviceaccount"
+
+	mountsAtTokenPath := func(container corev1.Container) bool {
+		for _, mount := range container.VolumeMounts {
+			if mount.MountPath == tokenMountPath {
+				return true
+			}
+		}
+		return false
+	}
+
+	It("always disables the automount and projects the token for non-bootstrap containers", func() {
+		pod, err := buildInstance(apiv1.Cluster{}, 1)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pod.Spec.AutomountServiceAccountToken).To(HaveValue(BeFalse()))
+		Expect(pod.Spec.Volumes).To(ContainElement(HaveField("Name", kubeAPIAccessVolumeName)))
+
+		// The bootstrap init container only copies the manager binary and does
+		// not need Kubernetes API access.
+		Expect(pod.Spec.InitContainers).To(HaveLen(1))
+		bootstrapContainer := pod.Spec.InitContainers[0]
+		Expect(bootstrapContainer.Name).To(Equal(BootstrapControllerContainerName))
+		Expect(mountsAtTokenPath(bootstrapContainer)).To(BeFalse(),
+			"bootstrap container should not mount the projected token")
+
+		// All other containers need to reach the Kubernetes API.
+		Expect(pod.Spec.Containers).ToNot(BeEmpty())
+		for _, container := range pod.Spec.Containers {
+			Expect(container.VolumeMounts).To(ContainElement(corev1.VolumeMount{
+				Name:      kubeAPIAccessVolumeName,
+				MountPath: tokenMountPath,
+				ReadOnly:  true,
+			}), "container %s should mount the projected token", container.Name)
+		}
+	})
+})
+
+var _ = Describe("instance probes", func() {
+	It("queries the status port over HTTPS", func(ctx SpecContext) {
+		pod, err := NewInstance(ctx, apiv1.Cluster{}, 1)
+		Expect(err).ToNot(HaveOccurred())
+
+		container := pod.Spec.Containers[0]
+		for _, probe := range []*corev1.Probe{
+			container.StartupProbe,
+			container.ReadinessProbe,
+			container.LivenessProbe,
+		} {
+			Expect(probe.HTTPGet.Scheme).To(Equal(corev1.URISchemeHTTPS))
+		}
+	})
+
+	It("sets the default liveness probe termination grace period to a third of the lease", func(ctx SpecContext) {
+		pod, err := NewInstance(ctx, apiv1.Cluster{}, 1)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
+			To(HaveValue(BeEquivalentTo(5)))
+	})
+
+	DescribeTable("derives the default liveness probe termination grace period from the primary lease",
+		func(ctx SpecContext, lease int32, expected int) {
+			cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{PrimaryLease: &apiv1.PrimaryLeaseConfiguration{
+				LeaseDurationSeconds: ptr.To(lease),
+			}}}
+			pod, err := NewInstance(ctx, cluster, 1)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
+				To(HaveValue(BeEquivalentTo(expected)))
+		},
+		Entry("a short lease", int32(9), 3),
+		Entry("a lease that is not a multiple of three", int32(10), 3),
+		Entry("a long lease", int32(60), 20),
+		Entry("a lease too short for a third, clamped to one second", int32(1), 1),
+	)
+
+	It("keeps the default grace period when the user tunes other liveness probe fields", func(ctx SpecContext) {
+		cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{Probes: &apiv1.ProbesConfiguration{
+			Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{PeriodSeconds: 3, FailureThreshold: 7}},
+		}}}
+		pod, err := NewInstance(ctx, cluster, 1)
+		Expect(err).ToNot(HaveOccurred())
+
+		probe := pod.Spec.Containers[0].LivenessProbe
+		Expect(probe.PeriodSeconds).To(BeEquivalentTo(3))
+		Expect(probe.FailureThreshold).To(BeEquivalentTo(7))
+		Expect(probe.TerminationGracePeriodSeconds).To(HaveValue(BeEquivalentTo(5)))
+	})
+
+	It("respects an explicit zero liveness probe termination grace period", func(ctx SpecContext) {
+		cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{Probes: &apiv1.ProbesConfiguration{
+			Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{TerminationGracePeriodSeconds: ptr.To[int64](0)}},
+		}}}
+		pod, err := NewInstance(ctx, cluster, 1)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
+			To(HaveValue(BeEquivalentTo(0)))
+	})
+
+	It("lets the user override the liveness probe termination grace period", func(ctx SpecContext) {
+		cluster := apiv1.Cluster{Spec: apiv1.ClusterSpec{Probes: &apiv1.ProbesConfiguration{
+			Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{TerminationGracePeriodSeconds: ptr.To[int64](30)}},
+		}}}
+		pod, err := NewInstance(ctx, cluster, 1)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(pod.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds).
+			To(HaveValue(BeEquivalentTo(30)))
+	})
+})
+
+var _ = Describe("AddBootstrapInitContainer", func() {
+	It("lets the bootstrap see whether it still has to run in this Pod", func(ctx SpecContext) {
+		cluster := apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"},
+			Spec:       apiv1.ClusterSpec{ImageName: "postgres:18.0"},
+		}
+		pod, err := NewInstance(ctx, cluster, 1)
+		Expect(err).NotTo(HaveOccurred())
+		storedPodSpec := pod.Annotations[utils.PodSpecAnnotationName]
+
+		AddBootstrapInitContainer(pod, cluster, BuildReplicaBootstrapCommandViaJoin(cluster))
+
+		Expect(pod.Spec.InitContainers).To(ContainElement(SatisfyAll(
+			HaveField("Name", BootstrapWorkContainerName),
+			HaveField("Env", ContainElement(corev1.EnvVar{
+				Name: BootstrapPendingEnvName,
+				ValueFrom: &corev1.EnvVarSource{
+					FieldRef: &corev1.ObjectFieldSelector{
+						FieldPath: "metadata.annotations['cnpg.io/bootstrapPending']",
+					},
+				},
+			})),
+		)))
+		Expect(pod.Annotations).To(HaveKeyWithValue("cnpg.io/bootstrapPending", "true"))
+		// The Pod spec the operator compares to decide on a rollout is stored
+		// before the bootstrap container is added, so the variable does not
+		// roll out running instances.
+		Expect(pod.Annotations[utils.PodSpecAnnotationName]).To(Equal(storedPodSpec))
+		Expect(storedPodSpec).ToNot(ContainSubstring(BootstrapPendingEnvName))
+	})
+
+	It("marks nothing when the instance needs no bootstrap", func(ctx SpecContext) {
+		cluster := apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"},
+			Spec:       apiv1.ClusterSpec{ImageName: "postgres:18.0"},
+		}
+		pod, err := NewInstance(ctx, cluster, 1)
+		Expect(err).NotTo(HaveOccurred())
+
+		AddBootstrapInitContainer(pod, cluster, nil)
+
+		Expect(pod.Annotations).ToNot(HaveKey(utils.BootstrapPendingAnnotationName))
+		Expect(pod.Spec.InitContainers).ToNot(ContainElement(HaveField("Name", BootstrapWorkContainerName)))
+	})
+})
+
+// These tests tie the default primary lease and liveness timings to the
+// relations that keep two instances from being writable at once: the one under
+// which tla/primary-lease proves the isolation check safe, and the limit on the
+// liveness probe termination grace period that docs/src/instance_manager.md
+// documents. They do not check user-supplied values.
+var _ = Describe("primary lease timing defaults", func() {
+	const (
+		modelHint = "the defaults must keep the timing relation described in tla/primary-lease/README.md"
+		graceHint = "the default must stay within the limit described in docs/src/instance_manager.md, " +
+			"\"Setting the value based on the primary lease\""
+	)
+
+	var cluster *apiv1.Cluster
+
+	BeforeEach(func() {
+		cluster = &apiv1.Cluster{}
+		cluster.Default()
+	})
+
+	It("lets an isolated primary request its shutdown before the lease expires", func() {
+		Expect(cluster.Spec.Probes).ToNot(BeNil())
+		Expect(cluster.Spec.Probes.Liveness).ToNot(BeNil())
+		Expect(cluster.Spec.Probes.Liveness.IsolationCheck).ToNot(BeNil())
+		requestTimeout := time.Duration(cluster.Spec.Probes.Liveness.IsolationCheck.RequestTimeout) *
+			time.Millisecond
+
+		leaseDuration := cluster.GetPrimaryLeaseDuration()
+		renewDeadline := cluster.GetPrimaryLeaseRenewDeadline()
+		retryPeriod := cluster.GetPrimaryLeaseRetryPeriod()
+
+		stepDownBound := renewDeadline + retryPeriod + requestTimeout
+		Expect(stepDownBound).To(BeNumerically("<", leaseDuration),
+			"renewDeadlineSeconds (%s) + retryPeriodSeconds (%s) + isolationCheck.requestTimeout (%s) "+
+				"must be less than leaseDurationSeconds (%s): %s",
+			renewDeadline, retryPeriod, requestTimeout, leaseDuration, modelHint)
+	})
+
+	It("kills a stuck instance manager before a replica is promoted", func() {
+		leaseDuration := cluster.GetPrimaryLeaseDuration()
+
+		containers := createPostgresContainers(*cluster, EnvConfig{})
+		Expect(containers).ToNot(BeEmpty())
+		livenessProbe := containers[0].LivenessProbe
+		Expect(livenessProbe).ToNot(BeNil())
+		Expect(livenessProbe.TerminationGracePeriodSeconds).ToNot(BeNil())
+
+		gracePeriod := time.Duration(*livenessProbe.TerminationGracePeriodSeconds) * time.Second
+		probeTimingMargin := LivenessProbeTerminationGraceMargin * time.Second
+		Expect(gracePeriod).To(BeNumerically("<=", leaseDuration-probeTimingMargin),
+			"the liveness probe termination grace period (%s) must not exceed "+
+				"leaseDurationSeconds (%s) - %s: %s",
+			gracePeriod, leaseDuration, probeTimingMargin, graceHint)
 	})
 })

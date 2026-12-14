@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 package certs
 
 import (
+	"crypto/elliptic"
 	"crypto/x509"
 	"time"
 
@@ -33,6 +34,19 @@ var _ = Describe("Self-signed client certificate", func() {
 			pair, err := GenerateSelfSignedClientCertificate("test-cn")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(pair).ToNot(BeNil())
+		})
+
+		It("should use an ECDSA P-384 key", func() {
+			pair, err := GenerateSelfSignedClientCertificate("test-cn")
+			Expect(err).ToNot(HaveOccurred())
+
+			key, err := pair.ParseECPrivateKey()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(key.Curve).To(Equal(elliptic.P384()))
+
+			cert, err := pair.ParseCertificate()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cert.SignatureAlgorithm).To(Equal(x509.ECDSAWithSHA384))
 		})
 
 		It("should set the requested common name", func() {

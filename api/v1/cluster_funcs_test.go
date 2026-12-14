@@ -71,6 +71,19 @@ var _ = Describe("PostgreSQL cluster type", func() {
 	})
 })
 
+var _ = Describe("Smart shutdown timeout", func() {
+	It("defaults to 0 when unset", func() {
+		cluster := Cluster{}
+		Expect(cluster.GetSmartShutdownTimeout()).To(BeZero())
+	})
+
+	It("returns the configured value", func() {
+		timeout := int32(30)
+		cluster := Cluster{Spec: ClusterSpec{SmartShutdownTimeout: &timeout}}
+		Expect(cluster.GetSmartShutdownTimeout()).To(Equal(int32(30)))
+	})
+})
+
 var _ = Describe("PostgreSQL services name", func() {
 	postgresql := Cluster{
 		ObjectMeta: metav1.ObjectMeta{
@@ -464,12 +477,12 @@ var _ = Describe("look up for secrets", Ordered, func() {
 	}
 
 	// assertServiceNamesPresent returns the first missing service name encountered
-	assertServiceNamesPresent := func(data *stringset.Data, serviceName string, clusterDomain string) string {
+	assertServiceNamesPresent := func(data *stringset.Data, serviceName string) string {
 		assertions := []string{
 			serviceName,
 			fmt.Sprintf("%v.%v", serviceName, cluster.Namespace),
 			fmt.Sprintf("%v.%v.svc", serviceName, cluster.Namespace),
-			fmt.Sprintf("%v.%v.svc.%s", serviceName, cluster.Namespace, clusterDomain),
+			fmt.Sprintf("%v.%v.svc.cluster.local", serviceName, cluster.Namespace),
 		}
 		for _, assertion := range assertions {
 			if !data.Has(assertion) {
@@ -501,11 +514,11 @@ var _ = Describe("look up for secrets", Ordered, func() {
 		Expect(names).To(HaveLen(12))
 		namesSet := stringset.From(names)
 		Expect(namesSet.Len()).To(Equal(12))
-		Expect(assertServiceNamesPresent(namesSet, cluster.GetServiceReadWriteName(), "cluster.local")).To(BeEmpty(),
+		Expect(assertServiceNamesPresent(namesSet, cluster.GetServiceReadWriteName())).To(BeEmpty(),
 			"missing service name")
-		Expect(assertServiceNamesPresent(namesSet, cluster.GetServiceReadName(), "cluster.local")).To(BeEmpty(),
+		Expect(assertServiceNamesPresent(namesSet, cluster.GetServiceReadName())).To(BeEmpty(),
 			"missing service name")
-		Expect(assertServiceNamesPresent(namesSet, cluster.GetServiceReadOnlyName(), "cluster.local")).To(BeEmpty(),
+		Expect(assertServiceNamesPresent(namesSet, cluster.GetServiceReadOnlyName())).To(BeEmpty(),
 			"missing service name")
 	})
 
@@ -524,9 +537,9 @@ var _ = Describe("look up for secrets", Ordered, func() {
 		It("should generate correctly the managed services names", func() {
 			namesSet := stringset.From(cluster.GetClusterAltDNSNames())
 			Expect(namesSet.Len()).To(Equal(20))
-			Expect(assertServiceNamesPresent(namesSet, "one", "cluster.local")).To(BeEmpty(),
+			Expect(assertServiceNamesPresent(namesSet, "one")).To(BeEmpty(),
 				"missing service name")
-			Expect(assertServiceNamesPresent(namesSet, "two", "cluster.local")).To(BeEmpty(),
+			Expect(assertServiceNamesPresent(namesSet, "two")).To(BeEmpty(),
 				"missing service name")
 		})
 
@@ -539,9 +552,9 @@ var _ = Describe("look up for secrets", Ordered, func() {
 			Expect(namesSet.Len()).To(Equal(12))
 			Expect(namesSet.Has(cluster.GetServiceReadName())).To(BeFalse())
 			Expect(namesSet.Has(cluster.GetServiceReadOnlyName())).To(BeFalse())
-			Expect(assertServiceNamesPresent(namesSet, "one", "cluster.local")).To(BeEmpty(),
+			Expect(assertServiceNamesPresent(namesSet, "one")).To(BeEmpty(),
 				"missing service name")
-			Expect(assertServiceNamesPresent(namesSet, "two", "cluster.local")).To(BeEmpty(),
+			Expect(assertServiceNamesPresent(namesSet, "two")).To(BeEmpty(),
 				"missing service name")
 		})
 	})
@@ -1905,7 +1918,11 @@ var _ = Describe("Cluster admission error", func() {
 	})
 
 	It("marks the cluster as not ready when the definition is invalid", func() {
-		cluster := &Cluster{}
+		cluster := &Cluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Generation: 4,
+			},
+		}
 		// Simulate a previously healthy cluster reporting Ready=True.
 		meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{
 			Type:    string(ConditionClusterReady),
@@ -1919,6 +1936,7 @@ var _ = Describe("Cluster admission error", func() {
 		readyCondition := meta.FindStatusCondition(cluster.Status.Conditions, string(ConditionClusterReady))
 		Expect(readyCondition).NotTo(BeNil())
 		Expect(readyCondition.Status).To(Equal(metav1.ConditionFalse))
+		Expect(readyCondition.ObservedGeneration).To(Equal(int64(4)))
 	})
 })
 
@@ -2016,5 +2034,26 @@ var _ = Describe("IsInitialized", func() {
 			},
 		}
 		Expect(cluster.IsInitialized()).To(BeFalse())
+	})
+})
+
+var _ = Describe("FailureDomainKeys", func() {
+	It("returns nil when no failure domain keys are configured", func() {
+		sync := &SynchronousReplicaConfiguration{}
+		Expect(sync.FailureDomainKeys()).To(BeNil())
+	})
+
+	It("returns the pod failure domain keys when only they are set", func() {
+		sync := &SynchronousReplicaConfiguration{
+			PodFailureDomainKeys: []string{"topology.kubernetes.io/zone"},
+		}
+		Expect(sync.FailureDomainKeys()).To(Equal([]string{"topology.kubernetes.io/zone"}))
+	})
+
+	It("returns the node failure domain keys when only they are set", func() {
+		sync := &SynchronousReplicaConfiguration{
+			NodeFailureDomainKeys: []string{"topology.kubernetes.io/zone"},
+		}
+		Expect(sync.FailureDomainKeys()).To(Equal([]string{"topology.kubernetes.io/zone"}))
 	})
 })

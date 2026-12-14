@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 package v1
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -513,6 +514,78 @@ var _ = Describe("configuration change validation", func() {
 	BeforeEach(func() {
 		v = &ClusterCustomValidator{}
 	})
+
+	It("accepts well-formed parameter names, including namespaced custom GUCs", func() {
+		clusterNew := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Parameters: map[string]string{
+						"work_mem":                      "16MB",
+						"auto_explain.log_min_duration": "100ms",
+						"some$ext.param$1":              "value",
+					},
+				},
+				StorageConfiguration: apiv1.StorageConfiguration{
+					Size: "10Gi",
+				},
+			},
+		}
+		Expect(v.validateConfiguration(clusterNew)).To(BeEmpty())
+	})
+
+	DescribeTable("rejects a parameter name that could inject a directive",
+		func(key string) {
+			clusterNew := &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Parameters: map[string]string{
+							key: "/bin/evil",
+						},
+					},
+					StorageConfiguration: apiv1.StorageConfiguration{
+						Size: "10Gi",
+					},
+				},
+			}
+			errs := v.validateConfiguration(clusterNew)
+			Expect(errs).To(HaveLen(1))
+			Expect(errs[0].Type).To(Equal(field.ErrorTypeInvalid))
+			Expect(errs[0].Field).To(HavePrefix("spec.postgresql.parameters"))
+		},
+		Entry("leading comment then newline", "#\narchive_command"),
+		Entry("valid name with a trailing newline injection", "archive_command\nrestart_after = 0"),
+		Entry("carriage return", "archive_command\rrestart_after = 0"),
+	)
+
+	DescribeTable("rejects a malformed parameter name",
+		func(key string) {
+			clusterNew := &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Parameters: map[string]string{
+							key: "value",
+						},
+					},
+					StorageConfiguration: apiv1.StorageConfiguration{
+						Size: "10Gi",
+					},
+				},
+			}
+			errs := v.validateConfiguration(clusterNew)
+			Expect(errs).To(HaveLen(1))
+			Expect(errs[0].Type).To(Equal(field.ErrorTypeInvalid))
+			Expect(errs[0].Field).To(HavePrefix("spec.postgresql.parameters"))
+		},
+		// The end anchor in the name regex matches end-of-text, not end-of-line,
+		// so a trailing newline is caught even though it carries no injected directive.
+		Entry("trailing newline", "archive_command\n"),
+		Entry("embedded NUL byte", "work_mem\x00"),
+		Entry("equals sign", "work_mem=128MB"),
+		Entry("leading whitespace", " work_mem"),
+		Entry("space in the middle", "work mem"),
+		Entry("hash character", "work#mem"),
+		Entry("empty string", ""),
+	)
 
 	It("produces no error when WAL size settings are correct", func() {
 		clusterNew := &apiv1.Cluster{
@@ -1930,8 +2003,10 @@ var _ = Describe("Number of synchronous replicas", func() {
 		It("can't have both new-style configuration and legacy one", func() {
 			cluster := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					Instances:       3,
+					Instances: 3,
+					//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 					MinSyncReplicas: 1,
+					//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 					MaxSyncReplicas: 2,
 					PostgresConfiguration: apiv1.PostgresConfiguration{
 						Synchronous: &apiv1.SynchronousReplicaConfiguration{
@@ -1948,7 +2023,8 @@ var _ = Describe("Number of synchronous replicas", func() {
 		It("should be a positive integer", func() {
 			cluster := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					Instances:       3,
+					Instances: 3,
+					//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 					MaxSyncReplicas: -3,
 				},
 			}
@@ -1958,7 +2034,8 @@ var _ = Describe("Number of synchronous replicas", func() {
 		It("should not be equal than the number of replicas", func() {
 			cluster := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					Instances:       3,
+					Instances: 3,
+					//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 					MaxSyncReplicas: 3,
 				},
 			}
@@ -1968,7 +2045,8 @@ var _ = Describe("Number of synchronous replicas", func() {
 		It("should not be greater than the number of replicas", func() {
 			cluster := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					Instances:       3,
+					Instances: 3,
+					//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 					MaxSyncReplicas: 5,
 				},
 			}
@@ -1978,7 +2056,8 @@ var _ = Describe("Number of synchronous replicas", func() {
 		It("can be zero", func() {
 			cluster := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					Instances:       3,
+					Instances: 3,
+					//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 					MaxSyncReplicas: 0,
 				},
 			}
@@ -1988,7 +2067,8 @@ var _ = Describe("Number of synchronous replicas", func() {
 		It("can be lower than the number of replicas", func() {
 			cluster := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					Instances:       3,
+					Instances: 3,
+					//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 					MaxSyncReplicas: 2,
 				},
 			}
@@ -2404,6 +2484,80 @@ var _ = Describe("validation of an external cluster", func() {
 		cluster.Spec.ExternalClusters[0].BarmanObjectStore = &apiv1.BarmanObjectStoreConfiguration{}
 		Expect(v.validateExternalClusters(cluster)).To(BeEmpty())
 	})
+
+	DescribeTable("rejects names and secret selectors that would escape the secrets directory",
+		func(mutate func(*apiv1.ExternalCluster)) {
+			ec := apiv1.ExternalCluster{
+				Name:                 "one",
+				ConnectionParameters: map[string]string{"dbname": "postgres"},
+			}
+			mutate(&ec)
+			cluster := &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{ExternalClusters: []apiv1.ExternalCluster{ec}},
+			}
+			Expect(v.validateExternalClusters(cluster)).ToNot(BeEmpty())
+		},
+		Entry("traversal in the name", func(ec *apiv1.ExternalCluster) {
+			ec.Name = "../pwned"
+		}),
+		Entry("separator in the name", func(ec *apiv1.ExternalCluster) {
+			ec.Name = "nested/pwned"
+		}),
+		Entry("traversal in the sslCert secret name", func(ec *apiv1.ExternalCluster) {
+			ec.SSLCert = &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "../pwned"},
+				Key:                  "tls.crt",
+			}
+		}),
+		Entry("traversal in the sslCert secret key", func(ec *apiv1.ExternalCluster) {
+			ec.SSLCert = &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "cert"},
+				Key:                  "../pwned",
+			}
+		}),
+	)
+
+	It("does not reject a password selector whose value would be unsafe as a path", func() {
+		// The password selector name and key are never joined into a
+		// filesystem path, so the webhook must leave them untouched.
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				ExternalClusters: []apiv1.ExternalCluster{
+					{
+						Name:                 "one",
+						ConnectionParameters: map[string]string{"dbname": "postgres"},
+						Password: &corev1.SecretKeySelector{
+							LocalObjectReference: corev1.LocalObjectReference{Name: "../pwned"},
+							Key:                  "../pwned",
+						},
+					},
+				},
+			},
+		}
+		Expect(v.validateExternalClusters(cluster)).To(BeEmpty())
+	})
+
+	It("accepts a well-formed name and secret selectors", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				ExternalClusters: []apiv1.ExternalCluster{
+					{
+						Name:                 "one",
+						ConnectionParameters: map[string]string{"dbname": "postgres"},
+						SSLCert: &corev1.SecretKeySelector{
+							LocalObjectReference: corev1.LocalObjectReference{Name: "cert"},
+							Key:                  "tls.crt",
+						},
+						Password: &corev1.SecretKeySelector{
+							LocalObjectReference: corev1.LocalObjectReference{Name: "creds"},
+							Key:                  "password",
+						},
+					},
+				},
+			},
+		}
+		Expect(v.validateExternalClusters(cluster)).To(BeEmpty())
+	})
 })
 
 var _ = Describe("bootstrap base backup validation", func() {
@@ -2480,6 +2634,74 @@ var _ = Describe("bootstrap base backup validation", func() {
 		}
 		result := v.validateBootstrapPgBaseBackupSource(recoveryCluster)
 		Expect(result).ToNot(BeEmpty())
+	})
+})
+
+var _ = Describe("pg_basebackup additionalArgs validation", func() {
+	var v *ClusterCustomValidator
+	BeforeEach(func() {
+		v = &ClusterCustomValidator{}
+	})
+
+	clusterWithArgs := func(args ...string) *apiv1.Cluster {
+		return &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Bootstrap: &apiv1.BootstrapConfiguration{
+					PgBaseBackup: &apiv1.BootstrapPgBaseBackup{
+						Source:         "test",
+						AdditionalArgs: args,
+					},
+				},
+			},
+		}
+	}
+
+	It("doesn't complain when pg_basebackup is not used or there are no arguments", func() {
+		Expect(v.validateBootstrapPgBaseBackupAdditionalArgs(&apiv1.Cluster{})).To(BeEmpty())
+		Expect(v.validateBootstrapPgBaseBackupAdditionalArgs(clusterWithArgs())).To(BeEmpty())
+	})
+
+	DescribeTable("accepts the arguments that don't interfere with the operator",
+		func(args ...string) {
+			Expect(v.validateBootstrapPgBaseBackupAdditionalArgs(clusterWithArgs(args...))).To(BeEmpty())
+		},
+		Entry("long options, with an attached or a separate value",
+			"--max-rate=50M", "--checkpoint", "fast", "--sync-method=syncfs", "--no-estimate-size"),
+		Entry("grouped short flags", "-vP"),
+		Entry("short options, with an attached or a separate value", "-r50M", "-c", "fast"),
+		Entry("a forbidden letter inside the value of an option", "-lbackup-D", "--label=my-D-backup"),
+		Entry("an abbreviation of an allowed option", "--check=fast"),
+	)
+
+	DescribeTable("rejects the options managed by the operator, however they are spelled",
+		func(arg string, expectedOption string) {
+			result := v.validateBootstrapPgBaseBackupAdditionalArgs(clusterWithArgs(arg))
+			Expect(result).To(HaveLen(1))
+			Expect(result[0].Type).To(Equal(field.ErrorTypeForbidden))
+			Expect(result[0].Detail).To(ContainSubstring(expectedOption))
+		},
+		Entry("short option", "-D", "-D"),
+		Entry("short option with an attached value", "-D/tmp/pgdata", "-D"),
+		Entry("long option with a value", "--pgdata=/tmp/pgdata", "--pgdata"),
+		Entry("long option without a value", "--help", "--help"),
+		Entry("short option grouped with allowed ones", "-nNPR", "-R"),
+		Entry("creation of a permanent slot", "--create-slot", "--create-slot"),
+		Entry("creation of a permanent slot, grouped short option", "-vC", "-C"),
+	)
+
+	// getopt_long accepts any unambiguous abbreviation of a long option
+	It("rejects the abbreviations of the options managed by the operator", func() {
+		result := v.validateBootstrapPgBaseBackupAdditionalArgs(clusterWithArgs("--pgd=/tmp/pgdata"))
+		Expect(result).To(HaveLen(1))
+		Expect(result[0].Detail).To(ContainSubstring("abbreviation of --pgdata"))
+	})
+
+	It("reports every forbidden argument, and only those", func() {
+		result := v.validateBootstrapPgBaseBackupAdditionalArgs(
+			clusterWithArgs("--host=foo", "--max-rate=50M", "-D", "/tmp"))
+		Expect(result).To(HaveLen(2))
+		Expect(result[0].Field).To(Equal("spec.bootstrap.pg_basebackup.additionalArgs[0]"))
+		Expect(result[1].Field).To(Equal("spec.bootstrap.pg_basebackup.additionalArgs[2]"))
 	})
 })
 
@@ -4599,6 +4821,32 @@ var _ = Describe("Recovery from volume snapshot validation", func() {
 		Expect(v.validateBootstrapRecoveryDataSource(cluster)).To(BeEmpty())
 	})
 
+	Context("without a WAL storage snapshot", func() {
+		var cluster *apiv1.Cluster
+
+		BeforeEach(func() {
+			cluster = clusterFromRecovery(&apiv1.BootstrapRecovery{
+				VolumeSnapshots: &apiv1.DataSource{
+					Storage: corev1.TypedLocalObjectReference{
+						APIGroup: ptr.To(volumesnapshotv1.GroupName),
+						Kind:     apiv1.VolumeSnapshotKind,
+						Name:     "pgdata",
+					},
+				},
+			})
+		})
+
+		It("requires a source for the WALs on creation", func() {
+			Expect(v.validateBootstrapRecoveryWalSource(cluster)).To(ConsistOf(
+				HaveField("Field", "spec.bootstrap.recovery.source")))
+		})
+
+		It("accepts a WAL storage added once the cluster is bootstrapped", func() {
+			Expect(v.validate(cluster)).ToNot(ContainElement(
+				HaveField("Field", "spec.bootstrap.recovery.source")))
+		})
+	})
+
 	When("using an nil apiGroup", func() {
 		It("accepts recovery from a PersistentVolumeClaim", func() {
 			cluster := clusterFromRecovery(&apiv1.BootstrapRecovery{
@@ -5261,6 +5509,64 @@ var _ = Describe("Validate hibernation", func() {
 			},
 		}
 		Expect(v.validateHibernationAnnotation(cluster)).To(HaveLen(1))
+	})
+})
+
+var _ = Describe("Validate skipEmptyWalArchiveCheck", func() {
+	var v *ClusterCustomValidator
+	BeforeEach(func() {
+		v = &ClusterCustomValidator{}
+	})
+
+	newCluster := func(value string) *apiv1.Cluster {
+		return &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{
+					utils.SkipEmptyWalArchiveCheck: value,
+				},
+			},
+		}
+	}
+
+	annotationPath := field.NewPath("metadata", "annotations", utils.SkipEmptyWalArchiveCheck).String()
+
+	It("should not warn if the annotation is not set", func() {
+		Expect(getSkipEmptyWalArchiveCheckWarnings(&apiv1.Cluster{})).To(BeEmpty())
+	})
+
+	DescribeTable("should not warn if the annotation has an allowed value",
+		func(value utils.AnnotationStatus) {
+			Expect(getSkipEmptyWalArchiveCheckWarnings(newCluster(string(value)))).To(BeEmpty())
+		},
+		Entry("enabled", utils.AnnotationStatusEnabled),
+		Entry("disabled", utils.AnnotationStatusDisabled),
+	)
+
+	DescribeTable("should warn and list the allowed values if the annotation has any other value",
+		func(value string) {
+			warnings := getSkipEmptyWalArchiveCheckWarnings(newCluster(value))
+			Expect(warnings).To(HaveLen(1))
+			Expect(warnings[0]).To(ContainSubstring(annotationPath))
+			Expect(warnings[0]).To(ContainSubstring(`%q`, value))
+			Expect(warnings[0]).To(ContainSubstring(`"enabled"`))
+			Expect(warnings[0]).To(ContainSubstring(`"disabled"`))
+		},
+		Entry("a misspelled value", "enable"),
+		Entry("an empty value", ""),
+	)
+
+	// The reconciliation loop validates existing clusters as if they were being
+	// created, and stops reconciling a cluster that fails validation.
+	It("is a warning and not an error", func() {
+		cluster := newCluster("enable")
+		cluster.Name = "cluster-example"
+		cluster.Spec.Instances = 3
+		cluster.Spec.StorageConfiguration.Size = "1Gi"
+		cluster.SetDefaults()
+
+		warnings, err := v.ValidateCreate(context.Background(), cluster)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(warnings).To(ContainElement(ContainSubstring(annotationPath)))
 	})
 })
 
@@ -5978,6 +6284,111 @@ var _ = Describe("validateExtensions", func() {
 		Expect(err[3].Field).To(ContainSubstring("bin_path[0]"))
 	})
 
+	It("returns an error for an absolute path with embedded traversal that escapes", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Extensions: []apiv1.ExtensionConfiguration{
+						{
+							Name: "extOne",
+							ImageVolumeSource: corev1.ImageVolumeSource{
+								Reference: "extOne",
+							},
+							ExtensionControlPath: []string{
+								"/a/../../../../etc",
+							},
+						},
+					},
+				},
+			},
+		}
+
+		err := v.validateExtensions(cluster)
+		Expect(err).To(HaveLen(1))
+		Expect(err[0].Field).To(ContainSubstring("extension_control_path[0]"))
+	})
+
+	It("returns no error for a path traversal that does not escape", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Extensions: []apiv1.ExtensionConfiguration{
+						{
+							Name: "extOne",
+							ImageVolumeSource: corev1.ImageVolumeSource{
+								Reference: "extOne",
+							},
+							ExtensionControlPath: []string{
+								"/opt/custom/share",
+							},
+							DynamicLibraryPath: []string{
+								"a/b/../../share",
+							},
+						},
+					},
+				},
+			},
+		}
+
+		Expect(v.validateExtensions(cluster)).To(BeEmpty())
+	})
+
+	It("returns an error for a relative path that escapes via leading traversal", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Extensions: []apiv1.ExtensionConfiguration{
+						{
+							Name: "extOne",
+							ImageVolumeSource: corev1.ImageVolumeSource{
+								Reference: "extOne",
+							},
+							ExtensionControlPath: []string{
+								"../../mount-evil",
+							},
+						},
+					},
+				},
+			},
+		}
+
+		err := v.validateExtensions(cluster)
+		Expect(err).To(HaveLen(1))
+		Expect(err[0].Field).To(ContainSubstring("extension_control_path[0]"))
+	})
+
+	It("returns an error for a path that escapes only once joined under a deeper, realistic mount point", func() {
+		// the Collect*Paths functions join these paths under a
+		// multi-segment mount point at runtime (e.g. "/extensions/<name>"),
+		// not a single-segment one. A containment check resolved against a
+		// shallower placeholder base would wrongly accept these.
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Extensions: []apiv1.ExtensionConfiguration{
+						{
+							Name: "extOne",
+							ImageVolumeSource: corev1.ImageVolumeSource{
+								Reference: "extOne",
+							},
+							ExtensionControlPath: []string{
+								"../mount/lib",
+							},
+							DynamicLibraryPath: []string{
+								"../../../mount/x",
+							},
+						},
+					},
+				},
+			},
+		}
+
+		err := v.validateExtensions(cluster)
+		Expect(err).To(HaveLen(2))
+		Expect(err[0].Field).To(ContainSubstring("extension_control_path[0]"))
+		Expect(err[1].Field).To(ContainSubstring("dynamic_library_path[0]"))
+	})
+
 	It("returns errors for duplicates in both LdLibraryPath and BinPath", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
@@ -6355,6 +6766,7 @@ var _ = Describe("getInTreeBarmanWarnings", func() {
 		warnings := getInTreeBarmanWarnings(cluster)
 		Expect(warnings).To(HaveLen(1))
 		Expect(warnings[0]).To(ContainSubstring("spec.backup.barmanObjectStore"))
+		Expect(warnings[0]).To(ContainSubstring("removed in CloudNativePG 1.32.0"))
 	})
 
 	It("returns warnings for multiple external clusters with BarmanObjectStore", func() {
@@ -6697,6 +7109,77 @@ var _ = Describe("failoverQuorum validation", func() {
 		errList := v.validateFailoverQuorum(cluster)
 		Expect(errList).To(HaveLen(1))
 	})
+
+	Context("with the wildcard in the standby names", func() {
+		newCluster := func(pre, post []string, failoverQuorum bool) *apiv1.Cluster {
+			return &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					Instances: 3,
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Synchronous: &apiv1.SynchronousReplicaConfiguration{
+							Number:           2,
+							StandbyNamesPre:  pre,
+							StandbyNamesPost: post,
+							FailoverQuorum:   failoverQuorum,
+						},
+					},
+				},
+			}
+		}
+
+		initialized := []metav1.Condition{{
+			Type:   string(apiv1.ConditionInitialized),
+			Status: metav1.ConditionTrue,
+		}}
+
+		DescribeTable("rejects the wildcard on a cluster that is not initialized",
+			func(pre, post []string) {
+				Expect(v.validateFailoverQuorum(newCluster(pre, post, false))).To(BeEmpty())
+				Expect(v.validateFailoverQuorum(newCluster(pre, post, true))).To(HaveLen(1))
+			},
+			Entry("in standbyNamesPre", []string{"*"}, nil),
+			Entry("in standbyNamesPost", nil, []string{"*"}),
+		)
+
+		It("accepts the wildcard on an initialized cluster and warns about it", func() {
+			cluster := newCluster([]string{"*"}, nil, true)
+			cluster.Status.Conditions = initialized
+
+			Expect(v.validateFailoverQuorum(cluster)).To(BeEmpty())
+			Expect(v.getAdmissionWarnings(cluster)).To(ContainElement(ContainSubstring(`"*"`)))
+			Expect(v.getAdmissionWarnings(newCluster([]string{"*"}, nil, false))).
+				ToNot(ContainElement(ContainSubstring(`"*"`)))
+		})
+
+		It("rejects an update that introduces it", func() {
+			running := func(pre []string, failoverQuorum bool) *apiv1.Cluster {
+				cluster := newCluster(pre, nil, failoverQuorum)
+				cluster.Status.Conditions = initialized
+				return cluster
+			}
+
+			Expect(v.validateClusterChanges(running([]string{"*"}, true), running([]string{"*"}, true))).
+				To(BeEmpty())
+			Expect(v.validateClusterChanges(running([]string{"*"}, false), running(nil, true))).
+				To(BeEmpty())
+			Expect(v.validateClusterChanges(running([]string{"*"}, true), running(nil, true))).
+				To(HaveLen(1))
+			Expect(v.validateClusterChanges(running([]string{"*"}, true), running([]string{"*"}, false))).
+				To(HaveLen(1))
+		})
+
+		It("reports the wildcard error once on a cluster that is not initialized", func() {
+			updated := newCluster([]string{"*"}, nil, true)
+			errs := append(v.validate(updated), v.validateClusterChanges(updated, newCluster(nil, nil, true))...)
+			var wildcardErrs field.ErrorList
+			for _, err := range errs {
+				if strings.Contains(err.Detail, `"*"`) {
+					wildcardErrs = append(wildcardErrs, err)
+				}
+			}
+			Expect(wildcardErrs).To(HaveLen(1))
+		})
+	})
 })
 
 var _ = Describe("podSelectorRefs validation", func() {
@@ -6892,5 +7375,425 @@ var _ = Describe("ServiceAccount configuration validation", func() {
 		Expect(result).To(HaveLen(1))
 		Expect(result[0].Field).To(Equal("spec.serviceAccountName"))
 		Expect(result[0].Detail).To(ContainSubstring("mutually exclusive"))
+	})
+})
+
+var _ = Describe("getPrimaryIsolationTimingWarnings", func() {
+	clusterWith := func(enabled *bool, requestTimeout int, lease *apiv1.PrimaryLeaseConfiguration) *apiv1.Cluster {
+		return &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Instances:    3,
+				PrimaryLease: lease,
+				Probes: &apiv1.ProbesConfiguration{
+					Liveness: &apiv1.LivenessProbe{
+						IsolationCheck: &apiv1.IsolationCheckConfiguration{
+							Enabled:        enabled,
+							RequestTimeout: requestTimeout,
+						},
+					},
+				},
+			},
+		}
+	}
+
+	It("returns no warning with the default timings", func() {
+		Expect(getPrimaryIsolationTimingWarnings(clusterWith(ptr.To(true), 1000, nil))).To(BeEmpty())
+	})
+
+	DescribeTable("warns when the step-down bound is not below the lease duration",
+		func(requestTimeout int, renewDeadline int32) {
+			cluster := clusterWith(ptr.To(true), requestTimeout, &apiv1.PrimaryLeaseConfiguration{
+				RenewDeadlineSeconds: ptr.To(renewDeadline),
+			})
+			warnings := getPrimaryIsolationTimingWarnings(cluster)
+			Expect(warnings).To(HaveLen(1))
+			Expect(warnings[0]).To(ContainSubstring("15s"))
+		},
+		// 12s + 2s + 1s = 15s: a replica may promote at the same instant the
+		// isolated primary asks for its shutdown, so there is no margin left.
+		Entry("exactly at the lease duration", 1000, int32(12)),
+		Entry("past it through the request timeout alone", 3000, int32(10)),
+	)
+
+	It("returns no warning when the isolation check is disabled", func() {
+		cluster := clusterWith(ptr.To(false), 1000, &apiv1.PrimaryLeaseConfiguration{
+			RenewDeadlineSeconds: ptr.To(int32(14)),
+		})
+		Expect(getPrimaryIsolationTimingWarnings(cluster)).To(BeEmpty())
+	})
+
+	It("returns no warning when the isolation check has not been defaulted", func() {
+		cluster := clusterWith(nil, 1000, &apiv1.PrimaryLeaseConfiguration{
+			RenewDeadlineSeconds: ptr.To(int32(14)),
+		})
+		Expect(getPrimaryIsolationTimingWarnings(cluster)).To(BeEmpty())
+		Expect(getPrimaryIsolationTimingWarnings(&apiv1.Cluster{})).To(BeEmpty())
+	})
+
+	It("is reported through the admission warnings", func() {
+		cluster := clusterWith(ptr.To(true), 1000, &apiv1.PrimaryLeaseConfiguration{
+			RenewDeadlineSeconds: ptr.To(int32(14)),
+		})
+		v := &ClusterCustomValidator{}
+		Expect(v.getAdmissionWarnings(cluster)).To(ContainElement(ContainSubstring("isolated primary")))
+	})
+})
+
+var _ = Describe("getLivenessProbeGracePeriodWarnings", func() {
+	clusterWith := func(leaseDuration *int32, gracePeriod *int64) *apiv1.Cluster {
+		cluster := &apiv1.Cluster{Spec: apiv1.ClusterSpec{Instances: 3}}
+		if leaseDuration != nil {
+			cluster.Spec.PrimaryLease = &apiv1.PrimaryLeaseConfiguration{LeaseDurationSeconds: leaseDuration}
+		}
+		if gracePeriod != nil {
+			cluster.Spec.Probes = &apiv1.ProbesConfiguration{
+				Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{TerminationGracePeriodSeconds: gracePeriod}},
+			}
+		}
+		return cluster
+	}
+
+	It("returns no warning with the default timings", func() {
+		Expect(getLivenessProbeGracePeriodWarnings(&apiv1.Cluster{})).To(BeEmpty())
+	})
+
+	DescribeTable("checks the default grace period derived from the lease",
+		func(leaseDuration int32, expectWarning bool) {
+			warnings := getLivenessProbeGracePeriodWarnings(clusterWith(ptr.To(leaseDuration), nil))
+			if expectWarning {
+				Expect(warnings).To(HaveLen(1))
+				return
+			}
+			Expect(warnings).To(BeEmpty())
+		},
+		// The default is a third of the lease: 2s for 7s and 6s, against a
+		// limit of 2s and 1s.
+		Entry("at the shortest lease the default fits", int32(7), false),
+		Entry("below it", int32(6), true),
+		Entry("with a long lease", int32(60), false),
+	)
+
+	DescribeTable("checks the grace period set by the user",
+		func(leaseDuration *int32, gracePeriod int64, expectWarning bool) {
+			warnings := getLivenessProbeGracePeriodWarnings(clusterWith(leaseDuration, ptr.To(gracePeriod)))
+			if expectWarning {
+				Expect(warnings).To(HaveLen(1))
+				Expect(warnings[0]).To(ContainSubstring("%ds", gracePeriod))
+				return
+			}
+			Expect(warnings).To(BeEmpty())
+		},
+		Entry("at the limit of the default lease", nil, int64(10), false),
+		Entry("past the limit of the default lease", nil, int64(11), true),
+		Entry("a short lease with a value that fits", ptr.To(int32(6)), int64(1), false),
+		Entry("a long lease with a value past its limit", ptr.To(int32(30)), int64(26), true),
+	)
+
+	It("is reported through the admission warnings", func() {
+		v := &ClusterCustomValidator{}
+		Expect(v.getAdmissionWarnings(clusterWith(nil, ptr.To(int64(30))))).
+			To(ContainElement(ContainSubstring("stuck primary")))
+	})
+})
+
+var _ = Describe("getSynchronousReplicationWarnings", func() {
+	It("returns no warning for a single-instance cluster", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{Instances: 1},
+		}
+		Expect(getSynchronousReplicationWarnings(cluster)).To(BeEmpty())
+	})
+
+	It("returns a warning for a multi-instance cluster with no synchronous replication", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{Instances: 3},
+		}
+		Expect(getSynchronousReplicationWarnings(cluster)).To(HaveLen(1))
+	})
+
+	It("returns no warning when the current synchronous replication API is configured", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Instances: 3,
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Synchronous: &apiv1.SynchronousReplicaConfiguration{
+						Method: apiv1.SynchronousReplicaConfigurationMethodAny,
+						Number: 1,
+					},
+				},
+			},
+		}
+		Expect(getSynchronousReplicationWarnings(cluster)).To(BeEmpty())
+	})
+
+	It("returns no warning when the legacy synchronous replication API is configured", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Instances: 3,
+				//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+				MinSyncReplicas: 1,
+			},
+		}
+		Expect(getSynchronousReplicationWarnings(cluster)).To(BeEmpty())
+	})
+
+	It("returns a warning when only maxSyncReplicas is set", func() {
+		// minSyncReplicas is the floor that self-healing can't erase: with it
+		// left at zero, a transient shortfall of ready replicas collapses the
+		// effective synchronous requirement to zero (see getSyncReplicasData
+		// in pkg/postgres/replication/legacy.go), so maxSyncReplicas alone does
+		// not guarantee durability.
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Instances: 3,
+				//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+				MaxSyncReplicas: 2,
+			},
+		}
+		Expect(getSynchronousReplicationWarnings(cluster)).To(HaveLen(1))
+	})
+
+	It("returns no warning for a replica cluster", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Instances: 3,
+				ReplicaCluster: &apiv1.ReplicaClusterConfiguration{
+					Enabled: ptr.To(true),
+				},
+			},
+		}
+		Expect(getSynchronousReplicationWarnings(cluster)).To(BeEmpty())
+	})
+
+	It("returns a warning for a two-instance cluster with no synchronous replication", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{Instances: 2},
+		}
+		Expect(getSynchronousReplicationWarnings(cluster)).To(HaveLen(1))
+	})
+
+	It("is raised on both creation and update", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{Instances: 3},
+		}
+		v := &ClusterCustomValidator{}
+
+		createWarnings, _ := v.ValidateCreate(context.Background(), cluster)
+		Expect(createWarnings).To(ContainElement(ContainSubstring("no synchronous replication configured")))
+
+		updateWarnings, _ := v.ValidateUpdate(context.Background(), cluster, cluster)
+		Expect(updateWarnings).To(ContainElement(ContainSubstring("no synchronous replication configured")))
+	})
+})
+
+var _ = Describe("getLegacySynchronousReplicationWarnings", func() {
+	It("returns no warning when only the current synchronous replication API is configured", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Instances: 3,
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Synchronous: &apiv1.SynchronousReplicaConfiguration{
+						Method: apiv1.SynchronousReplicaConfigurationMethodAny,
+						Number: 1,
+					},
+				},
+			},
+		}
+		Expect(getLegacySynchronousReplicationWarnings(cluster)).To(BeEmpty())
+	})
+
+	DescribeTable("lists the legacy fields in use in a single warning",
+		func(configure func(*apiv1.Cluster), expectedPaths string) {
+			cluster := &apiv1.Cluster{Spec: apiv1.ClusterSpec{Instances: 3}}
+			configure(cluster)
+
+			warnings := getLegacySynchronousReplicationWarnings(cluster)
+			Expect(warnings).To(HaveLen(1))
+			Expect(warnings[0]).To(ContainSubstring("Found usage in: " + expectedPaths + "."))
+		},
+		Entry("minSyncReplicas", func(c *apiv1.Cluster) {
+			//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+			c.Spec.MinSyncReplicas = 1
+		}, "spec.minSyncReplicas"),
+		Entry("maxSyncReplicas", func(c *apiv1.Cluster) {
+			//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+			c.Spec.MaxSyncReplicas = 2
+		}, "spec.maxSyncReplicas"),
+		Entry("syncReplicaElectionConstraint", func(c *apiv1.Cluster) {
+			//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+			c.Spec.PostgresConfiguration.SyncReplicaElectionConstraint.Enabled = true
+		}, "spec.postgresql.syncReplicaElectionConstraint"),
+		Entry("all of them", func(c *apiv1.Cluster) {
+			//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+			c.Spec.MinSyncReplicas = 1
+			//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+			c.Spec.MaxSyncReplicas = 2
+			//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
+			c.Spec.PostgresConfiguration.SyncReplicaElectionConstraint.Enabled = true
+		}, "spec.minSyncReplicas, spec.maxSyncReplicas, spec.postgresql.syncReplicaElectionConstraint"),
+	)
+})
+
+var _ = Describe("getFailureDomainTopologyWarnings", func() {
+	makeCluster := func(failureDomainKeys []string, conditions []metav1.Condition) *apiv1.Cluster {
+		cluster := &apiv1.Cluster{}
+		cluster.Spec.PostgresConfiguration.Synchronous = &apiv1.SynchronousReplicaConfiguration{
+			Method:                apiv1.SynchronousReplicaConfigurationMethodAny,
+			Number:                1,
+			NodeFailureDomainKeys: failureDomainKeys,
+		}
+		cluster.Status.Conditions = conditions
+		return cluster
+	}
+
+	It("returns no warning when no failure domain keys are set", func() {
+		cluster := makeCluster(nil, []metav1.Condition{
+			{
+				Type:    string(apiv1.ConditionSyncReplicationTopologySatisfied),
+				Status:  metav1.ConditionFalse,
+				Reason:  string(apiv1.ConditionReasonInsufficientCrossDomainReplicas),
+				Message: "No cross-domain replica exists.",
+			},
+		})
+		Expect(getFailureDomainTopologyWarnings(cluster)).To(BeEmpty())
+	})
+
+	It("returns no warning when the condition is True", func() {
+		cluster := makeCluster([]string{"topology.kubernetes.io/zone"}, []metav1.Condition{
+			{
+				Type:    string(apiv1.ConditionSyncReplicationTopologySatisfied),
+				Status:  metav1.ConditionTrue,
+				Reason:  string(apiv1.ConditionReasonTopologySatisfied),
+				Message: "Enough electable synchronous standbys are in a different failure domain than the primary.",
+			},
+		})
+		Expect(getFailureDomainTopologyWarnings(cluster)).To(BeEmpty())
+	})
+
+	It("returns no warning when the condition is absent", func() {
+		cluster := makeCluster([]string{"topology.kubernetes.io/zone"}, nil)
+		Expect(getFailureDomainTopologyWarnings(cluster)).To(BeEmpty())
+	})
+
+	It("returns a warning when the condition is False due to insufficient cross-domain replicas", func() {
+		cluster := makeCluster([]string{"topology.kubernetes.io/zone"}, []metav1.Condition{
+			{
+				Type:    string(apiv1.ConditionSyncReplicationTopologySatisfied),
+				Status:  metav1.ConditionFalse,
+				Reason:  string(apiv1.ConditionReasonInsufficientCrossDomainReplicas),
+				Message: "Not enough electable synchronous standbys in a different failure domain than the primary.",
+			},
+		})
+		warnings := getFailureDomainTopologyWarnings(cluster)
+		Expect(warnings).To(HaveLen(1))
+		Expect(warnings[0]).To(ContainSubstring("topology constraint is not currently satisfied"))
+		Expect(warnings[0]).To(ContainSubstring("Not enough electable synchronous standbys"))
+	})
+
+	It("returns a warning when the condition is False due to topology not extracted", func() {
+		cluster := makeCluster([]string{"topology.kubernetes.io/zone"}, []metav1.Condition{
+			{
+				Type:    string(apiv1.ConditionSyncReplicationTopologySatisfied),
+				Status:  metav1.ConditionFalse,
+				Reason:  string(apiv1.ConditionReasonTopologyNotExtracted),
+				Message: "Topology labels could not be extracted from pods or nodes.",
+			},
+		})
+		warnings := getFailureDomainTopologyWarnings(cluster)
+		Expect(warnings).To(HaveLen(1))
+		Expect(warnings[0]).To(ContainSubstring("topology constraint is not currently satisfied"))
+		Expect(warnings[0]).To(ContainSubstring("Topology labels could not be extracted"))
+	})
+})
+
+var _ = Describe("pg_basebackup tablespaceMapping validation", func() {
+	var v *ClusterCustomValidator
+	BeforeEach(func() {
+		v = &ClusterCustomValidator{}
+	})
+
+	clusterWithMapping := func(entries ...apiv1.TablespaceMappingEntry) *apiv1.Cluster {
+		return &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				ExternalClusters: []apiv1.ExternalCluster{{Name: "origin"}},
+				Tablespaces: []apiv1.TablespaceConfiguration{
+					{Name: "fast"},
+					{Name: "archive"},
+				},
+				Bootstrap: &apiv1.BootstrapConfiguration{
+					PgBaseBackup: &apiv1.BootstrapPgBaseBackup{
+						Source:            "origin",
+						TablespaceMapping: entries,
+					},
+				},
+			},
+		}
+	}
+
+	It("accepts a valid mapping", func() {
+		cluster := clusterWithMapping(
+			apiv1.TablespaceMappingEntry{Name: "fast", SourceLocation: "/data/pg/fast"},
+			apiv1.TablespaceMappingEntry{Name: "archive", SourceLocation: "/data/pg/archive"},
+		)
+		Expect(v.validateBootstrapPgBaseBackupSource(cluster)).To(BeEmpty())
+	})
+
+	It("accepts a missing mapping", func() {
+		Expect(v.validateBootstrapPgBaseBackupSource(clusterWithMapping())).To(BeEmpty())
+	})
+
+	It("rejects a tablespace not declared in spec.tablespaces", func() {
+		cluster := clusterWithMapping(
+			apiv1.TablespaceMappingEntry{Name: "unknown", SourceLocation: "/data/pg/unknown"})
+		result := v.validateBootstrapPgBaseBackupSource(cluster)
+		Expect(result).To(HaveLen(1))
+		Expect(result[0].Field).To(Equal("spec.bootstrap.pg_basebackup.tablespaceMapping[0].name"))
+	})
+
+	It("rejects a relative source location", func() {
+		cluster := clusterWithMapping(
+			apiv1.TablespaceMappingEntry{Name: "fast", SourceLocation: "data/pg/fast"})
+		result := v.validateBootstrapPgBaseBackupSource(cluster)
+		Expect(result).To(HaveLen(1))
+		Expect(result[0].Field).To(Equal("spec.bootstrap.pg_basebackup.tablespaceMapping[0].sourceLocation"))
+	})
+
+	It("rejects a source location containing '='", func() {
+		cluster := clusterWithMapping(
+			apiv1.TablespaceMappingEntry{Name: "fast", SourceLocation: "/data/pg=fast"})
+		result := v.validateBootstrapPgBaseBackupSource(cluster)
+		Expect(result).To(HaveLen(1))
+		Expect(result[0].Field).To(Equal("spec.bootstrap.pg_basebackup.tablespaceMapping[0].sourceLocation"))
+	})
+
+	It("rejects a source location containing a backslash", func() {
+		cluster := clusterWithMapping(
+			apiv1.TablespaceMappingEntry{Name: "fast", SourceLocation: `/data/pg\fast`})
+		result := v.validateBootstrapPgBaseBackupSource(cluster)
+		Expect(result).To(HaveLen(1))
+		Expect(result[0].Field).To(Equal("spec.bootstrap.pg_basebackup.tablespaceMapping[0].sourceLocation"))
+	})
+
+	It("rejects a duplicated source location", func() {
+		cluster := clusterWithMapping(
+			apiv1.TablespaceMappingEntry{Name: "fast", SourceLocation: "/data/pg/ts"},
+			apiv1.TablespaceMappingEntry{Name: "archive", SourceLocation: "/data/pg/ts"},
+		)
+		result := v.validateBootstrapPgBaseBackupSource(cluster)
+		Expect(result).To(HaveLen(1))
+		Expect(result[0].Type).To(Equal(field.ErrorTypeDuplicate))
+		Expect(result[0].Field).To(Equal("spec.bootstrap.pg_basebackup.tablespaceMapping[1].sourceLocation"))
+	})
+
+	// pg_basebackup canonicalizes the paths before matching them
+	It("rejects the same source location written in a different way", func() {
+		cluster := clusterWithMapping(
+			apiv1.TablespaceMappingEntry{Name: "fast", SourceLocation: "/data/pg/ts"},
+			apiv1.TablespaceMappingEntry{Name: "archive", SourceLocation: "/data//pg/./ts/"},
+		)
+		result := v.validateBootstrapPgBaseBackupSource(cluster)
+		Expect(result).To(HaveLen(1))
+		Expect(result[0].Type).To(Equal(field.ErrorTypeDuplicate))
+		Expect(result[0].Field).To(Equal("spec.bootstrap.pg_basebackup.tablespaceMapping[1].sourceLocation"))
 	})
 })

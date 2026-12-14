@@ -21,11 +21,13 @@ package e2e
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -38,7 +40,10 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/exec"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/fencing"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/logs"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objects"
+	podutils "github.com/cloudnative-pg/cloudnative-pg/tests/utils/pods"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/run"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/timeouts"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/yaml"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -191,6 +196,7 @@ var _ = Describe("Synchronous Replicas", Label(tests.LabelReplication), func() {
 					cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
 					g.Expect(err).ToNot(HaveOccurred())
 
+					//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 					cluster.Spec.MaxSyncReplicas = 1
 					g.Expect(env.Client.Update(env.Ctx, cluster)).To(Succeed())
 				}, RetryTimeout, 5).Should(Succeed())
@@ -214,15 +220,17 @@ var _ = Describe("Synchronous Replicas", Label(tests.LabelReplication), func() {
 				cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
 				Expect(err).ToNot(HaveOccurred())
 				// Expect an error. MaxSyncReplicas must be lower than the number of instances
+				//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 				cluster.Spec.MaxSyncReplicas = 2
-				err = env.Client.Update(env.Ctx, cluster)
+				err = objects.Update(env.Ctx, env.Client, cluster)
 				Expect(err).To(HaveOccurred())
 
 				cluster, err = clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
 				Expect(err).ToNot(HaveOccurred())
 				// Expect an error. MinSyncReplicas must be lower than MaxSyncReplicas
+				//nolint:staticcheck // legacy synchronous replication, deprecated but still supported until 1.33
 				cluster.Spec.MinSyncReplicas = 2
-				err = env.Client.Update(env.Ctx, cluster)
+				err = objects.Update(env.Ctx, env.Client, cluster)
 				Expect(err).To(HaveOccurred())
 			})
 		})
@@ -312,6 +320,69 @@ var _ = Describe("Synchronous Replicas", Label(tests.LabelReplication), func() {
 				}, RetryTimeout, 5).Should(Succeed())
 				compareSynchronousStandbyNames(namespace, clusterName, "FIRST 1 (\"preSyncReplica\"")
 				compareSynchronousStandbyNames(namespace, clusterName, "\"postSyncReplica\")")
+			})
+		})
+
+		Context("failover quorum", func() {
+			It("keeps the published status when a replica restarts", func() {
+				const (
+					namespacePrefix = "failover-quorum-replica-restart"
+					sampleFile      = fixturesDir + "/sync_replicas/failover-quorum.yaml.template"
+				)
+				clusterName, err := yaml.GetResourceNameFromYAML(env.Scheme, sampleFile)
+				Expect(err).ToNot(HaveOccurred())
+
+				namespace, err := env.CreateUniqueTestNamespace(env.Ctx, env.Client, namespacePrefix)
+				Expect(err).ToNot(HaveOccurred())
+				clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, clusterName, sampleFile)
+
+				getFailoverQuorum := func() (*apiv1.FailoverQuorum, error) {
+					failoverQuorum := &apiv1.FailoverQuorum{}
+					err := env.Client.Get(env.Ctx,
+						client.ObjectKey{Namespace: namespace, Name: clusterName}, failoverQuorum)
+					return failoverQuorum, err
+				}
+
+				var published *apiv1.FailoverQuorum
+				By("waiting for the failover quorum status to be published", func() {
+					Eventually(func(g Gomega) {
+						var err error
+						published, err = getFailoverQuorum()
+						g.Expect(err).ToNot(HaveOccurred())
+						g.Expect(published.Status.StandbyNames).To(HaveLen(2))
+					}, RetryTimeout).Should(Succeed())
+				})
+
+				// The replica that comes first by name: without a stable order
+				// of the standbys, the other one is listed before it while it
+				// is not ready
+				replicaName := slices.Min(published.Status.StandbyNames)
+				var oldUID types.UID
+				By("deleting a replica", func() {
+					pod, err := podutils.Get(env.Ctx, env.Client, namespace, replicaName)
+					Expect(err).ToNot(HaveOccurred())
+					oldUID = pod.UID
+
+					quickDelete := &client.DeleteOptions{GracePeriodSeconds: &quickDeletionPeriod}
+					Expect(podutils.Delete(env.Ctx, env.Client, namespace, replicaName, quickDelete)).To(Succeed())
+				})
+
+				By("waiting for the replica to be ready again", func() {
+					Eventually(func(g Gomega) {
+						pod, err := podutils.Get(env.Ctx, env.Client, namespace, replicaName)
+						g.Expect(err).ToNot(HaveOccurred())
+						g.Expect(pod.UID).ToNot(Equal(oldUID))
+						g.Expect(utils.IsPodReady(*pod)).To(BeTrue())
+					}, testTimeouts[timeouts.ClusterIsReadyQuick]).Should(Succeed())
+					clusterasserts.AssertClusterIsReady(env, namespace, clusterName,
+						testTimeouts[timeouts.ClusterIsReadyQuick])
+				})
+
+				By("verifying that the status has not been written in the meantime", func() {
+					failoverQuorum, err := getFailoverQuorum()
+					Expect(err).ToNot(HaveOccurred())
+					Expect(failoverQuorum.ResourceVersion).To(Equal(published.ResourceVersion))
+				})
 			})
 		})
 
@@ -437,7 +508,7 @@ var _ = Describe("Synchronous Replicas", Label(tests.LabelReplication), func() {
 					}
 					cluster.Annotations[utils.ReconciliationLoopAnnotationName] = "disabled"
 
-					err = env.Client.Patch(env.Ctx, cluster, client.MergeFrom(origCluster))
+					err = objects.Patch(env.Ctx, env.Client, cluster, client.MergeFrom(origCluster))
 					Expect(err).ToNot(HaveOccurred())
 				})
 
@@ -466,7 +537,7 @@ var _ = Describe("Synchronous Replicas", Label(tests.LabelReplication), func() {
 					}
 					delete(cluster.Annotations, utils.ReconciliationLoopAnnotationName)
 
-					err = env.Client.Patch(env.Ctx, cluster, client.MergeFrom(origCluster))
+					err = objects.Patch(env.Ctx, env.Client, cluster, client.MergeFrom(origCluster))
 					Expect(err).ToNot(HaveOccurred())
 				})
 

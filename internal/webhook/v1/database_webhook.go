@@ -21,6 +21,7 @@ package v1
 
 import (
 	"context"
+	"strings"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/cloudnative-pg/machinery/pkg/stringset"
@@ -65,7 +66,7 @@ type DatabaseCustomDefaulter struct{}
 
 // Default implements webhook.CustomDefaulter so a webhook will be registered for the Kind Database.
 func (d *DatabaseCustomDefaulter) Default(_ context.Context, database *apiv1.Database) error {
-	databaseLog.Info("Defaulting for database", "name", database.GetName(), "namespace", database.GetNamespace())
+	databaseLog.Debug("Defaulting for database", "name", database.GetName(), "namespace", database.GetNamespace())
 
 	// The Database kind currently has no defaults to apply.
 	return nil
@@ -144,6 +145,7 @@ func (v *DatabaseCustomValidator) validate(d *apiv1.Database) (allErrs field.Err
 		v.validateSchemas,
 		v.validateFDWs,
 		v.validateForeignServers,
+		v.validatePermissions,
 	}
 
 	for _, validate := range validations {
@@ -186,18 +188,80 @@ func (v *DatabaseCustomValidator) validateSchemas(d *apiv1.Database) field.Error
 
 	schemaNames := stringset.New()
 	for i, schemaSpec := range d.Spec.Schemas {
+		itemPath := field.NewPath("spec", "schemas").Index(i)
+
 		name := schemaSpec.Name
 		if schemaNames.Has(name) {
-			result = append(
-				result,
-				field.Duplicate(
-					field.NewPath("spec", "schemas").Index(i).Child("name"),
-					name,
-				),
-			)
+			result = append(result, field.Duplicate(itemPath.Child("name"), name))
 		}
 
 		schemaNames.Put(name)
+
+		if schemaSpec.Permissions != nil {
+			permissionsPath := itemPath.Child("permissions")
+			result = append(result, validateUsageNames(permissionsPath.Child("usage"), schemaSpec.Permissions.Usage)...)
+			result = append(result, validateUsageNames(permissionsPath.Child("create"), schemaSpec.Permissions.Create)...)
+		}
+	}
+
+	return result
+}
+
+// validatePermissions validates the database-level permissions.
+//
+// The `all` list is a shortcut for the three individual privileges, so it is
+// expanded before checking: for each privilege, a role can appear only once,
+// either granted or revoked. Repeating the same entry is most likely a mistake
+// in the specification, so it is rejected too.
+func (v *DatabaseCustomValidator) validatePermissions(d *apiv1.Database) field.ErrorList {
+	if d.Spec.Permissions == nil {
+		return nil
+	}
+
+	permissions := d.Spec.Permissions
+	basePath := field.NewPath("spec", "permissions")
+
+	privileges := []struct {
+		field   string
+		entries []apiv1.UsageSpec
+	}{
+		{"connect", permissions.Connect},
+		{"create", permissions.Create},
+		{"temporary", permissions.Temporary},
+	}
+
+	var result field.ErrorList
+	for _, privilege := range privileges {
+		// the type requested for each role, once `all` has been expanded
+		requested := make(map[string]apiv1.UsageSpecType)
+		check := func(entryPath *field.Path, entry apiv1.UsageSpec) {
+			entryType := entry.Type
+			if entryType == "" {
+				entryType = apiv1.GrantUsageSpecType
+			}
+
+			key := granteeKey(entry.Name)
+			previous, found := requested[key]
+			switch {
+			case !found:
+				requested[key] = entryType
+			case previous != entryType:
+				result = append(result, field.Invalid(
+					entryPath.Child("name"),
+					entry.Name,
+					"the role is both granted and revoked the "+strings.ToUpper(privilege.field)+" privilege",
+				))
+			default:
+				result = append(result, field.Duplicate(entryPath.Child("name"), entry.Name))
+			}
+		}
+
+		for i, entry := range privilege.entries {
+			check(basePath.Child(privilege.field).Index(i), entry)
+		}
+		for i, entry := range permissions.All {
+			check(basePath.Child("all").Index(i), entry)
+		}
 	}
 
 	return result
@@ -281,13 +345,43 @@ func validateNameOptionsUsages(
 		optionNames.Put(option.Name)
 	}
 
+	errs = append(errs, validateUsageNames(itemPath.Child("usages"), usages)...)
+
+	return errs
+}
+
+// validateUsageNames validates that no role name appears more than once within a usage list.
+//
+// Role names are emitted as quoted identifiers and are therefore
+// case-sensitive, with one exception: every spelling of `public` resolves to
+// the same PostgreSQL PUBLIC pseudo-role. Those are folded together, so a list
+// naming both `public` and `PUBLIC` is reported as a duplicate instead of
+// silently emitting two statements against the same grantee.
+func validateUsageNames(usagesPath *field.Path, usages []apiv1.UsageSpec) field.ErrorList {
+	var errs field.ErrorList
+
 	usageNames := stringset.New()
 	for i, usage := range usages {
-		if usageNames.Has(usage.Name) {
-			errs = append(errs, field.Duplicate(itemPath.Child("usages").Index(i).Child("name"), usage.Name))
+		name := granteeKey(usage.Name)
+
+		if usageNames.Has(name) {
+			errs = append(errs, field.Duplicate(usagesPath.Index(i).Child("name"), usage.Name))
 		}
-		usageNames.Put(usage.Name)
+		usageNames.Put(name)
 	}
 
 	return errs
 }
+
+// granteeKey returns the key that identifies a grantee: every spelling of
+// `public` resolves to the same PostgreSQL PUBLIC pseudo-role
+func granteeKey(name string) string {
+	if strings.EqualFold(name, publicRole) {
+		return publicRole
+	}
+	return name
+}
+
+// publicRole is the PostgreSQL PUBLIC pseudo-role, which the instance manager
+// emits verbatim rather than as a quoted identifier when applying grants.
+const publicRole = "PUBLIC"

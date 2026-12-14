@@ -14,12 +14,12 @@ title: Installation and upgrades
 The operator can be installed like any other resource in Kubernetes,
 through a YAML manifest applied via `kubectl`.
 
-You can install the [latest operator manifest](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.30.0-rc1.yaml)
+You can install the [latest operator manifest](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.31/releases/cnpg-1.31.0.yaml)
 for this minor release as follows:
 
 ```sh
 kubectl apply --server-side -f \
-  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.30.0-rc1.yaml
+  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.31/releases/cnpg-1.31.0.yaml
 ```
 
 You can verify that with:
@@ -81,7 +81,7 @@ specific minor release, you can just run:
 
 ```sh
 curl -sSfL \
-  https://raw.githubusercontent.com/cloudnative-pg/artifacts/release-1.30/manifests/operator-manifest.yaml | \
+  https://raw.githubusercontent.com/cloudnative-pg/artifacts/release-1.31/manifests/operator-manifest.yaml | \
   kubectl apply --server-side -f -
 ```
 
@@ -267,28 +267,341 @@ removed before installing the new one. This won't affect user data but
 only the operator itself.
 
 
-### Upgrading to 1.30.0, 1.29.2, or 1.28.4
+### Upgrading to 1.31.0
 
-:::info[Important]
-    We strongly recommend that all CloudNativePG users upgrade to version
-    1.30.0, or at least to the latest stable version of your current minor release
-    (e.g., 1.29.2 or 1.28.4).
+:::warning
+Upgrading to 1.31.0 triggers a one-time rolling update of every cluster, because
+two changes modify the Pod definition: the default termination grace period of
+the liveness probe, and the `ServiceAccount` token that is no longer mounted
+automatically. The update is governed by the `primaryUpdateStrategy` option, as
+described in the ["Upgrades"](#upgrades) section. You can plan it in a
+maintenance window, and use [Spread Upgrades](#spread-upgrades) to avoid rolling
+out all the clusters at the same time.
 :::
 
-These releases introduce changes worth reviewing before you upgrade. Two are
-security changes that apply to **1.30.0, 1.29.2, and 1.28.4**: operator-side
-password encoding and `search_path` hardening. The other three are new in
-**1.30.0** only: the `DatabaseRole` resource for declarative role management,
+#### Default termination grace period of the liveness probe
+
+Starting from version 1.31.0, the liveness probe of the `postgres` container
+sets `terminationGracePeriodSeconds` by default to a third of the
+`leaseDurationSeconds` of the primary lease (5 seconds with the default lease
+of 15 seconds). Previously the kubelet used the pod-level grace period
+(`.spec.stopDelay`, 1800 seconds by default) when it killed a container whose
+liveness probe failed. An instance manager that could no longer receive signals
+could keep the container running for that long while a replica was promoted.
+
+Clusters that already set
+`.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. See
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
+for details.
+
+#### The `ServiceAccount` token is no longer mounted automatically
+
+Starting from version 1.31.0, CloudNativePG sets
+`automountServiceAccountToken: false` on the instance Pods, on the `Job` that
+runs a major version upgrade, and on the `ServiceAccount` it generates.
+Clusters therefore comply out of the box with admission policies that forbid
+the automatic mount of the token.
+
+The instance manager keeps accessing the Kubernetes API as before, through an
+explicit `kube-api-access` projected volume that the operator adds at the
+canonical path `/var/run/secrets/kubernetes.io/serviceaccount` of the
+containers that need it.
+A `ServiceAccount` that you provide through `serviceAccountName` is left
+untouched. Existing Pods don't have the new setting, so they are rolled out, as
+described in the warning above.
+If you have policies, sidecars, or tooling that depend on the automatic mount
+in the instance Pods, review them before upgrading.
+
+#### Instances are bootstrapped by an init container
+
+Starting from version 1.31.0, a new primary or replica instance is bootstrapped
+(`initdb`, recovery, `pg_basebackup`, join, and restore from a volume snapshot)
+by an init container of the instance Pod, instead of by a separate Kubernetes
+`Job` that ran before the Pod. As a result, CloudNativePG no longer creates a
+`Job` and a Pod for each new instance, and the instance starts without waiting
+for the `Job` to complete.
+
+Existing instances are not affected. If you have monitoring, alerts, or
+automation that watches the `initdb`, `join`, `pgbasebackup`, `full-recovery`,
+or `snapshot-recovery` Jobs, update them to follow the init container of the
+instance Pod and the phase of the `Cluster` instead. A bootstrap that cannot
+complete is reported with the phase
+`Cluster is unrecoverable and needs manual intervention`, and a replica that
+resumes a stalled bootstrap reports the phase `Creating a new replica`, with
+an event.
+
+#### Online volume snapshot backups no longer include the WAL volume
+
+Starting from version 1.31.0, an online volume snapshot backup of a cluster with
+a dedicated WAL volume (`.spec.walStorage`) snapshots only `PGDATA` and the
+tablespaces. The WAL volume is left out, because recovering an online backup
+requires the WAL archive anyway. Cold backups still include the WAL volume, and
+the existing backups are not affected.
+
+The snapshot set of these clusters therefore changes after the upgrade: the
+`PG_WAL` element is missing from `.status.snapshotBackupStatus.elements` of a
+new online `Backup`. Restoring such a backup creates an empty WAL volume and
+fetches the WAL files from the archive, so make sure the recovery has a `source`
+that points to a working WAL archive. If you copy volume snapshots to another
+region or account, or script restores that expect a `PG_WAL` snapshot, review
+them. See
+["Online backups and the WAL volume"](appendixes/backup_volumesnapshot.md#online-backups-and-the-wal-volume)
+for details.
+
+#### The status port always uses TLS
+
+All instances have used TLS for the operator communication since version 1.24,
+so the HTTP fallback has been removed in 1.31.0. This only matters in the
+unlikely event that some Pods were created by an operator older than 1.24: if
+you notice a problem after upgrading, perform a manual rolling update of the
+affected Pods to recreate them with a TLS-enabled status port.
+
+#### Default of `.spec.smartShutdownTimeout` changed to 0
+
+Starting from version 1.31.0, the default value of `.spec.smartShutdownTimeout`
+is `0` seconds instead of `180`. In a cluster using the new default, when a
+PostgreSQL Pod is terminated or the primary is restarted in place, the instance
+manager no longer waits for clients to disconnect during a smart shutdown: it
+issues a `CHECKPOINT` and requests a fast shutdown right away.
+See ["Shutdown control"](instance_manager.md#shutdown-control) for details.
+
+Existing clusters are not affected, as the previous default is already stored
+in their `.spec`. The new default applies to new `Cluster` resources, and
+to resources created without the field. This includes clusters you recreate,
+for example from a GitOps repository or a backup tool, if their manifests don't
+set it explicitly. The new default also applies to an existing cluster when the
+whole resource is replaced, rather than patched, with a definition that doesn't
+set the field.
+
+If you want new clusters to keep the previous behavior, set the field
+explicitly in their manifests:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-example
+spec:
+  smartShutdownTimeout: 180
+  # <snip>
+```
+
+Make sure `.spec.stopDelay` is greater than `.spec.smartShutdownTimeout`,
+otherwise the smart shutdown is skipped.
+
+#### Deprecation of the legacy synchronous replication method
+
+The legacy synchronous replication method, configured through
+`.spec.minSyncReplicas` and `.spec.maxSyncReplicas`, is deprecated starting
+from version 1.31.0 and will be removed in version 1.33.0, together with the
+`.spec.postgresql.syncReplicaElectionConstraint` option.
+
+The operator returns an admission warning when you create or update a `Cluster`
+that uses any of these fields. Migrate those clusters to
+`.spec.postgresql.synchronous` before upgrading to 1.33.0, as explained in
+["Migrating from Deprecated Synchronous Replication Implementation"](replication.md#migrating-from-deprecated-synchronous-replication-implementation).
+
+#### New databases no longer allow `PUBLIC` to connect
+
+Starting from version 1.31.0, CloudNativePG revokes `CONNECT` from `PUBLIC` on
+the databases it creates, instead of letting every role connect to them, and
+grants it to the `cnpg_metrics_exporter` role so that monitoring keeps working.
+This is a change for the clusters and databases that you create after
+upgrading:
+
+- the `postgres`, `template1` and application databases of a new cluster
+  bootstrapped with `initdb`
+- every database created from a `Database` resource, including in a cluster
+  that already exists
+- the application database of a cluster bootstrapped with `recovery` or
+  `pg_basebackup`, when the source doesn't have it and CloudNativePG creates it
+
+Existing databases are not affected. This includes the databases of the clusters
+that you upgrade, and those of a cluster bootstrapped with `recovery` or
+`pg_basebackup`, which keep the privileges they had in the source.
+
+In a restricted database, only superusers, the owner (and the roles that inherit
+from it), and the roles that are granted `CONNECT` can connect. Any other role
+is refused with a `permission denied for database` error. This includes
+[managed roles](declarative_role_management.md) and the roles that your
+applications and tools use to reach the `postgres` database. For example, a
+[Pooler with a custom authentication method](connection_pooling.md#custom-authentication-method)
+needs `CONNECT` on `postgres` for the role that runs its `auth_query`.
+
+##### Granting access to the roles that need it
+
+Following the principle of least privilege, grant `CONNECT` only to the roles
+that need it, with the `permissions` field of a `Database` resource. See
+[Managing Database Permissions](declarative_database_management.md#managing-database-permissions)
+for details. For example, the following manifest grants `CONNECT` on the `app`
+database of a new cluster to the `reporting` role:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: cluster-example-app
+spec:
+  name: app
+  owner: app
+  cluster:
+    name: cluster-example
+  permissions:
+    connect:
+      - name: reporting
+        type: grant
+```
+
+A `Database` resource without `permissions` leaves the privileges of an existing
+database as they are. To close a database that already exists, such as one
+created before the upgrade, also revoke `CONNECT` from `public`, and list the
+grants first. Include `cnpg_metrics_exporter`: existing databases are not
+granted `CONNECT` for it, so without that entry the `revoke` stops the metrics
+of the database. The privileges are applied when the `Database` resource is
+created or changed, not continuously:
+
+```yaml
+spec:
+  # <snip>
+  permissions:
+    connect:
+      - name: cnpg_metrics_exporter
+        type: grant
+      - name: reporting
+        type: grant
+      - name: public
+        type: revoke
+```
+
+The `postgres` and `template1` databases are reserved, so a `Database` resource
+can't manage them. Grant `CONNECT` to the roles that need it with a SQL command
+run as the superuser, once the roles exist.
+
+:::warning
+    If you revoke `CONNECT` from `PUBLIC` on the `postgres` database of an
+    existing cluster, grant it to the `streaming_replica` role first:
+
+    ```sql
+    GRANT CONNECT ON DATABASE postgres TO streaming_replica;
+    ```
+
+    `pg_rewind` connects to the `postgres` database as that role, and a demoted
+    primary can't rejoin the cluster without it. The replicas connect in the
+    same way to synchronize the replication slots from the primary.
+    CloudNativePG grants it when it creates the role, so new clusters already
+    have it, while existing ones don't.
+:::
+
+##### Restoring the previous behavior for new clusters
+
+Letting every role connect goes against the principle of least privilege, so we
+don't recommend it. If you need it, restore it for each database:
+
+- `postgres`: set `allowPublicConnectToPostgres` to `true` in the `initdb`
+  bootstrap of the cluster, so that the operator doesn't revoke `CONNECT` from
+  `PUBLIC`:
+
+  ```yaml
+  spec:
+    bootstrap:
+      initdb:
+        allowPublicConnectToPostgres: true
+    # <snip>
+  ```
+
+- the application database, and the databases created from a `Database`
+  resource: grant `CONNECT` to `public` in the `Database` resource, which you
+  create for the application database after the cluster:
+
+  ```yaml
+  spec:
+    # <snip>
+    permissions:
+      connect:
+        - name: public
+          type: grant
+  ```
+
+- `template1`: run `GRANT CONNECT ON DATABASE template1 TO PUBLIC;` as the
+  superuser.
+
+#### Meaning of `observed` in `cnpg_collector_sync_replicas` changed
+
+Starting from version 1.31.0, the `observed` value of the
+`cnpg_collector_sync_replicas` metric reports the number of standbys currently
+attached to the primary as synchronous, as shown by `sync_state` in the
+`pg_stat_replication` system view. Previously, it reported the number found in
+the `synchronous_standby_names` setting, which only tells what is requested.
+
+With quorum-based replication (`method: any`), every attached standby that is
+a candidate is reported as `quorum`, so `observed` can be higher than
+`expected`. If you alert or graph on this metric, compare `observed` with
+`expected` using `<`, not `!=`. For example, `observed` now drops to `0` when
+a cluster with `dataDurability: required` loses all its synchronous standbys,
+while commits are blocked, instead of staying at the configured number.
+
+The `min` and `max` values are deprecated and are removed in CloudNativePG
+1.33.0. Until then, they are derived from `.spec.postgresql.synchronous` when
+it is configured, instead of being `0`. Use `expected` and `observed` instead.
+See ["Synchronous replication metrics"](monitoring.md#synchronous-replication-metrics)
+for details and a recommended alert.
+
+#### Default certificate keys changed to ECDSA P-384
+
+Starting from version 1.31.0, the operator generates the cluster CA, the server
+certificate, the streaming replication client certificate and the pooler
+certificate using ECDSA keys on the NIST P-384 curve, signed with SHA-384.
+Previous versions used the NIST P-256 curve. Certificates that you provide
+yourself, or that cert-manager issues, are not affected.
+
+Clusters created before 1.31.0 are not rotated. Their certificates and CA keep
+the P-256 keys, which are kept when the certificates are renewed, and
+certificates issued from a P-256 CA continue to be verified and renewed
+correctly. No action is required.
+
+Moving a cluster to P-384 replaces its CA, so plan for the impact on clients
+first. Applications that verify the server using the previous `ca.crt` must be
+given the new one, and the client certificates issued from the previous CA must
+be issued again. The same applies to replica clusters and `externalClusters`
+that hold a copy of the previous `ca.crt`.
+
+To move a cluster, delete the operator-managed secrets with a single command:
+
+```sh
+kubectl delete secret -n <namespace> \
+  <cluster-name>-ca <cluster-name>-server <cluster-name>-replication \
+  <cluster-name>-pooler
+```
+
+Omit `<cluster-name>-pooler` if the cluster has no `Pooler`.
+
+The operator issues the certificates again when the CA that signed them is no
+longer the one in the CA secret, so the order in which the secrets are deleted
+does not matter: a certificate left in place is signed again by the new CA on
+the next reconciliation. Expect a short window of connection errors while the
+instances load the new secrets. The instances are not restarted.
+
+See ["Certificates"](certificates.md) for how to check the key algorithm in use.
+
+### Upgrading to 1.30.0
+
+:::info[Important]
+    We strongly recommend that all CloudNativePG users upgrade to the latest
+    1.30 patch release.
+:::
+
+This release introduces changes worth reviewing before you upgrade: operator-side
+password encoding (`CVE-2026-55765`), `search_path` hardening
+(`CVE-2026-55769`), the `DatabaseRole` resource for declarative role management,
 safe primary election via a per-cluster Lease, and operator-to-instance
-authentication on the instance manager's status port.
-In addition, if you are upgrading from a release **older than 1.29.1 or 1.28.3**,
-the metrics-exporter privilege separation from `CVE-2026-44477` also applies.
+authentication on the instance manager's status port (`GHSA-7qwx-x8ff-3px9`).
 Each is covered in its own subsection below.
 
-#### Operator-side password encoding
+#### Operator-side password encoding (`CVE-2026-55765`)
 
-Starting from versions 1.30.0, 1.29.2, and 1.28.4, for security reasons,
-CloudNativePG SCRAM-SHA-256 encodes role passwords **operator-side**
+Starting from version 1.30.0, for security reasons
+(`CVE-2026-55765` / `GHSA-w3gf-xc94-wvmj`), CloudNativePG SCRAM-SHA-256 encodes
+role passwords **operator-side**
 (client-side from PostgreSQL's point of view) before issuing
 `CREATE`/`ALTER ROLE` statements. As a result, the literal that reaches
 the PostgreSQL parser (and that extensions such as `pg_stat_statements`
@@ -328,10 +641,11 @@ according to its own `password_encryption` GUC.
 See ["Opting out of operator-side encoding"](declarative_role_management.md#opting-out-of-operator-side-encoding)
 for details.
 
-#### `search_path` hardening
+#### `search_path` hardening (`CVE-2026-55769`)
 
-Also starting from versions 1.30.0, 1.29.2, and 1.28.4, for security reasons,
-CloudNativePG pins the `search_path` to a fixed `pg_catalog, public,
+Also starting from version 1.30.0, for security reasons
+(`CVE-2026-55769` / `GHSA-x8c2-3p4r-v9r6`), CloudNativePG pins the `search_path`
+to a fixed `pg_catalog, public,
 pg_temp` on every connection it opens to PostgreSQL, so that a
 tenant-controlled `ALTER DATABASE`/`ALTER ROLE` setting can no longer
 influence how operator-issued queries resolve unqualified object names.
@@ -384,48 +698,30 @@ requires no configuration; the lease timings can optionally be tuned via
 This feature requires the operator to manage `Lease` objects in the
 `coordination.k8s.io` API group. The bundled operator manifest and the Helm
 chart grant the required permissions automatically. If you manage the
-operator's RBAC yourself, you must add the `create`, `get`, `list`, `update`
-and `watch` verbs on `leases` in the `coordination.k8s.io` API group before
-upgrading, otherwise primaries will be unable to promote.
+operator's RBAC yourself, you must add the `create`, `delete`, `get`, `list`,
+`update` and `watch` verbs on `leases` in the `coordination.k8s.io` API group
+before upgrading, otherwise primaries will be unable to promote. The `delete`
+verb is needed when a `Cluster` is recreated over the resources left behind by
+a previous one, for example by a backup tool. The API server only lets the
+operator adopt the leftover `Lease` if it can delete it. When the `Cluster` is
+restored over orphan PVCs, the operator deletes the `Lease` along with the
+orphan Pods instead, and creates a new one.
 :::
 
-#### Operator-to-instance authentication
+#### Operator-to-instance authentication (`GHSA-7qwx-x8ff-3px9`)
 
 Starting from version 1.30.0, the operator authenticates its calls to the
 sensitive endpoints of the instance manager's status port (backup,
 `pg_controldata`, partial WAL archive, and instance-manager upgrade) by pinning
 an in-memory client certificate. This is enabled automatically and requires no
-configuration. Status, health, and probe endpoints remain unauthenticated. See
+configuration. Status, health, and probe endpoints remain unauthenticated.
+This protection has a hard requirement: the status port **must** be served
+over TLS, which has been the default since v1.24. This hardening is not
+backported; on releases earlier than 1.30.0, continue to restrict the status
+port (TCP 8000) with a `NetworkPolicy`, which remains its security boundary
+there. See
 [Operator-to-instance authentication](security.md#operator-to-instance-authentication)
 for details.
-
-:::warning
-This protection has a hard requirement: the status port **must** be served over
-TLS, which has been the default since v1.24. Instances created by an operator
-older than v1.24 serve the status port over plain HTTP; once their instance
-manager is upgraded to 1.30.0 the operator can no longer authenticate to them
-and every call to the protected endpoints is **permanently** rejected with
-`401 Unauthorized`. If you still run such instances, perform a rolling update so
-their Pods are recreated with a TLS-enabled status port. Instances created by
-v1.24 or later are unaffected.
-:::
-
-#### Metrics exporter privilege separation (`CVE-2026-44477`)
-
-This applies only if you are upgrading from a release **older than 1.29.1 or
-1.28.3** (for example 1.29.0, 1.28.2, or any earlier version); installations
-already on 1.29.1, 1.28.3, or later already have this change.
-
-The fix for `CVE-2026-44477` / `GHSA-423p-g724-fr39` makes the metrics exporter
-authenticate as a dedicated `cnpg_metrics_exporter` role with `pg_monitor`
-privileges only, instead of the `postgres` superuser.
-
-Custom monitoring queries that read user-owned tables, or use
-`target_databases: '*'` against databases where `PUBLIC` `CONNECT` has been
-revoked, need explicit `GRANT` statements to `cnpg_metrics_exporter`.
-See ["Custom query privileges and safety"](monitoring.md#custom-query-privileges-and-safety)
-and ["Manually creating the metrics exporter role"](monitoring.md#manually-creating-the-metrics-exporter-role)
-in the monitoring documentation.
 
 ## Verifying release assets
 

@@ -58,6 +58,12 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - pods/resize
+  verbs:
+  - patch
+- apiGroups:
+  - ""
+  resources:
   - pods/status
   verbs:
   - get
@@ -109,6 +115,7 @@ rules:
   - leases
   verbs:
   - create
+  - delete
   - get
   - list
   - update
@@ -188,6 +195,7 @@ rules:
   - postgresql.cnpg.io
   resources:
   - clusters/finalizers
+  - databaseroles/finalizers
   - poolers/finalizers
   verbs:
   - update

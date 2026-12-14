@@ -33,10 +33,10 @@ import (
 	"time"
 )
 
-// GenerateSelfSignedClientCertificate generates an in-memory self-signed ECDSA P-256
+// GenerateSelfSignedClientCertificate generates an in-memory self-signed ECDSA P-384
 // certificate with ExtKeyUsageClientAuth. The certificate is never written to disk.
 func GenerateSelfSignedClientCertificate(commonName string) (*KeyPair, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}

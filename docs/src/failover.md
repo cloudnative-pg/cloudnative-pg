@@ -45,6 +45,15 @@ During the time the failing primary is being shut down:
 2. If the fast shutdown fails, or its timeout is exceeded, a PostgreSQL's
    *immediate shutdown* is initiated.
 
+The sequence above assumes PostgreSQL is reachable. If it is not (it does not
+answer `pg_isready`), the instance manager issues the immediate shutdown right
+away, without the fast shutdown and therefore without any attempt to archive
+pending WALs. Any `.ready` WAL segments left behind are archived when the
+instance starts again, before it rejoins the cluster as a replica.
+
+`.spec.switchoverDelay` does not apply to this path: it is the timeout of the
+fast shutdown, which is skipped.
+
 :::info
     "Fast" mode does not wait for PostgreSQL clients to disconnect and will
     terminate an online backup in progress. All active transactions are rolled back
@@ -80,27 +89,34 @@ it. On a clean shutdown the release happens after PostgreSQL has
 flushed and archived its remaining WAL, so the replica that takes
 over sees the archive at its definitive end. If the previous primary
 cannot release the lease (crash, node failure, or the instance
-manager itself unreachable), the lease expires after
-`leaseDurationSeconds` elapses and the replica can promote. In that
+manager itself unreachable), the replica can promote once the lease has been
+unchanged for `leaseDurationSeconds` since the operator marked the failover as
+`pending`, or, in a switchover or when the operator replaces a target primary
+that did not promote, since it named the replica the target primary. In that
 path the archive may not have caught up, and any writes the previous
-primary did not finish archiving are lost.
+primary did not finish archiving are lost. A target primary that is replaced
+before it promotes stops renewing the lease it may hold, so the new target can
+take it over the same way. It stops from its next reconcile, so a renewal
+already in flight may still land, and a replica still waiting to acquire the
+lease cannot yield until that wait returns.
 
 ### Relationship with the primary isolation check
 
-The lease does not fence a primary that has lost connectivity to the
-Kubernetes API server but is still running; that is the job of the
-[primary isolation](instance_manager.md#primary-isolation) check.
+The lease alone does not stop a primary that has lost connectivity to the
+Kubernetes API server but is still running. Stopping it is the job of the
+[primary isolation](instance_manager.md#primary-isolation) check, which watches
+how long the lease has gone without a successful renewal.
 The two mechanisms are complementary and both are enabled by default:
 
 * The lease prevents *premature* promotion: a replica cannot promote
   while the former primary still holds the lease.
 * The isolation check stops an *isolated* primary from continuing to
-  accept writes.
+  accept writes, by shutting PostgreSQL down.
 
 Keep both enabled. Disabling the isolation check leaves the lease
 alone responsible for primary safety, and the lease alone cannot
 prevent split-brain when the former primary cannot reach the API
-server but remains otherwise healthy.
+server or the other instances but remains otherwise healthy.
 
 ### Inspecting the primary lease
 
@@ -126,6 +142,158 @@ last renewal time, use:
 kubectl get lease cluster-example -o yaml
 ```
 
+#### Position of the primary
+
+The instance manager publishes where the WAL of the primary ends in the
+`cnpg.io/position` annotation of the lease:
+
+```yaml
+metadata:
+  annotations:
+    cnpg.io/position: '{"lsn":"0/7000028","timeline":3,"state":"in production","pod":"cluster-example-1"}'
+```
+
+The annotation is refreshed every time the primary writes the lease and can
+read the position, and a final value is written when the lease is released on
+shutdown. It contains:
+
+* `lsn`: the position in the WAL, in the PostgreSQL text format.
+* `timeline`: the PostgreSQL timeline.
+* `state`: how far the position can be trusted. `shut down` means that
+  PostgreSQL stopped cleanly and the position is final. `in production` is the
+  position of a running primary, `shutting down` a position that is only a lower
+  bound, `promoting` that a replica is about to promote, and `unknown` means
+  that the position could not be determined. A `promoting` position keeps the
+  last final one, if there was any.
+* `pod`: the pod that wrote the position.
+
+:::note
+The annotation is written by CloudNativePG and its format may change in future
+releases. Please avoid editing it: the only supported change is removing it, as
+described in [Promotion held back](#promotion-held-back).
+:::
+
+#### Promotion held back
+
+During a switchover, the previous primary normally shuts down cleanly and leaves
+its final position on the lease. The replica that is about to become the primary
+compares its own position with it. If the replica is missing some of that WAL,
+it does not promote yet, so that no transactions are lost. The cluster has no
+primary in the meantime, and the promotion goes ahead as soon as the missing WAL
+arrives from the archive. A failover is never held back.
+
+While the replica waits, a `PromotionHeldBack` event on the `Cluster` tells
+why:
+
+```sh
+kubectl describe cluster cluster-example
+```
+
+Waiting is usually all that is needed. If the WAL is not going to arrive, you
+can go on in one of two ways:
+
+- Cancel the switchover by promoting the previous primary back with
+  [`kubectl cnpg promote --force`](kubectl-plugin.md#promote). No data is lost.
+- Remove the annotation, and the replica promotes without the data that only the
+  previous primary has:
+
+  ```sh
+  kubectl annotate lease cluster-example cnpg.io/position-
+  ```
+
+:::note
+After the annotation is removed, the other replicas that received the WAL the
+new primary is missing stay on the previous timeline and cannot follow it.
+See [Rebuilding a Diverged Replica](failure_modes.md#rebuilding-a-diverged-replica)
+to bring them back.
+:::
+
+#### When a switchover can lose data
+
+The check described above works only when the previous primary leaves its final
+position on the lease (state `shut down`). The replica then knows exactly what
+it must have received before it promotes.
+
+When the final position is missing, the replica cannot check anything. It
+promotes without waiting, as in a failover. If the WAL reached the replica,
+nothing is lost. If some of it exists only on the previous primary, that data is
+lost. This happens, for example, when:
+
+- the shutdown checkpoint does not complete within `.spec.switchoverDelay`, so
+  an immediate shutdown is issued before PostgreSQL reaches the `shut down`
+  state
+- the previous primary does not publish its final position before the new
+  primary takes the lease over, which happens about
+  `.spec.primaryLease.leaseDurationSeconds` (15 seconds by default) after the
+  last lease renewal, for example on very slow storage. The new primary then
+  treats the previous primary as failed
+
+A timeout after the shutdown checkpoint, while the WAL is still being sent or
+archived, does not remove the check. The replica is compared with the final
+position and, if it is behind, the promotion is held back until the missing WAL
+arrives or you act, as described in [Promotion held back](#promotion-held-back).
+
+This case does not raise a `PromotionHeldBack` event. The trace is a warning in
+the log of the instance manager of the new primary, for example:
+
+```text
+The previous primary did not leave a final position on the primary lease, proceeding with the promotion
+```
+
+Removing the `cnpg.io/position` annotation, as described in
+[Promotion held back](#promotion-held-back), also skips the check. It is logged
+at the info level, as "The primary lease has no position of the previous
+primary".
+
+When the positions can be compared, the log line also shows at least how much
+WAL the new primary is missing (`possiblyMissingBytes`). The real amount can be
+larger, and the value can be 0.
+
+The WAL archive is the only source the promotion waits for. Synchronous
+replication reduces the risk, but the promotion does not check it, and the new
+primary is not necessarily the synchronous standby that has the data. The
+[failover quorum](#failover-quorum-quorum-based-failover) applies to failovers
+only, not to a switchover.
+
+#### Promoting while the instance manager of the primary is stuck
+
+The candidate's instance manager takes over the lease on its own, once it has
+observed the lease unchanged for `leaseDurationSeconds`. In a failover, that
+window starts when the operator marks the failover as `pending`. In a
+switchover, or when you change `.status.targetPrimary` yourself, it starts when
+the replica is named target primary. Nothing on the previous primary takes part
+in that decision.
+
+If the instance manager of the primary is stuck, for example because it no
+longer receives signals while PostgreSQL keeps running, two instances can be
+primary at the same time. The
+[termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
+narrows this window only for the failover that the operator starts once the
+primary Pod stops being ready. In that case the operator marks the failover as
+`pending` at about the time the liveness probe fails, and the candidate then
+waits for `leaseDurationSeconds`. The container is then killed before the
+promotion, as long as the termination grace period stays within the maximum
+given in
+[Setting the value based on the primary lease](instance_manager.md#setting-the-value-based-on-the-primary-lease).
+
+:::warning
+The termination grace period gives no guarantee when you promote a replica
+yourself. The wait of the candidate starts as soon as it is named target
+primary, whatever the state of the probes. The liveness probe needs
+`failureThreshold` times `periodSeconds` (30 seconds by default) plus the
+termination grace period to kill the container, which can be longer than
+`leaseDurationSeconds` (15 seconds by default). No value of
+`terminationGracePeriodSeconds` prevents the overlap.
+
+Do not promote a replica while the instance manager of the primary is stuck,
+unless you have first made sure that the primary is stopped, for example by
+killing its container or shutting down its node. Fencing does not help, as it
+relies on the instance manager that is stuck. Deleting the Pod stops the
+container only once the Pod's termination grace period expires. That period is
+`.spec.stopDelay`, 1800 seconds by default, unless you pass a shorter
+`--grace-period` to `kubectl delete pod`.
+:::
+
 ### Tuning the primary lease
 
 The lease timings are exposed under `.spec.primaryLease` and default to values
@@ -134,7 +302,7 @@ leader-election parameters.
 
 | Field                          | Default | Description                                                                |
 | ------------------------------ | ------- | -------------------------------------------------------------------------- |
-| `leaseDurationSeconds`         | `15`    | How long the lease is valid before another instance may acquire it.        |
+| `leaseDurationSeconds`         | `15`    | How long the target primary waits on an unchanged lease before taking it.  |
 | `renewDeadlineSeconds`         | `10`    | How long the primary keeps retrying to renew the lease before giving up.   |
 | `retryPeriodSeconds`           | `2`     | How frequently a non-holder retries acquiring or renewing the lease.       |
 | `releasedLeaseDurationSeconds` | `1`     | TTL written when the primary releases the lease on a clean shutdown.       |
@@ -160,12 +328,27 @@ admission webhook: `leaseDurationSeconds` must be greater than
 underlying Kubernetes leader election.
 :::
 
+:::warning
+These timings also set how fast an isolated primary stops. See
+[Primary Isolation](instance_manager.md#primary-isolation) for the margin to
+keep between them and the isolation check `requestTimeout`.
+:::
+
+:::note
+The default termination grace period of the liveness probe is a third of
+`leaseDurationSeconds`, so changing `leaseDurationSeconds` rolls out the
+instances when it changes that default. See
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe).
+:::
+
 :::note
 `leaseDurationSeconds` and `retryPeriodSeconds` govern two different timings.
-After an abrupt primary loss (the previous primary did not release the lease), a
+After an abrupt primary loss (the previous primary did not release the lease), the
 candidate must observe the lease unchanged for a full `leaseDurationSeconds`
-before it may take over: this is what holds back a premature promotion while the
-former primary may still be alive. After a clean switchover (the previous primary
+before it may take over, counted from the moment the operator marks the failover
+as `pending` (or names the replica as target, in a switchover): this is what
+holds back a premature promotion while the former primary may still
+be alive. After a clean switchover (the previous primary
 released the lease), there is no such wait; the candidate simply notices the
 released lease on its next poll, so the hand-over latency is bounded by
 `retryPeriodSeconds`. Lowering `retryPeriodSeconds` speeds up switchover without
@@ -177,7 +360,9 @@ cost of more frequent lease renewals against the API server.
 The primary instance captures these timings the first time it acquires the
 lease. Changing `.spec.primaryLease` on a running cluster therefore takes effect
 only after the affected primary Pod restarts; until then the primary keeps using
-the values it started with.
+the values it started with. A change of `leaseDurationSeconds` that changes the
+default grace period of the liveness probe restarts it through a rollout; other
+changes do not.
 :::
 
 ## RTO and RPO impact
@@ -192,7 +377,9 @@ and/or data being lost ([RPO](before_you_start.md#postgresql-terminology)):
    accept connections, so service will be impacted but no data
    will be lost.
 3. If the fast shutdown fails, the immediate shutdown will stop any pending
-   processes, including WAL writing. Data may be lost.
+   processes, including WAL writing. Data may be lost. The same applies when the
+   old primary is unreachable: the fast shutdown step is skipped entirely, and the
+   immediate shutdown is issued right away.
 4. During the time the primary is shutting down and a new primary hasn't yet
    started, the cluster will operate without a primary and thus be impaired - but
    with no data loss.
@@ -264,14 +451,36 @@ mechanism, driven by `tolerationSeconds` on the
 `node.kubernetes.io/unreachable` `NoExecute` taint (`300s` by default). That
 timer does not hold up the operator's failover decision; CloudNativePG
 promotes a new primary as soon as the `Ready` condition flips. By that point
-the kubelet on the isolated node has already stopped the old PostgreSQL
-container locally: with the default
-`.spec.probes.liveness.isolationCheck.enabled: true`, the instance manager
-fails its own liveness probe once it can reach neither the API server nor
-the rest of the cluster, and the kubelet kills the container within
-approximately three probe periods (`~30s`). Full high availability
-(recreation of the old primary on a healthy node by the operator) is still
-gated on the taint-based eviction actually deleting the pod.
+PostgreSQL on the isolated node has already been stopped locally: with the
+default `.spec.probes.liveness.isolationCheck.enabled: true`, the instance
+manager requests a PostgreSQL shutdown, fast and then immediate if the fast
+one does not complete in time, once its last successful lease renewal is older
+than the renew deadline and either at least one other instance is unreachable
+or a reachable one names a different target primary, within the timings
+described under [Primary Isolation](instance_manager.md#primary-isolation).
+With `enabled: false` only the second cause stops it, so an isolated primary
+keeps running. When PostgreSQL stops, the instance manager exits and the
+kubelet restarts the container, so the step-down shows up as a container
+restart, not as a liveness probe failure. Full high availability (recreation of
+the old primary on a healthy node by the operator) is still gated on the
+taint-based eviction actually deleting the pod.
+
+The step-down needs a working instance manager, and the container restart
+needs a working kubelet. If both hang while the kernel and the network of the
+node stay up, the WAL senders of the old primary keep sending keepalive
+messages. The WAL receivers on the replicas stay connected, and the failover
+waits for them, so no replica is promoted. To recover, enable
+the
+[kubelet systemd watchdog](https://kubernetes.io/docs/reference/node/systemd-watchdog/)
+(`WatchdogSec`, for example `15s`, in the kubelet unit). systemd restarts the
+hung kubelet, which fails the liveness probe and kills the container when the
+probe grace period ends. That period is a third of `leaseDurationSeconds`
+(5 seconds by default), so the kill does not wait for the pod grace period
+(`.spec.stopDelay`, 1800 seconds by default).
+See
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
+to change it. Check that `systemctl show kubelet -p WatchdogUSec` shows the
+value you set.
 
 ## Failover Quorum (Quorum-based Failover)
 
@@ -347,6 +556,16 @@ takes precedence over the `Cluster` spec option:
     future release.
 :::
 
+:::warning
+    The `*` wildcard cannot be listed in `standbyNamesPre` or `standbyNamesPost`
+    together with failover quorum. The quorum check needs to know exactly which
+    standbys can acknowledge a commit, but PostgreSQL lets any standby match
+    `*`, so the set of possible standbys is unbounded and the operator cannot
+    evaluate the quorum rule. The admission webhook rejects it on new clusters
+    and on updates that introduce it, and warns about clusters that already use
+    it.
+:::
+
 ### How it works
 
 Before promoting a replica to primary, the operator performs a quorum check,
@@ -389,10 +608,31 @@ checks. It is used to track the latest known configuration of the synchronous
 replication.
 
 :::info[Important]
-    Users should not modify the `FailoverQuorum` resource directly. During
-    PostgreSQL configuration changes, when it is not possible to determine the
-    configuration, the `FailoverQuorum` resource will be reset, preventing any
-    failover until the new configuration is applied.
+    Users should not modify the `FailoverQuorum` resource directly.
+
+    The primary empties the resource after a promotion, and before it
+    reloads a PostgreSQL configuration that changes the method, the number
+    or the set of the synchronous replicas, because it cannot tell which
+    replicas the transactions wait for. A reload that changes none of
+    them leaves the resource as it is: for example, one that only changes
+    the order of the replicas of the `first` method after one of them
+    restarted. No failover is allowed while the resource is empty. The
+    primary fills it again in this order:
+
+    1. It reloads the configuration, if it changed.
+    2. It requests a checkpoint, unless it already did so since synchronous
+       replication was enabled. PostgreSQL may apply the new configuration
+       to committing transactions only when the checkpoint in progress
+       ends. Before that, a transaction can be acknowledged without waiting
+       for the replicas.
+    3. It reads its current WAL position.
+    4. Every second, it checks how many of the synchronous replicas have
+       flushed that position, for example while they catch up with a newly
+       promoted primary. When there are at least as many as the configured
+       synchronous number, it lists them in the resource.
+
+    The wait does not need write traffic: on an idle cluster the replicas
+    already have that position.
 :::
 
 The `FailoverQuorum` resource works in conjunction with PostgreSQL synchronous

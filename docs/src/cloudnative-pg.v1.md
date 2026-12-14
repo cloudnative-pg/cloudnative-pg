@@ -359,8 +359,9 @@ _Appears in:_
 | `database` _string_ | Name of the database used by the application. Default: `app`. |  |  |  |
 | `owner` _string_ | Name of the owner of the database in the instance to be used<br />by applications. Defaults to the value of the `database` key. |  |  |  |
 | `secret` _[LocalObjectReference](https://pkg.go.dev/github.com/cloudnative-pg/machinery/pkg/api#LocalObjectReference)_ | Name of the secret containing the initial credentials for the<br />owner of the user database. If empty a new secret will be<br />created from scratch |  |  |  |
+| `allowPublicConnectToPostgres` _boolean_ | Allows the `PUBLIC` pseudo-role to keep the `CONNECT` privilege on the<br />`postgres` database, as PostgreSQL grants it by default. When `false`<br />(the default), the operator revokes it when the cluster is bootstrapped.<br />It only applies when the cluster is bootstrapped with `initdb`: the<br />privileges of existing databases are never changed. |  |  |  |
 | `options` _string array_ | The list of options that must be passed to initdb when creating the cluster.<br />Deprecated: This could lead to inconsistent configurations,<br />please use the explicit provided parameters instead.<br />If defined, explicit values will be ignored. |  |  |  |
-| `dataChecksums` _boolean_ | Whether the `-k` option should be passed to initdb,<br />enabling checksums on data pages (default: `false`) |  |  |  |
+| `dataChecksums` _boolean_ | Whether data checksums are enabled on data pages, to help detect<br />corruption by the I/O system that would otherwise be silent<br />(default: `false` before PostgreSQL 18, `true` from PostgreSQL 18 on,<br />matching the initdb default in each case). |  |  |  |
 | `encoding` _string_ | The value to be passed as option `--encoding` for initdb (default:`UTF8`) |  |  |  |
 | `localeCollate` _string_ | The value to be passed as option `--lc-collate` for initdb (default:`C`) |  |  |  |
 | `localeCType` _string_ | The value to be passed as option `--lc-ctype` for initdb (default:`C`) |  |  |  |
@@ -398,6 +399,8 @@ _Appears in:_
 | `database` _string_ | Name of the database used by the application. Default: `app`. |  |  |  |
 | `owner` _string_ | Name of the owner of the database in the instance to be used<br />by applications. Defaults to the value of the `database` key. |  |  |  |
 | `secret` _[LocalObjectReference](https://pkg.go.dev/github.com/cloudnative-pg/machinery/pkg/api#LocalObjectReference)_ | Name of the secret containing the initial credentials for the<br />owner of the user database. If empty a new secret will be<br />created from scratch |  |  |  |
+| `additionalArgs` _string array_ | List of custom options to pass to the `pg_basebackup` command.<br />IMPORTANT: Use with caution. The operator rejects the options it relies on,<br />as listed in the bootstrap documentation, but it does not validate the<br />others, and some of them may still interfere with its intended<br />functionality or design.<br />You are responsible for ensuring that the provided options are compatible<br />with your environment and PostgreSQL version. |  |  |  |
+| `tablespaceMapping` _[TablespaceMappingEntry](#tablespacemappingentry) array_ | Maps each tablespace declared in `spec.tablespaces` to its location<br />in the source instance. |  |  |  |
 
 
 #### BootstrapRecovery
@@ -528,6 +531,8 @@ _Appears in:_
 | Field | Description | Required | Default | Validation |
 | --- | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled turns on client certificate issuance for this role. When true,<br />the role must have login enabled. Defaults to true when the block is present. |  | true |  |
+| `duration` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#duration-v1-meta)_ | Duration is the lifetime of the generated client certificate, at least one<br />minute. Expressed in Go duration units, so a day has to be written as<br />hours: 90 days is `2160h`. Defaults to the operator's<br />`CERTIFICATE_DURATION` setting (90 days). |  |  |  |
+| `renewBefore` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#duration-v1-meta)_ | RenewBefore is how long before expiry the certificate is renewed, in Go<br />duration units, at most half of `duration` and only accepted together with<br />it. Defaults to the operator's `EXPIRING_CHECK_THRESHOLD` setting (7 days),<br />capped at half the lifetime. Renewal generates a new private key along with<br />the new certificate. |  |  |  |
 
 
 #### ClientCertificateState
@@ -630,8 +635,8 @@ _Appears in:_
 | `postgresUID` _integer_ | The UID of the `postgres` user inside the image, defaults to `26` |  | 26 |  |
 | `postgresGID` _integer_ | The GID of the `postgres` user inside the image, defaults to `26` |  | 26 |  |
 | `instances` _integer_ | Number of instances required in the cluster | True | 1 | Minimum: 1 <br /> |
-| `minSyncReplicas` _integer_ | Minimum number of instances required in synchronous replication with the<br />primary. Undefined or 0 allow writes to complete when no standby is<br />available. |  | 0 | Minimum: 0 <br /> |
-| `maxSyncReplicas` _integer_ | The target value for the synchronous replication quorum, that can be<br />decreased if the number of ready standbys is lower than this.<br />Undefined or 0 disable synchronous replication. |  | 0 | Minimum: 0 <br /> |
+| `minSyncReplicas` _integer_ | Minimum number of instances required in synchronous replication with the<br />primary. Undefined or 0 allow writes to complete when no standby is<br />available.<br />Deprecated: this field will be removed in CloudNativePG 1.33.0.<br />Use `.spec.postgresql.synchronous` instead. |  | 0 | Minimum: 0 <br /> |
+| `maxSyncReplicas` _integer_ | The target value for the synchronous replication quorum, that can be<br />decreased if the number of ready standbys is lower than this.<br />Undefined or 0 disable synchronous replication.<br />Deprecated: this field will be removed in CloudNativePG 1.33.0.<br />Use `.spec.postgresql.synchronous` instead. |  | 0 | Minimum: 0 <br /> |
 | `postgresql` _[PostgresConfiguration](#postgresconfiguration)_ | Configuration of the PostgreSQL server |  |  |  |
 | `podSelectorRefs` _[PodSelectorRef](#podselectorref) array_ | PodSelectorRefs defines named pod label selectors that can be referenced<br />in pg_hba rules using the $\{podselector:NAME\} syntax in the address field.<br />The operator resolves matching pod IPs and the instance manager expands<br />pg_hba lines accordingly. Only pods in the Cluster's own namespace are considered. |  |  |  |
 | `replicationSlots` _[ReplicationSlotsConfiguration](#replicationslotsconfiguration)_ | Replication slots management configuration |  | \{ highAvailability\: \{ enabled:true \} \} |  |
@@ -648,13 +653,15 @@ _Appears in:_
 | `ephemeralVolumeSource` _[EphemeralVolumeSource](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#ephemeralvolumesource-v1-core)_ | EphemeralVolumeSource allows the user to configure the source of ephemeral volumes. |  |  |  |
 | `startDelay` _integer_ | The time in seconds that is allowed for a PostgreSQL instance to<br />successfully start up (default 3600).<br />The startup probe failure threshold is derived from this value using the formula:<br />ceiling(startDelay / 10). |  | 3600 |  |
 | `stopDelay` _integer_ | The time in seconds that is allowed for a PostgreSQL instance to<br />gracefully shutdown (default 1800) |  | 1800 |  |
-| `smartShutdownTimeout` _integer_ | The time in seconds that controls the window of time reserved for the smart shutdown of Postgres to complete.<br />Make sure you reserve enough time for the operator to request a fast shutdown of Postgres<br />(that is: `stopDelay` - `smartShutdownTimeout`). Default is 180 seconds. |  | 180 |  |
+| `smartShutdownTimeout` _integer_ | The time in seconds that controls the window of time reserved for the smart shutdown of Postgres to complete.<br />Make sure you reserve enough time for the operator to request a fast shutdown of Postgres<br />(that is: `stopDelay` - `smartShutdownTimeout`). The default is 0 seconds, which<br />skips the smart shutdown and requests a fast shutdown right away.<br />Before version 1.31, the default was 180 seconds. |  |  |  |
 | `switchoverDelay` _integer_ | The time in seconds that is allowed for a primary PostgreSQL instance<br />to gracefully shutdown during a switchover.<br />Default value is 3600 seconds (1 hour). |  | 3600 |  |
+| `immediateShutdownTimeout` _integer_ | The time in seconds that is allowed for a PostgreSQL instance to stop<br />after an immediate shutdown request (used, for example, when a primary<br />must step down and cannot wait for a graceful shutdown). Once this time<br />has passed with PostgreSQL still running, the instance is considered<br />unresponsive. Default value is 30 seconds. |  | 30 |  |
 | `failoverDelay` _integer_ | The amount of time (in seconds) to wait before triggering a failover<br />after the primary PostgreSQL instance in the cluster was detected<br />to be unhealthy |  | 0 |  |
 | `livenessProbeTimeout` _integer_ | LivenessProbeTimeout is the time (in seconds) that is allowed for a PostgreSQL instance<br />to successfully respond to the liveness probe (default 30).<br />The Liveness probe failure threshold is derived from this value using the formula:<br />ceiling(livenessProbe / 10). |  |  |  |
 | `affinity` _[AffinityConfiguration](#affinityconfiguration)_ | Affinity/Anti-affinity rules for Pods |  |  |  |
 | `topologySpreadConstraints` _[TopologySpreadConstraint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#topologyspreadconstraint-v1-core) array_ | TopologySpreadConstraints specifies how to spread matching pods among the given topology.<br />More info:<br />https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/ |  |  |  |
 | `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#resourcerequirements-v1-core)_ | Resources requirements of every generated Pod. Please refer to<br />https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/<br />for more information. |  |  |  |
+| `resourcesUpdateStrategy` _[ResourcesUpdateStrategy](#resourcesupdatestrategy)_ | How changes to `resources` reach running instances: `recreate`<br />(default) rolls the Pods, `inPlace` resizes them when possible and<br />rolls them otherwise. `inPlace` requires Kubernetes 1.33 or later. |  |  | Enum: [recreate inPlace] <br /> |
 | `ephemeralVolumesSizeLimit` _[EphemeralVolumesSizeLimitConfiguration](#ephemeralvolumessizelimitconfiguration)_ | EphemeralVolumesSizeLimit allows the user to set the limits for the ephemeral<br />volumes |  |  |  |
 | `priorityClassName` _string_ | Name of the priority class which will be used in every generated Pod, if the PriorityClass<br />specified does not exist, the pod will not be able to schedule.  Please refer to<br />https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#priorityclass<br />for more information |  |  |  |
 | `primaryUpdateStrategy` _[PrimaryUpdateStrategy](#primaryupdatestrategy)_ | Deployment strategy to follow to upgrade the primary server during a rolling<br />update procedure, after all replicas have been successfully updated:<br />it can be automated (`unsupervised` - default) or manual (`supervised`) |  | unsupervised | Enum: [unsupervised supervised] <br /> |
@@ -729,6 +736,7 @@ _Appears in:_
 | `cloudNativePGCommitHash` _string_ | The commit hash number of which this operator running |  |  |  |
 | `currentPrimaryTimestamp` _string_ | The timestamp when the last actual promotion to primary has occurred |  |  |  |
 | `currentPrimaryFailingSinceTimestamp` _string_ | The timestamp when the primary was detected to be unhealthy<br />This field is reported when `.spec.failoverDelay` is populated or during online upgrades |  |  |  |
+| `divergedInstances` _object (keys:[PodName](#podname), values:[DivergedInstanceStatus](#divergedinstancestatus))_ | DivergedInstances reports the non-primary instances that replayed WAL<br />past the point where the current primary's timeline forked away from<br />theirs, so they can never follow it again. Each instance detects this<br />from its own pg_wal. The operator fences it and drops its replication<br />slot on the primary. The entry is removed when the instance stops<br />reporting a divergence or, once parked, when its PGDATA PVC is replaced<br />or removed. |  |  |  |
 | `targetPrimaryTimestamp` _string_ | The timestamp when the last request for a new primary has occurred |  |  |  |
 | `poolerIntegrations` _[PoolerIntegrations](#poolerintegrations)_ | The integration needed by poolers referencing the cluster |  |  |  |
 | `cloudNativePGOperatorHash` _string_ | The hash of the binary of the operator |  |  |  |
@@ -871,6 +879,58 @@ _Appears in:_
 | `message` _string_ | Message is the object reconciliation message |  |  |  |
 
 
+#### DatabasePermissionStatus
+
+
+
+DatabasePermissionStatus is the status of a single privilege granted to
+or revoked from a role on the database
+
+
+
+_Appears in:_
+
+- [DatabaseStatus](#databasestatus)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `privilege` _string_ | The privilege: `CONNECT`, `CREATE` or `TEMPORARY` | True |  |  |
+| `name` _string_ | The name of the role | True |  |  |
+| `type` _[UsageSpecType](#usagespectype)_ | The requested change | True |  |  |
+| `applied` _boolean_ | True if the privilege granted by the database owner to the role<br />matches the requested change | True |  |  |
+| `message` _string_ | Message is the reconciliation message of this entry |  |  |  |
+
+
+#### DatabasePermissionsSpec
+
+
+
+DatabasePermissionsSpec groups the privileges that can be granted or revoked
+on a database, keyed by privilege. Each entry reuses the `grant`/`revoke`
+model already used for foreign data wrapper and server usage.
+
+The role name `public` refers to the `PUBLIC` pseudo-role, meaning every
+role.
+
+A `revoke` only removes the privilege granted to the named role itself:
+it has no effect on privileges the role holds through `PUBLIC` or through
+membership of another role. Removing an entry from the specification does
+not undo a previous grant or revoke.
+
+
+
+_Appears in:_
+
+- [DatabaseSpec](#databasespec)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `connect` _[UsageSpec](#usagespec) array_ | List of roles for which the `CONNECT` privilege on the database is granted or revoked.<br />Maps to `GRANT CONNECT ON DATABASE ... TO ...` / `REVOKE CONNECT ON DATABASE ... FROM ...`. |  |  |  |
+| `create` _[UsageSpec](#usagespec) array_ | List of roles for which the `CREATE` privilege on the database is granted or revoked.<br />Maps to `GRANT CREATE ON DATABASE ... TO ...` / `REVOKE CREATE ON DATABASE ... FROM ...`. |  |  |  |
+| `temporary` _[UsageSpec](#usagespec) array_ | List of roles for which the `TEMPORARY` privilege on the database is granted or revoked.<br />Maps to `GRANT TEMPORARY ON DATABASE ... TO ...` / `REVOKE TEMPORARY ON DATABASE ... FROM ...`. |  |  |  |
+| `all` _[UsageSpec](#usagespec) array_ | List of roles for which every database privilege (`CONNECT`, `CREATE`<br />and `TEMPORARY`) is granted or revoked. This is only a shortcut: it is<br />expanded into the three individual privileges before reconciliation, and<br />the status reports the expanded entries. |  |  |  |
+
+
 #### DatabaseReclaimPolicy
 
 _Underlying type:_ _string_
@@ -984,7 +1044,7 @@ _Appears in:_
 | `ensure` _[EnsureOption](#ensureoption)_ | Ensure the role is `present` or `absent` - defaults to "present" |  | present | Enum: [present absent] <br /> |
 | `passwordSecret` _[LocalObjectReference](https://pkg.go.dev/github.com/cloudnative-pg/machinery/pkg/api#LocalObjectReference)_ | Secret containing the password of the role (if present).<br />If null, the password will be ignored unless DisablePassword is set.<br />When set, the secret must follow the `kubernetes.io/basic-auth` format<br />and contain both a `username` and a `password` field. |  |  |  |
 | `connectionLimit` _integer_ | If the role can log in, this specifies how many concurrent<br />connections the role can make. `-1` (the default) means no limit. |  | -1 |  |
-| `validUntil` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#time-v1-meta)_ | Date and time after which the role's password is no longer valid.<br />When omitted, the password will never expire (default). |  |  |  |
+| `validUntil` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#time-v1-meta)_ | Date and time after which the role's password is no longer valid.<br />When omitted, the password will never expire (default).<br />On a `DatabaseRole` whose password the operator generates with a<br />`password.duration`, this is controlled by the operator instead: the role<br />is valid until the generated password expires, and setting `validUntil`<br />explicitly is rejected. |  |  |  |
 | `inRoles` _string array_ | List of one or more existing roles to which this role will be<br />immediately added as a new member. Default empty.<br />Changes to the list are applied to an existing role through<br />`GRANT` and `REVOKE` statements, not only at role creation. |  |  |  |
 | `inherit` _boolean_ | Whether a role "inherits" the privileges of roles it is a member of.<br />Default is `true`. |  | true |  |
 | `disablePassword` _boolean_ | DisablePassword indicates that a role's password should be set to NULL in Postgres |  |  |  |
@@ -997,6 +1057,7 @@ _Appears in:_
 | `cluster` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | The corresponding cluster | True |  |  |
 | `databaseRoleReclaimPolicy` _[DatabaseRoleReclaimPolicy](#databaserolereclaimpolicy)_ | The policy for end-of-life maintenance of this role |  | retain | Enum: [delete retain] <br /> |
 | `clientCertificate` _[ClientCertificateConfiguration](#clientcertificateconfiguration)_ | ClientCertificate configures the operator to generate and renew a TLS client<br />certificate for this role, signed by the cluster's client CA. The certificate<br />is stored in a Secret named `<databaserole-name>-client-cert`.<br />Requires login to be true. |  |  |  |
+| `password` _[PasswordConfiguration](#passwordconfiguration)_ | Password configures how the operator manages the password of this role,<br />instead of requiring a pre-existing Secret through `passwordSecret` or<br />disabling it through `disablePassword`. Mutually exclusive with both. |  |  |  |
 
 
 #### DatabaseRoleStatus
@@ -1018,6 +1079,7 @@ _Appears in:_
 | `message` _string_ | Message is the reconciliation error message |  |  |  |
 | `secretResourceVersion` _string_ | SecretResourceVersion is the resource version of the password secret<br />last applied to the role; a change to it triggers reconciliation. |  |  |  |
 | `clientCertificate` _[ClientCertificateState](#clientcertificatestate)_ | ClientCertificate holds the observed state of the generated TLS client<br />certificate, when client certificate issuance is enabled. |  |  |  |
+| `password` _[GeneratedPasswordState](#generatedpasswordstate)_ | Password holds the observed state of the generated password, when password<br />generation is enabled. |  |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#condition-v1-meta) array_ | Conditions for the DatabaseRole object |  |  |  |
 
 
@@ -1060,6 +1122,7 @@ _Appears in:_
 | `extensions` _[ExtensionSpec](#extensionspec) array_ | The list of extensions to be managed in the database |  |  |  |
 | `fdws` _[FDWSpec](#fdwspec) array_ | The list of foreign data wrappers to be managed in the database |  |  |  |
 | `servers` _[ServerSpec](#serverspec) array_ | The list of foreign servers to be managed in the database |  |  |  |
+| `permissions` _[DatabasePermissionsSpec](#databasepermissionsspec)_ | Permissions defines the privileges to grant or revoke on the database<br />itself, keyed by privilege. Each entry carries a role name and a type of<br />`grant` (default) or `revoke`, mirroring the existing usage model. |  |  |  |
 
 
 #### DatabaseStatus
@@ -1083,6 +1146,33 @@ _Appears in:_
 | `extensions` _[DatabaseObjectStatus](#databaseobjectstatus) array_ | Extensions is the status of the managed extensions |  |  |  |
 | `fdws` _[DatabaseObjectStatus](#databaseobjectstatus) array_ | FDWs is the status of the managed FDWs |  |  |  |
 | `servers` _[DatabaseObjectStatus](#databaseobjectstatus) array_ | Servers is the status of the managed servers |  |  |  |
+| `permissions` _[DatabasePermissionStatus](#databasepermissionstatus) array_ | Permissions is the status of the managed database permissions, with<br />one entry per privilege and role (`all` is reported expanded) |  |  |  |
+
+
+#### DivergedInstanceStatus
+
+
+
+DivergedInstanceStatus describes a non-primary instance that replayed WAL
+past the point where the current primary's timeline forked away from its
+own. See ClusterStatus.DivergedInstances. The details are those of the
+first report and are not updated afterwards.
+
+
+
+_Appears in:_
+
+- [ClusterStatus](#clusterstatus)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `timeLineID` _integer_ | TimeLineID is the timeline of the WAL the instance held when the<br />divergence was first reported. | True |  | Minimum: 1 <br /> |
+| `primaryTimeLineID` _integer_ | PrimaryTimeLineID is the newest timeline the instance had learned<br />about from the primary, and could not switch to, when the divergence<br />was first reported. | True |  | Minimum: 1 <br /> |
+| `forkLSN` _string_ | ForkLSN is where PrimaryTimeLineID forked away from TimeLineID. Empty<br />when TimeLineID is not an ancestor of PrimaryTimeLineID at all. |  |  |  |
+| `replayLSN` _string_ | ReplayLSN is how far the instance had replayed when the divergence<br />was first reported. Together with ForkLSN it bounds the WAL<br />(ForkLSN, ReplayLSN] the instance held that the primary did not. | True |  |  |
+| `detectedAt` _string_ | DetectedAt is when the divergence was first reported. | True |  |  |
+| `parked` _boolean_ | Parked is true once the operator has recorded the PGDATA PVC of the<br />instance and keeps the instance fenced. |  |  |  |
+| `pvcUID` _string_ | PVCUID is the UID of the instance's PGDATA PersistentVolumeClaim when<br />it was parked. A different UID means the data was rebuilt, for example<br />by `kubectl cnpg destroy`. A Pod recreated over the same PVC stays<br />contained. |  |  |  |
 
 
 #### EmbeddedObjectMetadata
@@ -1304,6 +1394,28 @@ _Appears in:_
 | `primary` _string_ | Primary is the name of the primary instance that updated<br />this object the latest time. |  |  |  |
 
 
+#### GeneratedPasswordState
+
+
+
+GeneratedPasswordState holds the observed state of the generated password.
+
+
+
+_Appears in:_
+
+- [DatabaseRoleStatus](#databaserolestatus)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `secretName` _string_ | SecretName is the name of the Secret the password was generated into. The<br />operator records it to recognize the Secret as its own once the role stops<br />generating a password, or starts generating it somewhere else, and delete<br />what it left behind. |  |  |  |
+| `issuedAt` _string_ | IssuedAt is the time the current generated password was issued, in RFC3339<br />format. The expiration and rotation deadline are derived from it and the<br />role's current duration/renewBefore, recomputed on every reconciliation. |  |  |  |
+| `expiration` _string_ | Expiration is the time at which the generated password is considered<br />expired, in RFC3339 format: the operator rotates it `renewBefore` ahead of<br />that. It is empty when rotation is not enabled. |  |  |  |
+| `pendingRevocation` _boolean_ | PendingRevocation is set by the operator when it deleted the Secret<br />holding a password it had generated, and the role stopped managing the<br />password instead of replacing it: the password is still set on the role<br />in PostgreSQL and nothing can read it any more, so it has to be set to<br />NULL. The instance manager clears it once it has done so. |  |  |  |
+| `appliedExpiration` _string_ | AppliedExpiration is the expiration last applied to the role as its<br />VALID UNTIL, in RFC3339 format. Written by the instance manager, not the<br />operator, and used to tell whether the role still needs to be applied<br />after `expiration` moved without the password Secret changing. |  |  |  |
+| `message` _string_ | Message contains a human-readable explanation of the current password<br />status, such as why generation was skipped or why an existing Secret was<br />left untouched. |  |  |  |
+
+
 
 
 
@@ -1491,8 +1603,8 @@ _Appears in:_
 
 
 
-IsolationCheckConfiguration contains the configuration for the isolation check
-functionality in the liveness probe
+IsolationCheckConfiguration contains the configuration for the primary
+isolation check
 
 
 
@@ -1502,7 +1614,7 @@ _Appears in:_
 
 | Field | Description | Required | Default | Validation |
 | --- | --- | --- | --- | --- |
-| `enabled` _boolean_ | Whether primary isolation checking is enabled for the liveness probe |  | true |  |
+| `enabled` _boolean_ | Whether primary isolation checking is enabled. When disabled, an<br />isolated primary is not stopped, but a primary that reaches a peer<br />reporting a different target primary still is. |  | true |  |
 | `requestTimeout` _integer_ | Timeout in milliseconds for requests during the primary isolation check |  | 1000 |  |
 | `connectionTimeout` _integer_ | Timeout in milliseconds for connections during the primary isolation check |  | 1000 |  |
 
@@ -1610,7 +1722,7 @@ _Appears in:_
 | `successThreshold` _integer_ | Minimum consecutive successes for the probe to be considered successful after having failed.<br />Defaults to 1. Must be 1 for liveness and startup. Minimum value is 1. |  |  |  |
 | `failureThreshold` _integer_ | Minimum consecutive failures for the probe to be considered failed after having succeeded.<br />Defaults to 3. Minimum value is 1. |  |  |  |
 | `terminationGracePeriodSeconds` _integer_ | Optional duration in seconds the pod needs to terminate gracefully upon probe failure.<br />The grace period is the duration in seconds after the processes running in the pod are sent<br />a termination signal and the time when the processes are forcibly halted with a kill signal.<br />Set this value longer than the expected cleanup time for your process.<br />If this value is nil, the pod's terminationGracePeriodSeconds will be used. Otherwise, this<br />value overrides the value provided by the pod spec.<br />Value must be non-negative integer. The value zero indicates stop immediately via<br />the kill signal (no opportunity to shut down).<br />This is a beta field and requires enabling ProbeTerminationGracePeriod feature gate.<br />Minimum value is 1. spec.terminationGracePeriodSeconds is used if unset. |  |  |  |
-| `isolationCheck` _[IsolationCheckConfiguration](#isolationcheckconfiguration)_ | Configure the feature that extends the liveness probe for a primary<br />instance. In addition to the basic checks, this verifies whether the<br />primary is isolated from the Kubernetes API server and from its<br />replicas, ensuring that it can be safely shut down if network<br />partition or API unavailability is detected. Enabled by default. |  |  |  |
+| `isolationCheck` _[IsolationCheckConfiguration](#isolationcheckconfiguration)_ | Configure the primary isolation check, which stops a primary whose<br />primary lease has gone past its renew deadline without a successful<br />renewal, when at least one other instance is unreachable or names a<br />different target primary, so that it stops accepting writes it can no<br />longer safely serve. Its reaction time is set by the `primaryLease`<br />timings and by `requestTimeout`, not by the liveness probe settings this<br />stanza lives under. Enabled by default. |  |  |  |
 
 
 
@@ -1803,6 +1915,75 @@ _Appears in:_
 | `ensure` _[EnsureOption](#ensureoption)_ | Specifies whether an option should be present or absent in<br />the database. If set to `present`, the option will be<br />created if it does not exist. If set to `absent`, the<br />option will be removed if it exists. |  | present | Enum: [present absent] <br /> |
 
 
+#### PasswordConfiguration
+
+
+
+PasswordConfiguration configures how the operator manages the password of a
+DatabaseRole.
+
+
+
+_Appears in:_
+
+- [DatabaseRoleSpec](#databaserolespec)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `mode` _[PasswordMode](#passwordmode)_ | Mode governs how the operator manages the password of this role, and is<br />required whenever the `password` stanza is present: `generate` generates<br />and rotates a password kept in a Secret the operator owns; `secret`<br />reads the password from an existing Secret named by `secret`, without<br />generating or owning one; `external` stops managing it, deleting any<br />Secret previously generated and setting the password it held to NULL,<br />while leaving a password it never generated untouched; `setNull` sets the<br />password of the role to NULL in PostgreSQL, disabling password<br />authentication for it. It has no default, since asking for a password<br />without saying how it is managed is ambiguous, and cannot be removed<br />once set: the mode always has to say what happens to the password. | True |  | Enum: [generate secret external setNull] <br /> |
+| `secret` _string_ | Secret is the name of the Secret holding the password of this role: the<br />one the operator generates into and never overwrites if it does not own<br />(when `mode` is `generate`, defaulting to `<databaserole-name>-password`),<br />or an existing one to read the password from, required and never written<br />to (when `mode` is `secret`). Only meaningful in those two modes. |  |  |  |
+| `duration` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#duration-v1-meta)_ | Duration is the lifetime of the generated password, at least one minute:<br />once it is reached, minus `renewBefore`, the operator generates a new<br />password and applies it to the role. When unset, the password is generated<br />once and never rotated. Only allowed when `mode` is `generate`, since<br />nothing else here rotates a password. |  |  |  |
+| `renewBefore` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#duration-v1-meta)_ | RenewBefore is how long before the end of its lifetime the password is<br />rotated. Only meaningful together with `duration`, and it must be at most<br />half of it, so that the password is not due for rotation as soon as it is<br />generated. Defaults to the operator's `EXPIRING_CHECK_THRESHOLD` setting<br />(7 days), capped at half of the lifetime. Only allowed when `mode` is<br />`generate`, since nothing else here rotates a password. |  |  |  |
+| `criteria` _[PasswordCriteria](#passwordcriteria)_ | Criteria constrains the generated password. Only meaningful when `mode`<br />is `generate`. |  |  |  |
+
+
+#### PasswordCriteria
+
+
+
+PasswordCriteria describes the shape of a generated password.
+
+Unless `allowRepeat` is set, every character of the password is drawn from a
+different one of the 52 letters, 10 digits and (by default) 30 symbols the
+generator knows: criteria asking for more than are available can never be
+satisfied, and are rejected here rather than failing at generation time.
+
+
+
+_Appears in:_
+
+- [PasswordConfiguration](#passwordconfiguration)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `length` _integer_ | Length of the generated password. |  | 24 | Maximum: 1024 <br />Minimum: 8 <br /> |
+| `digits` _integer_ | Digits is the number of digits in the generated password. Defaults to 25%<br />of its length, and never to more than 10: unless `allowRepeat` is set, the<br />generator cannot use the same digit twice. |  |  | Minimum: 0 <br /> |
+| `symbols` _integer_ | Symbols is the number of symbol characters in the generated password.<br />Defaults to 0. |  |  | Minimum: 0 <br /> |
+| `symbolCharacters` _string_ | SymbolCharacters is the set of symbols the generated password can draw<br />from. Defaults to the symbols of the generator (``~!@#$%^&*()_+`-=\{\}\|[]\:"<>?,./``).<br />Only ASCII punctuation is accepted: a letter or a digit here would collide<br />with the rest of the password when `allowRepeat` is not set, and whitespace<br />would be trimmed away before the password is applied to the role. |  |  | MinLength: 1 <br />Pattern: `^[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]+$` <br /> |
+| `noUpper` _boolean_ | NoUpper disables uppercase characters in the generated password. |  |  |  |
+| `allowRepeat` _boolean_ | AllowRepeat allows the same character to appear more than once in the<br />generated password. |  |  |  |
+
+
+#### PasswordMode
+
+_Underlying type:_ _string_
+
+PasswordMode governs how the operator manages the password of a DatabaseRole.
+
+
+
+_Appears in:_
+
+- [PasswordConfiguration](#passwordconfiguration)
+
+| Field | Description |
+| --- | --- |
+| `generate` | PasswordModeGenerate makes the operator generate the password of the role<br />and keep it in a Secret it owns, rotating it when a lifetime is requested.<br /> |
+| `secret` | PasswordModeSecret makes the operator read the password of the role from<br />an existing Secret named by `secret`, instead of generating one: the<br />Secret is not owned by the role, and the operator never writes to it.<br /> |
+| `external` | PasswordModeExternal stops the operator from managing the password: the<br />password set on the role in PostgreSQL is left untouched, as if managed<br />by something else. A password the operator had generated is the one<br />exception: its Secret is deleted, so nothing could read that password<br />any more, and it is set to NULL once before the role is left alone.<br /> |
+| `setNull` | PasswordModeSetNull makes the operator set the password of the role to<br />NULL in PostgreSQL, disabling password authentication for it.<br /> |
+
+
 #### PasswordState
 
 
@@ -1943,6 +2124,7 @@ _Appears in:_
 | `walCapabilities` _string array_ | WALCapabilities are the list of capabilities of the<br />plugin regarding the WAL management |  |  |  |
 | `backupCapabilities` _string array_ | BackupCapabilities are the list of capabilities of the<br />plugin regarding the Backup management |  |  |  |
 | `restoreJobHookCapabilities` _string array_ | RestoreJobHookCapabilities are the list of capabilities of the<br />plugin regarding the RestoreJobHook management |  |  |  |
+| `postgresCapabilities` _string array_ | PostgresCapabilities are the list of capabilities of the<br />plugin regarding the PostgreSQL configuration |  |  |  |
 | `status` _string_ | Status contain the status reported by the plugin through the SetStatusInCluster interface |  |  |  |
 
 
@@ -2259,7 +2441,7 @@ _Appears in:_
 | `synchronous` _[SynchronousReplicaConfiguration](#synchronousreplicaconfiguration)_ | Configuration of the PostgreSQL synchronous replication feature |  |  |  |
 | `pg_hba` _string array_ | PostgreSQL Host Based Authentication rules (lines to be appended<br />to the pg_hba.conf file).<br />Use the $\{podselector:NAME\} syntax to reference a pod selector;<br />the rule will be expanded for each Pod IP matching that selector. |  |  |  |
 | `pg_ident` _string array_ | PostgreSQL User Name Maps rules (lines to be appended<br />to the pg_ident.conf file) |  |  |  |
-| `syncReplicaElectionConstraint` _[SyncReplicaElectionConstraints](#syncreplicaelectionconstraints)_ | Requirements to be met by sync replicas. This will affect how the "synchronous_standby_names" parameter will be<br />set up. |  |  |  |
+| `syncReplicaElectionConstraint` _[SyncReplicaElectionConstraints](#syncreplicaelectionconstraints)_ | Requirements to be met by sync replicas. This will affect how the "synchronous_standby_names" parameter will be<br />set up.<br />This field only applies to the legacy synchronous replication method.<br />Deprecated: this field will be removed in CloudNativePG 1.33.0, along<br />with the method. Use the failure domain options of<br />`.spec.postgresql.synchronous` instead. |  |  |  |
 | `shared_preload_libraries` _string array_ | Lists of shared preload libraries to add to the default ones |  |  |  |
 | `ldap` _[LDAPConfig](#ldapconfig)_ | Options to specify LDAP configuration |  |  |  |
 | `promotionTimeout` _integer_ | Specifies the maximum number of seconds to wait when promoting an instance to primary.<br />Default value is 40000000, greater than one year in seconds,<br />big enough to simulate an infinite timeout |  |  |  |
@@ -2645,6 +2827,24 @@ _Appears in:_
 | `synchronizeLogicalDecoding` _boolean_ | When enabled, the operator automatically manages synchronization of logical<br />decoding (replication) slots across high-availability clusters.<br />Requires one of the following conditions:<br />- PostgreSQL version 17 or later<br />- PostgreSQL version < 17 with pg_failover_slots extension enabled |  |  |  |
 
 
+#### ResourcesUpdateStrategy
+
+_Underlying type:_ _string_
+
+ResourcesUpdateStrategy defines how changes to `resources` reach running instances
+
+
+
+_Appears in:_
+
+- [ClusterSpec](#clusterspec)
+
+| Field | Description |
+| --- | --- |
+| `recreate` | ResourcesUpdateStrategyRecreate rolls the Pods (`recreate`, default)<br /> |
+| `inPlace` | ResourcesUpdateStrategyInPlace resizes the Pods when possible, and rolls them otherwise (`inPlace`)<br /> |
+
+
 #### RoleConfiguration
 
 
@@ -2670,7 +2870,7 @@ _Appears in:_
 | `ensure` _[EnsureOption](#ensureoption)_ | Ensure the role is `present` or `absent` - defaults to "present" |  | present | Enum: [present absent] <br /> |
 | `passwordSecret` _[LocalObjectReference](https://pkg.go.dev/github.com/cloudnative-pg/machinery/pkg/api#LocalObjectReference)_ | Secret containing the password of the role (if present).<br />If null, the password will be ignored unless DisablePassword is set.<br />When set, the secret must follow the `kubernetes.io/basic-auth` format<br />and contain both a `username` and a `password` field. |  |  |  |
 | `connectionLimit` _integer_ | If the role can log in, this specifies how many concurrent<br />connections the role can make. `-1` (the default) means no limit. |  | -1 |  |
-| `validUntil` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#time-v1-meta)_ | Date and time after which the role's password is no longer valid.<br />When omitted, the password will never expire (default). |  |  |  |
+| `validUntil` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#time-v1-meta)_ | Date and time after which the role's password is no longer valid.<br />When omitted, the password will never expire (default).<br />On a `DatabaseRole` whose password the operator generates with a<br />`password.duration`, this is controlled by the operator instead: the role<br />is valid until the generated password expires, and setting `validUntil`<br />explicitly is rejected. |  |  |  |
 | `inRoles` _string array_ | List of one or more existing roles to which this role will be<br />immediately added as a new member. Default empty.<br />Changes to the list are applied to an existing role through<br />`GRANT` and `REVOKE` statements, not only at role creation. |  |  |  |
 | `inherit` _boolean_ | Whether a role "inherits" the privileges of roles it is a member of.<br />Default is `true`. |  | true |  |
 | `disablePassword` _boolean_ | DisablePassword indicates that a role's password should be set to NULL in Postgres |  |  |  |
@@ -2791,6 +2991,26 @@ _Appears in:_
 | `error` _string_ | Error is the latest admission validation error |  |  |  |
 
 
+#### SchemaPermissionsSpec
+
+
+
+SchemaPermissionsSpec groups the privileges that can be granted or revoked
+on a schema, keyed by privilege. Each entry reuses the `grant`/`revoke`
+model already used for foreign data wrapper and server usage.
+
+
+
+_Appears in:_
+
+- [SchemaSpec](#schemaspec)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `usage` _[UsageSpec](#usagespec) array_ | List of roles for which the `USAGE` privilege on the schema is granted or revoked.<br />Maps to `GRANT USAGE ON SCHEMA ... TO ...` / `REVOKE USAGE ON SCHEMA ... FROM ...`. |  |  |  |
+| `create` _[UsageSpec](#usagespec) array_ | List of roles for which the `CREATE` privilege on the schema is granted or revoked.<br />Maps to `GRANT CREATE ON SCHEMA ... TO ...` / `REVOKE CREATE ON SCHEMA ... FROM ...`. |  |  |  |
+
+
 #### SchemaSpec
 
 
@@ -2807,7 +3027,8 @@ _Appears in:_
 | --- | --- | --- | --- | --- |
 | `name` _string_ | Name of the object (extension, schema, FDW, server) | True |  |  |
 | `ensure` _[EnsureOption](#ensureoption)_ | Specifies whether an object (e.g schema) should be present or absent<br />in the database. If set to `present`, the object will be created if<br />it does not exist. If set to `absent`, the extension/schema will be<br />removed if it exists. |  | present | Enum: [present absent] <br /> |
-| `owner` _string_ | The role name of the user who owns the schema inside PostgreSQL.<br />It maps to the `AUTHORIZATION` parameter of `CREATE SCHEMA` and the<br />`OWNER TO` command of `ALTER SCHEMA`. | True |  |  |
+| `owner` _string_ | The role name of the user who owns the schema inside PostgreSQL.<br />It maps to the `AUTHORIZATION` parameter of `CREATE SCHEMA` and the<br />`OWNER TO` command of `ALTER SCHEMA`. If left empty, the schema is<br />owned by `postgres`, the role CloudNativePG uses to connect to the<br />database. | True |  |  |
+| `permissions` _[SchemaPermissionsSpec](#schemapermissionsspec)_ | Permissions defines the privileges to grant or revoke on the schema,<br />keyed by privilege. Each entry carries a role name and a type of<br />`grant` (default) or `revoke`, mirroring the existing usage model. |  |  |  |
 
 
 
@@ -3163,7 +3384,8 @@ _Appears in:_
 SynchronousReplicaConfiguration contains the configuration of the
 PostgreSQL synchronous replication feature.
 Important: at this moment, also `.spec.minSyncReplicas` and `.spec.maxSyncReplicas`
-need to be considered.
+need to be considered. Those fields are deprecated and mutually exclusive with
+this configuration.
 
 
 
@@ -3180,6 +3402,8 @@ _Appears in:_
 | `standbyNamesPost` _string array_ | A user-defined list of application names to be added to<br />`synchronous_standby_names` after local cluster pods (the order is<br />only useful for priority-based synchronous replication). |  |  |  |
 | `dataDurability` _[DataDurabilityLevel](#datadurabilitylevel)_ | If set to "required", data durability is strictly enforced. Write operations<br />with synchronous commit settings (`on`, `remote_write`, or `remote_apply`) will<br />block if there are insufficient healthy replicas, ensuring data persistence.<br />If set to "preferred", data durability is maintained when healthy replicas<br />are available, but the required number of instances will adjust dynamically<br />if replicas become unavailable. This setting relaxes strict durability enforcement<br />to allow for operational continuity. This setting is only applicable if both<br />`standbyNamesPre` and `standbyNamesPost` are unset (empty). |  |  | Enum: [required preferred] <br /> |
 | `failoverQuorum` _boolean_ | FailoverQuorum enables a quorum-based check before failover, improving<br />data durability and safety during failover events in CloudNativePG-managed<br />PostgreSQL clusters. |  |  |  |
+| `podFailureDomainKeys` _string array_ | PodFailureDomainKeys is a list of Pod label keys used to define failure<br />domains. The values are read exclusively from the labels of each<br />instance Pod: a listed label that is not present on the Pod makes the<br />whole topology extraction fail, so that the constraint is not applied,<br />and the Node hosting the Pod is never consulted. When<br />set, the operator selects synchronous replicas from instances whose<br />label values differ from the primary's for all the specified keys, so<br />that synchronous replication spans failure domains such as availability<br />zones or regions. Starting from Kubernetes 1.35, the<br />`topology.kubernetes.io/zone` and `topology.kubernetes.io/region`<br />labels are automatically copied from the Node onto each Pod at<br />scheduling time.<br />When the replicas in failure domains different from the primary's are<br />not enough to satisfy the configured number of synchronous standbys,<br />the constraint is not applied and synchronous replicas are selected as<br />if this field were not set.<br />Mutually exclusive with `nodeFailureDomainKeys`. |  |  |  |
+| `nodeFailureDomainKeys` _string array_ | NodeFailureDomainKeys is a list of Node label keys used to define<br />failure domains. The values are read exclusively from the labels of the<br />Node hosting each instance Pod: when a Node cannot be found (for<br />example, drained or deleted after the Pod was scheduled), the whole<br />topology extraction fails and the constraint is not applied. When set,<br />the operator selects synchronous replicas from instances running on<br />nodes whose label values differ from the primary's node for all the<br />specified keys, so that synchronous replication spans failure domains<br />such as availability zones or regions.<br />When the replicas in failure domains different from the primary's are<br />not enough to satisfy the configured number of synchronous standbys,<br />the constraint is not applied and synchronous replicas are selected as<br />if this field were not set.<br />Mutually exclusive with `podFailureDomainKeys`. |  |  |  |
 
 
 #### SynchronousReplicaConfigurationMethod
@@ -3216,6 +3440,26 @@ _Appears in:_
 | `storage` _[StorageConfiguration](#storageconfiguration)_ | The storage configuration for the tablespace | True |  |  |
 | `owner` _[DatabaseRoleRef](#databaseroleref)_ | Owner is the PostgreSQL user owning the tablespace |  |  |  |
 | `temporary` _boolean_ | When set to true, the tablespace will be added as a `temp_tablespaces`<br />entry in PostgreSQL, and will be available to automatically house temp<br />database objects, or other temporary files. Please refer to PostgreSQL<br />documentation for more information on the `temp_tablespaces` GUC. |  | false |  |
+
+
+#### TablespaceMappingEntry
+
+
+
+TablespaceMappingEntry maps a tablespace managed by CloudNativePG to the
+location of the same tablespace in the source instance of a `pg_basebackup`
+bootstrap.
+
+
+
+_Appears in:_
+
+- [BootstrapPgBaseBackup](#bootstrappgbasebackup)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `name` _string_ | Name of the tablespace, as declared in `spec.tablespaces`. | True |  | MinLength: 1 <br /> |
+| `sourceLocation` _string_ | Absolute path of the tablespace in the source instance. It must not<br />contain the `=` or `\` characters and must be unique among the entries. | True |  | MinLength: 1 <br /> |
 
 
 #### TablespaceState
@@ -3279,38 +3523,41 @@ _Appears in:_
 
 
 
-UsageSpec configures a usage for a foreign data wrapper
+UsageSpec grants or revokes a privilege for a role, or for `public`
 
 
 
 _Appears in:_
 
+- [DatabasePermissionsSpec](#databasepermissionsspec)
 - [FDWSpec](#fdwspec)
+- [SchemaPermissionsSpec](#schemapermissionsspec)
 - [ServerSpec](#serverspec)
 
 | Field | Description | Required | Default | Validation |
 | --- | --- | --- | --- | --- |
-| `name` _string_ | Name of the usage | True |  |  |
-| `type` _[UsageSpecType](#usagespectype)_ | The type of usage |  | grant | Enum: [grant revoke] <br /> |
+| `name` _string_ | Name of the role, or `public` to target all roles | True |  |  |
+| `type` _[UsageSpecType](#usagespectype)_ | Whether the privilege is granted to or revoked from the role |  | grant | Enum: [grant revoke] <br /> |
 
 
 #### UsageSpecType
 
 _Underlying type:_ _string_
 
-UsageSpecType describes the type of usage specified in the `usage` field of the
-`Database` object.
+UsageSpecType describes whether a privilege is granted to or revoked from a
+role in the `Database` object.
 
 
 
 _Appears in:_
 
+- [DatabasePermissionStatus](#databasepermissionstatus)
 - [UsageSpec](#usagespec)
 
 | Field | Description |
 | --- | --- |
-| `grant` | GrantUsageSpecType indicates a grant usage permission.<br />The default usage permission is grant.<br /> |
-| `revoke` | RevokeUsageSpecType indicates a revoke usage permission.<br /> |
+| `grant` | GrantUsageSpecType indicates a grant of the privilege.<br />The default is grant.<br /> |
+| `revoke` | RevokeUsageSpecType indicates a revoke of the privilege.<br /> |
 
 
 #### VolumeSnapshotConfiguration

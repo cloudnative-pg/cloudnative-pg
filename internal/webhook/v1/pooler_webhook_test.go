@@ -126,7 +126,9 @@ var _ = Describe("Pooler validation", func() {
 				},
 			},
 		}
-		Expect(v.validatePgbouncerGenericParameters(pooler)).NotTo(BeEmpty())
+		errs := v.validatePgbouncerGenericParameters(pooler)
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Field).To(Equal("spec.pgbouncer.parameters"))
 	})
 
 	It("does not complain when given a valid parameter", func() {
@@ -134,6 +136,17 @@ var _ = Describe("Pooler validation", func() {
 			Spec: apiv1.PoolerSpec{
 				PgBouncer: &apiv1.PgBouncerSpec{
 					Parameters: map[string]string{"verbose": "10"},
+				},
+			},
+		}
+		Expect(v.validatePgbouncerGenericParameters(pooler)).To(BeEmpty())
+	})
+
+	It("does not complain when overriding auth_user", func() {
+		pooler := &apiv1.Pooler{
+			Spec: apiv1.PoolerSpec{
+				PgBouncer: &apiv1.PgBouncerSpec{
+					Parameters: map[string]string{"auth_user": "pgbouncer"},
 				},
 			},
 		}
@@ -157,8 +170,8 @@ var _ = Describe("Pooler validateMonitoring", func() {
 				PgBouncer: &apiv1.PgBouncerSpec{
 					ClientTLSSecret: clientTLSSecret,
 				},
-				Monitoring: &apiv1.PoolerMonitoringConfiguration{ //nolint:staticcheck
-					EnablePodMonitor: enablePodMonitor,
+				Monitoring: &apiv1.PoolerMonitoringConfiguration{
+					EnablePodMonitor: enablePodMonitor, //nolint:staticcheck
 					TLSConfig:        &apiv1.PoolerMonitoringTLSConfiguration{Enabled: true},
 				},
 			},
@@ -200,8 +213,8 @@ var _ = Describe("Pooler validateMonitoring", func() {
 	It("rejects when pgbouncer is nil", func() {
 		pooler := &apiv1.Pooler{
 			Spec: apiv1.PoolerSpec{
-				Monitoring: &apiv1.PoolerMonitoringConfiguration{ //nolint:staticcheck
-					EnablePodMonitor: true,
+				Monitoring: &apiv1.PoolerMonitoringConfiguration{
+					EnablePodMonitor: true, //nolint:staticcheck
 					TLSConfig:        &apiv1.PoolerMonitoringTLSConfiguration{Enabled: true},
 				},
 			},

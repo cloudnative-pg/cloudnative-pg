@@ -35,8 +35,7 @@ must still enable and manage it inside the database (see the
 
 ## Method 1: Image Volume Extensions
 
-Starting with **PostgreSQL 18** and **Kubernetes 1.35** (1.33 and 1.34 with the
-`ImageVolume` feature gate enabled), you can leverage
+Starting with **PostgreSQL 18** and **Kubernetes 1.35**, you can leverage
 [image volume extensions](imagevolume_extensions.md).
 
 This is the modern way to manage extensions, as it allows you to use an
@@ -92,7 +91,7 @@ kind: Cluster
 metadata:
   name: cluster-postgis
 spec:
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.4-minimal-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
   instances: 1
 
   storage:
@@ -134,7 +133,7 @@ metadata:
   name: cluster-postgis
 spec:
   instances: 1
-  imageName: ghcr.io/cloudnative-pg/postgis:18.4-3.6.2-system-trixie
+  imageName: ghcr.io/cloudnative-pg/postgis:19.0-3.6.2-system-trixie
   storage:
     size: 1Gi
 ```

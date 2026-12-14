@@ -115,6 +115,8 @@ func (i *PostgresLifecycle) runPostgresAndWait(ctx context.Context) <-chan error
 		}
 
 		contextLogger.Info("postmaster started", "postMasterPID", postMasterPID)
+		i.instance.SetPostmasterPID(postMasterPID)
+		defer i.instance.SetPostmasterPID(0)
 
 		// Now we'll wait for PostgreSQL to accept connections, and setup everything required
 		// for replication and pg_rewind to work correctly.
@@ -238,6 +240,16 @@ func configureStreamingReplicaUser(tx *sql.Tx) error {
 			identifierStreamingReplicationUser))
 		if err != nil {
 			return fmt.Errorf("COMMENT ON ROLE %v error: %w", apiv1.StreamingReplicationUser, err)
+		}
+
+		// pg_rewind connects to the postgres database with this user, which
+		// needs CONNECT on it even when it is revoked from PUBLIC. The grant
+		// is done only when the role is created, so that it can be changed.
+		_, err = tx.Exec(fmt.Sprintf("GRANT CONNECT ON DATABASE postgres TO %v",
+			identifierStreamingReplicationUser))
+		if err != nil {
+			return fmt.Errorf("GRANT CONNECT ON DATABASE postgres TO %v error: %w",
+				apiv1.StreamingReplicationUser, err)
 		}
 	}
 

@@ -44,6 +44,10 @@ var ErrWalReceiversRunning = fmt.Errorf("wal receivers are still running")
 // elapsed yet
 var ErrWaitingOnFailOverDelay = fmt.Errorf("current primary isn't healthy, waiting for the delay before triggering a failover") //nolint: lll
 
+// ErrQuorumCheckFailed is raised when a failover can't complete because the quorum check no
+// longer guarantees that the elected candidate holds every acknowledged transaction
+var ErrQuorumCheckFailed = fmt.Errorf("quorum check failed, cannot complete the failover")
+
 // reconcileTargetPrimaryFromPods sets the name of the target primary from the Pods status if needed
 // this function will return the name of the new primary selected for promotion.
 // Returns the name of the primary if any changes was made and any error encountered.
@@ -96,7 +100,20 @@ func (r *ClusterReconciler) reconcileTargetPrimaryForNonReplicaCluster(
 ) (string, error) {
 	contextLogger := log.FromContext(ctx)
 
-	mostAdvancedInstance := status.Items[0]
+	// A diverged replica is never promoted, whatever its LSN
+	candidates := status.ExcludingDiverged()
+	if candidates.Len() == 0 {
+		contextLogger.Info("No promotable candidate found, every instance has diverged, "+
+			"skipping the election", "targetPrimary", cluster.Status.TargetPrimary)
+		return "", nil
+	}
+
+	mostAdvancedInstance := candidates.Items[0]
+	if mostAdvancedInstance.IsFenced {
+		contextLogger.Info("No promotable candidate found, every instance is fenced, "+
+			"skipping the election", "targetPrimary", cluster.Status.TargetPrimary)
+		return "", nil
+	}
 	if cluster.Status.TargetPrimary == mostAdvancedInstance.Pod.Name {
 		return "", nil
 	}
@@ -164,6 +181,19 @@ func (r *ClusterReconciler) reconcileTargetPrimaryForNonReplicaCluster(
 		return "", ErrWalReceiversRunning
 	}
 
+	// Re-verify quorum safety right before failing over: the set of
+	// promotable replicas may have degraded since we committed to a failover,
+	// while we were waiting for the WAL receivers to go down.
+	if cluster.Status.TargetPrimary == apiv1.PendingFailoverMarker && cluster.IsFailoverQuorumActive() {
+		safe, err := r.evaluateQuorumCheck(ctx, cluster, status)
+		if err != nil {
+			return "", err
+		}
+		if !safe {
+			return "", ErrQuorumCheckFailed
+		}
+	}
+
 	// This may be tha last step of a failover if target primary is set to apiv1.PendingFailoverMarker
 	// or change the target primary if the current one is not valid anymore.
 	if cluster.Status.TargetPrimary == apiv1.PendingFailoverMarker {
@@ -186,8 +216,9 @@ func (r *ClusterReconciler) reconcileTargetPrimaryForNonReplicaCluster(
 		r.Recorder.Eventf(cluster, "Normal", "FailingOver",
 			"Target primary isn't healthy, switching target from %v to %v",
 			cluster.Status.TargetPrimary, mostAdvancedInstance.Pod.Name)
-		if err := r.RegisterPhase(ctx, cluster, apiv1.PhaseSwitchover,
-			fmt.Sprintf("Switching over to %v", mostAdvancedInstance.Pod.Name)); err != nil {
+		phase, reason := phaseOfNewTarget(cluster)
+		if err := r.RegisterPhase(ctx, cluster, phase,
+			fmt.Sprintf("%s to %v", reason, mostAdvancedInstance.Pod.Name)); err != nil {
 			return "", err
 		}
 	}
@@ -371,15 +402,35 @@ func (r *ClusterReconciler) reconcileTargetPrimaryForReplicaCluster(
 		return "", ErrWalReceiversRunning
 	}
 
+	// A diverged replica is never promoted, whatever its LSN
+	candidates := status.ExcludingDiverged()
+	if candidates.Len() == 0 {
+		contextLogger.Info("No promotable candidate found, every instance has diverged, "+
+			"skipping the election", "targetPrimary", cluster.Status.TargetPrimary)
+		return "", nil
+	}
+
+	if candidates.Items[0].IsFenced {
+		contextLogger.Info("No promotable candidate found, every instance is fenced, "+
+			"skipping the election", "targetPrimary", cluster.Status.TargetPrimary)
+		return "", nil
+	}
+
+	if !candidates.Items[0].HasHTTPStatus() {
+		contextLogger.Info("No promotable candidate found, status not being reported, "+
+			"skipping the election", "targetPrimary", cluster.Status.TargetPrimary)
+		return "", nil
+	}
+
 	contextLogger.Info("Current target primary isn't healthy, failing over",
-		"newPrimary", status.Items[0].Pod.Name)
+		"newPrimary", candidates.Items[0].Pod.Name)
 	status.LogStatus(ctx)
 	contextLogger.Debug("Cluster status before failover", "instances", resources.instances)
 	r.Recorder.Eventf(cluster, "Normal", "FailingOver",
 		"Current target primary isn't healthy, failing over from %v to %v",
-		cluster.Status.TargetPrimary, status.Items[0].Pod.Name)
+		cluster.Status.TargetPrimary, candidates.Items[0].Pod.Name)
 	if err := r.RegisterPhase(ctx, cluster, apiv1.PhaseFailOver,
-		fmt.Sprintf("Failing over to %v", status.Items[0].Pod.Name)); err != nil {
+		fmt.Sprintf("Failing over to %v", candidates.Items[0].Pod.Name)); err != nil {
 		return "", err
 	}
 
@@ -388,7 +439,7 @@ func (r *ClusterReconciler) reconcileTargetPrimaryForReplicaCluster(
 	// service, so the split-brain window #10403 guards against does not
 	// apply. The retryable call in the reconcile loop's failover guard still
 	// relabels the pod on its next pass.
-	return status.Items[0].Pod.Name, r.setPrimaryInstance(ctx, cluster, status.Items[0].Pod.Name)
+	return candidates.Items[0].Pod.Name, r.setPrimaryInstance(ctx, cluster, candidates.Items[0].Pod.Name)
 }
 
 // GetPodsNotOnPrimaryNode filters out only pods that are not on the same node as the primary one
@@ -498,4 +549,15 @@ func findDeletableInstance(cluster *apiv1.Cluster, instances []corev1.Pod) strin
 	}
 
 	return instances[resultIdx].Name
+}
+
+// phaseOfNewTarget is the phase, and its reason, when an unhealthy target
+// primary is replaced. If the target of a failover failed before promoting, the
+// phase stays a failover, so the promotion gate does not hold the new target
+// back.
+func phaseOfNewTarget(cluster *apiv1.Cluster) (phase, reason string) {
+	if cluster.Status.Phase == apiv1.PhaseFailOver {
+		return apiv1.PhaseFailOver, "Failing over"
+	}
+	return apiv1.PhaseSwitchover, "Switching over"
 }

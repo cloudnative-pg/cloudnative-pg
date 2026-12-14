@@ -28,7 +28,9 @@ import (
 	clusterasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/cluster"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/internal/resources"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/environment"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/exec"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objects"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -41,6 +43,7 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 	const (
 		fixturesInitdbDir = fixturesDir + "/initdb"
 		level             = tests.Medium
+		clusterName       = "p-postinit-sql"
 	)
 
 	BeforeEach(func() {
@@ -51,10 +54,8 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 
 	assertPostInitData := func(
 		namespace,
-		clusterName,
 		tableName string,
 		dbName exec.DatabaseName,
-		expectedCount int,
 	) {
 		query := fmt.Sprintf("SELECT count(*) FROM %s", tableName)
 
@@ -65,22 +66,24 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 			"querying the %s table in the %s database defined by postInit SQL",
 			tableName, dbName,
 		), func() {
-			stdout, _, err := exec.QueryInInstancePod(
+			stdout, _, err := exec.EventuallyExecQueryInInstancePod(
 				env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 				exec.PodLocator{
 					Namespace: namespace,
 					PodName:   primary.Name,
 				}, dbName,
-				query)
+				query,
+				environment.RetryTimeout,
+				objects.PollingTime,
+			)
 			Expect(err).ToNot(HaveOccurred())
 			nRows, atoiErr := strconv.Atoi(strings.Trim(stdout, "\n"))
-			Expect(nRows, atoiErr).To(BeEquivalentTo(expectedCount))
+			Expect(nRows, atoiErr).To(BeEquivalentTo(10000))
 		})
 	}
 
 	Context("initdb custom post-init SQL scripts", func() {
 		const (
-			clusterName                        = "p-postinit-sql"
 			postInitSQLCluster                 = fixturesInitdbDir + "/cluster-postinit-sql.yaml.template"
 			postInitApplicationSQLSecretRef    = fixturesInitdbDir + "/cluster_post_init_application_secret.yaml"
 			postInitApplicationSQLConfigMapRef = fixturesInitdbDir + "/cluster_post_init_application_configmap.yaml"
@@ -109,42 +112,45 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 			clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, clusterName, postInitSQLCluster)
 
 			// Data defined by postInitSQL, postInitApplicationSQL and postInitTemplateSQL
-			assertPostInitData(namespace, clusterName, "sql",
-				"postgres", 10000)
-			assertPostInitData(namespace, clusterName, "application_sql",
-				"app", 10000)
-			assertPostInitData(namespace, clusterName, "template_sql",
-				"app", 10000)
+			assertPostInitData(namespace, "sql",
+				"postgres")
+			assertPostInitData(namespace, "application_sql",
+				"app")
+			assertPostInitData(namespace, "template_sql",
+				"app")
 
 			// Data defined by postInitSQLRefs, postInitApplicationSQLRefs and postInitTemplateSQLRefs
 			// via secret
-			assertPostInitData(namespace, clusterName, "secrets",
-				"postgres", 10000)
-			assertPostInitData(namespace, clusterName, "application_secrets",
-				"app", 10000)
-			assertPostInitData(namespace, clusterName, "template_secrets",
-				"app", 10000)
+			assertPostInitData(namespace, "secrets",
+				"postgres")
+			assertPostInitData(namespace, "application_secrets",
+				"app")
+			assertPostInitData(namespace, "template_secrets",
+				"app")
 
 			// Data defined by postInitSQLRefs, postInitApplicationSQLRefs and postInitTemplateSQLRefs
 			// via configmap
-			assertPostInitData(namespace, clusterName, "configmaps",
-				"postgres", 10000)
-			assertPostInitData(namespace, clusterName, "application_configmaps",
-				"app", 10000)
-			assertPostInitData(namespace, clusterName, "template_configmaps",
-				"app", 10000)
+			assertPostInitData(namespace, "configmaps",
+				"postgres")
+			assertPostInitData(namespace, "application_configmaps",
+				"app")
+			assertPostInitData(namespace, "template_configmaps",
+				"app")
 
 			By("checking inside the database the default locale", func() {
 				primary, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
 				Expect(err).ToNot(HaveOccurred())
 
-				stdout, _, err := exec.QueryInInstancePod(
+				stdout, _, err := exec.EventuallyExecQueryInInstancePod(
 					env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 					exec.PodLocator{
 						Namespace: namespace,
 						PodName:   primary.Name,
 					}, "postgres",
-					"select datcollate from pg_catalog.pg_database where datname='template0'")
+					"select datcollate from pg_catalog.pg_database where datname='template0'",
+					environment.RetryTimeout,
+					objects.PollingTime,
+				)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(stdout, err).To(Equal("C\n"))
 			})
@@ -180,13 +186,14 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 			// function has been invoked in the application database. The query
 			// is fully schema-qualified so it cannot itself trigger the shadow.
 			shadowCalls := func() string {
-				stdout, _, err := exec.QueryInInstancePod(
+				stdout, _, err := exec.EventuallyExecQueryInInstancePod(
 					env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 					exec.PodLocator{
 						Namespace: namespace,
 						PodName:   primary.Name,
 					}, "app",
-					"SELECT pg_catalog.count(*)::text FROM public.shadow_calls")
+					"SELECT pg_catalog.count(*)::text FROM public.shadow_calls",
+					RetryTimeout, PollingTime)
 				Expect(err).ToNot(HaveOccurred())
 				return strings.TrimSpace(stdout)
 			}
@@ -246,13 +253,16 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 				primary, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
 				Expect(err).ToNot(HaveOccurred())
 
-				stdout, _, err := exec.QueryInInstancePod(
+				stdout, _, err := exec.EventuallyExecQueryInInstancePod(
 					env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 					exec.PodLocator{
 						Namespace: namespace,
 						PodName:   primary.Name,
 					}, "postgres",
-					"select datcollate from pg_catalog.pg_database where datname='template0'")
+					"select datcollate from pg_catalog.pg_database where datname='template0'",
+					environment.RetryTimeout,
+					objects.PollingTime,
+				)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(strings.TrimSpace(stdout), err).To(Equal("C"))
 			})

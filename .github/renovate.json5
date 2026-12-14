@@ -12,14 +12,15 @@
     'main',
   ],
   ignorePaths: [
-    'docs/**',
+    // Keep the example manifests pinned, but allow custom managers below to
+    // update specific tool images referenced elsewhere in the docs.
+    'docs/src/samples/**',
     'releases/**',
     'contribute/**',
     'licenses/**',
-    'pkg/versions/**',
   ],
   postUpdateOptions: [
-    'gomodTidy',
+    'gomodTidyAll',
   ],
   semanticCommits: 'enabled',
   labels: [
@@ -44,10 +45,10 @@
         '/^Makefile$/',
         '/^hack/setup-cluster.sh$/',
         '/^hack/testing-tools/k8s-engines/[^/]+/settings\\.sh$/',
-        '/^hack/testing-tools/common/40-utils-registry\\.sh$/'
+        '/^hack/testing-tools/common/[^/]+\\.sh$/'
       ],
       matchStrings: [
-        '# renovate: datasource=(?<datasource>[a-z-.]+?) depName=(?<depName>[^\\s]+?)(?: (?:lookupName|packageName)=(?<packageName>[^\\s]+?))?(?: versioning=(?<versioning>[^\\s]+?))?(?: extractVersion=(?<extractVersion>[^\\s]+?))?\\s+[A-Za-z0-9_]+?_VERSION\\s*\\??=\\s*["\']?(?<currentValue>.+?)["\']?\\s',
+        '# renovate: datasource=(?<datasource>[a-z-.]+?) depName=(?<depName>[^\\s]+?)(?: (?:lookupName|packageName)=(?<packageName>[^\\s]+?))?(?: versioning=(?<versioning>[^\\s]+?))?(?: extractVersion=(?<extractVersion>[^\\s]+?))?\\s+[A-Za-z0-9_]+?_VERSION\\s*\\??=\\s*["\']?(?<currentValue>[^@"\'\\s]+?)(?:@(?<currentDigest>sha256:[a-f0-9]+))?["\']?\\s',
       ],
     },
     {
@@ -89,7 +90,6 @@
         '/^pkg\\/versions\\/versions\\.go$/',
       ],
       matchStrings: [
-        'DefaultImageName = "(?<depName>.+?):(?<currentValue>.*?)"\\n',
         'DefaultPgbouncerImage = "(?<depName>.+?):(?<currentValue>.*?)"\\n',
       ],
       datasourceTemplate: 'docker',
@@ -110,6 +110,29 @@
     },
     {
       customType: 'regex',
+      managerFilePatterns: [
+        '/^tests\\/utils\\/opentelemetry\\/collector\\.go$/',
+      ],
+      matchStrings: [
+        'collectorImage = "(?<depName>.+?):(?<currentValue>.*?)(@(?<currentDigest>sha256:[a-f0-9]+))?"',
+        'busyboxImage = "(?<depName>.+?):(?<currentValue>.*?)(@(?<currentDigest>sha256:[a-f0-9]+))?"',
+      ],
+      datasourceTemplate: 'docker',
+      versioningTemplate: 'semver',
+    },
+    {
+      customType: 'regex',
+      managerFilePatterns: [
+        '/^docs\\/src\\/monitoring\\.md$/',
+      ],
+      matchStrings: [
+        'image: (?<depName>curlimages/curl):(?<currentValue>\\S+)',
+      ],
+      datasourceTemplate: 'docker',
+      versioningTemplate: 'docker',
+    },
+    {
+      customType: 'regex',
       managerFilePatterns:  [
         '/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/',
         '/^hack/e2e/run-e2e-suite.sh$/',
@@ -118,6 +141,17 @@
       matchStrings: [
         '# renovate: datasource=(?<datasource>[a-z-.]+?) depName=(?<depName>[^\\s]+?)(?: (?:lookupName|packageName)=(?<packageName>[^\\s]+?))?(?: versioning=(?<versioning>[^\\s]+?))?(?: extractVersion=(?<extractVersion>[^\\s]+?))?\\s+go install ([^@]+?)@(?<currentValue>.+)',
       ],
+    },
+    {
+      // Extension image versions pinned in the e2e testing environment.
+      customType: 'regex',
+      managerFilePatterns: [
+        '/^tests\\/utils\\/environment\\/environment\\.go$/',
+      ],
+      matchStrings: [
+        '// renovate: datasource=(?<datasource>[a-z-.]+?) depName=(?<depName>[^\\s]+?)(?: extractVersion=(?<extractVersion>[^\\s]+?))?\\s+[A-Za-z0-9]+ = "(?<currentValue>[^"]+?)"',
+      ],
+      versioningTemplate: 'semver',
     },
   ],
   packageRules: [
@@ -200,6 +234,15 @@
       ],
     },
     {
+      // The go.mod dependency and the `go install` pins in CI and hack
+      // scripts must move together. Placed after the go group so it wins.
+      groupName: 'ginkgo',
+      matchPackageNames: [
+        'onsi/ginkgo',
+        'github.com/onsi/ginkgo/v2',
+      ],
+    },
+    {
       matchDatasources: [
         'github-tags',
       ],
@@ -228,9 +271,44 @@
       pinDigests: false,
       matchPackageNames: [
         'vmware-tanzu{/,}**',
-        'rustfs{/,}**',
-        'amazon{/,}**',
       ],
+    },
+    {
+      // All container images consumed by the e2e object-store helper live in
+      // this single file; keep their bumps in one PR.
+      matchFileNames: [
+        'tests/utils/objectstore/objectstore.go',
+      ],
+      groupName: 'objectstore test images',
+      separateMajorMinor: false,
+      pinDigests: false,
+    },
+    {
+      // RustFS's default image is Alpine/musl, slower than glibc
+      // (rustfs/rustfs#1662). A bare `-glibc` suffix isn't a safe pin:
+      // semver compares prerelease identifiers lexically, and "rc" >
+      // "glibc", so a stale 1.0.0-rc.6-glibc still outranks the final
+      // 1.0.0-glibc. Restrict to final MAJOR.MINOR.PATCH-glibc tags so
+      // RC/beta builds never enter the comparison, and a missing glibc
+      // tag just stalls the update instead of falling back to musl or an
+      // old RC.
+      matchFileNames: [
+        'tests/utils/objectstore/objectstore.go',
+      ],
+      matchPackageNames: [
+        'docker.io/rustfs/rustfs',
+      ],
+      allowedVersions: '/^\\d+\\.\\d+\\.\\d+-glibc$/',
+    },
+    {
+      // Extension image tags are templated on the PostgreSQL major,
+      // so they cannot carry a digest.
+      matchPackageNames: [
+        'ghcr.io/cloudnative-pg/postgis-extension',
+        'ghcr.io/cloudnative-pg/pgvector',
+      ],
+      pinDigests: false,
+      separateMajorMinor: false,
     },
     {
       groupName: 'operator framework',
@@ -248,7 +326,6 @@
         'github.com/cloudnative-pg{/,}**',
       ],
       separateMajorMinor: false,
-      pinDigests: false,
     },
     {
       groupName: 'container distroless digests',
@@ -262,12 +339,27 @@
       groupName: 'Containers no-digests',
       matchPackageNames: [
         'kindest{/,}**',
-        'getwoke{/,}**',
-        'jonasbn/github-action-spellcheck',
         'registry',
       ],
       pinDigests: false,
       separateMajorMinor: false,
+    },
+    {
+      // The curl image is only used in a documentation example, so keep it as a
+      // readable tag without a pinned digest.
+      matchPackageNames: [
+        'curlimages/curl',
+      ],
+      pinDigests: false,
+      separateMajorMinor: false,
+    },
+    {
+      // DefaultPgbouncerImage is a tag-only string; the regex has no
+      // currentDigest group.
+      matchPackageNames: [
+        'ghcr.io/cloudnative-pg/pgbouncer',
+      ],
+      pinDigests: false,
     },
     {
       groupName: 'SLSA actions no-digest',
@@ -279,6 +371,23 @@
       ],
       pinDigests: false,
       separateMajorMinor: false,
+    },
+    {
+      // The hub compares the signing certificate's workflow ref to this exact
+      // tag and rejects a SHA-pinned call.
+      matchPackageNames: [
+        'revanite-io/pvtr-publish-results',
+      ],
+      pinDigests: false,
+    },
+    {
+      groupName: 'workflow requirements',
+      matchFileNames: [
+        '.github/workflow-requirements.txt',
+      ],
+      schedule: [
+        'before 6am on monday',
+      ],
     }
   ],
 }

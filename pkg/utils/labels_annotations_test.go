@@ -170,12 +170,12 @@ var _ = Describe("Pod spec reconciliation", func() {
 	})
 
 	It("is not disabled if annotation exists and its value is not 'disabled'", func() {
-		objectMeta.Annotations[ReconcilePodSpecAnnotationName] = string(annotationStatusEnabled)
+		objectMeta.Annotations[ReconcilePodSpecAnnotationName] = string(AnnotationStatusEnabled)
 		Expect(IsPodSpecReconciliationDisabled(objectMeta)).To(BeFalse())
 	})
 
 	It("is disabled if annotation exists and its value is 'disabled'", func() {
-		objectMeta.Annotations[ReconcilePodSpecAnnotationName] = string(annotationStatusDisabled)
+		objectMeta.Annotations[ReconcilePodSpecAnnotationName] = string(AnnotationStatusDisabled)
 		Expect(IsPodSpecReconciliationDisabled(objectMeta)).To(BeTrue())
 	})
 })
@@ -201,12 +201,26 @@ var _ = Describe("Password passthrough annotation", func() {
 	})
 
 	It("is not enabled when explicitly disabled", func() {
-		objectMeta.Annotations[PasswordPassthroughAnnotationName] = string(annotationStatusDisabled)
+		objectMeta.Annotations[PasswordPassthroughAnnotationName] = string(AnnotationStatusDisabled)
 		Expect(IsPasswordPassthroughEnabled(objectMeta)).To(BeFalse())
 	})
 
 	It("is enabled when the annotation value is 'enabled'", func() {
-		objectMeta.Annotations[PasswordPassthroughAnnotationName] = string(annotationStatusEnabled)
+		objectMeta.Annotations[PasswordPassthroughAnnotationName] = string(AnnotationStatusEnabled)
 		Expect(IsPasswordPassthroughEnabled(objectMeta)).To(BeTrue())
 	})
+})
+
+var _ = Describe("Online backup snapshot detection", func() {
+	DescribeTable("IsOnlineBackupSnapshot",
+		func(annotations map[string]string, expected bool) {
+			Expect(IsOnlineBackupSnapshot(&metav1.ObjectMeta{Annotations: annotations})).To(Equal(expected))
+		},
+		Entry("true", map[string]string{IsOnlineBackupLabelName: "true"}, true),
+		Entry("true, in a different case", map[string]string{IsOnlineBackupLabelName: "True"}, true),
+		Entry("false", map[string]string{IsOnlineBackupLabelName: "false"}, false),
+		Entry("an invalid value", map[string]string{IsOnlineBackupLabelName: "yes"}, false),
+		Entry("a missing annotation", map[string]string{}, false),
+		Entry("nil annotations", nil, false),
+	)
 })

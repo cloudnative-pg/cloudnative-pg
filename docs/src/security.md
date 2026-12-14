@@ -241,6 +241,38 @@ Pod is created. Installing a plugin is therefore an explicit trust decision
 made by the cluster administrator, on par with granting write access to a
 Cluster resource.
 
+The same authority extends into the database itself: because the operator
+reconciles PostgreSQL as the superuser, a Cluster writer gains superuser-level
+influence over the resulting cluster through documented, intended fields,
+including:
+
+- the bootstrap SQL hooks `postInitSQL`, `postInitApplicationSQL`, and
+  `postInitTemplateSQL`, executed as the `postgres` superuser at initialization
+  (see [Executing Queries After Initialization](bootstrap.md#executing-queries-after-initialization));
+- [inline managed roles](declarative_role_management.md#inline-managed-roles)
+  (`spec.managed.roles`), which may set `superuser: true` or grant membership of
+  existing roles, and can use PostgreSQL features such as `COPY ... FROM PROGRAM`
+  to run commands inside the operand Pod;
+- custom PostgreSQL configuration, including
+  [`pg_hba`](postgresql_conf.md#the-pg_hba-section) rules (for example `trust`
+  authentication) and parameters that shape the cluster's security posture and
+  durability, such as `password_encryption`, `fsync`, and memory-related
+  settings.
+
+This is the intended trust model, not a privilege escalation.
+
+Code running in the operand Pod also runs under its mounted `ServiceAccount`,
+which can read the Secrets associated with its own cluster (see
+[Calls to the API server made by the instance manager](#calls-to-the-api-server-made-by-the-instance-manager)
+and ["Secrets"](applications.md#secrets)). A Cluster writer can therefore read
+those Secrets, confined by [Namespace Isolation](#namespace-isolation) to the
+Cluster's own namespace.
+
+:::note
+These trust boundaries are also covered in the project's
+[self security assessment](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/.github/threat-catalog.yaml).
+:::
+
 #### Kubernetes Admission Control
 
 The operator creates Pods through the standard Kubernetes API, meaning every
@@ -291,16 +323,67 @@ allows `superuser: true` and membership of any existing role through
 access on the PostgreSQL clusters in that namespace, and deserves the same
 care as write access to the `Cluster` resource.
 
+A `DatabaseRole` can also name the Secret that holds its password
+(`password.secret`, or the deprecated `passwordSecret`). The operator adds
+that name to the Kubernetes RBAC `Role` of the ServiceAccount of the instance
+Pods, so that the instance manager can read the password. It does not check
+that the author of the `DatabaseRole` is allowed to read that Secret. A user
+who can write `DatabaseRole` objects can therefore give that ServiceAccount
+`get` and `watch` on any Secret in the namespace, if they know its name.
+Anything running with that ServiceAccount can then read the Secret, for
+example a shell opened through `pods/exec` on an instance Pod. The same
+applies to the `passwordSecret` of the
+[inline managed roles](declarative_role_management.md#inline-managed-roles)
+of a `Cluster`.
+
+:::warning
+    Give write access to `DatabaseRole` only to users who are allowed to
+    read every Secret in the namespace.
+:::
+
+A similar consideration applies to the `Pooler` resource: its `authQuery`
+field accepts arbitrary SQL that PgBouncer runs against the `postgres`
+database to authenticate client connections, and the `auth_user` parameter (see
+[Connection Pooling](connection_pooling.md#pgbouncer-configuration-options))
+selects the role that query runs as. Write access to a `Pooler` therefore
+already implies the ability to run arbitrary SQL as any role for which
+PostgreSQL authentication succeeds, and deserves the same care as write
+access to the `Cluster` resource.
+
+Treat write access to these resources as a high-privilege grant: for
+multi-tenant deployments, isolate tenants in separate namespaces and scope it
+per namespace with Kubernetes RBAC, relying on
+[Namespace Isolation](#namespace-isolation) to bound the impact.
+
 The RBAC discussed here governs access to CloudNativePG's own custom resources.
-The next section covers the complementary side: the RBAC that the operator
-itself relies on to manage Kubernetes resources on your behalf.
+The next sections cover two complementary topics: the permissions to grant to
+a read-only Database Administrator (detailed in [RBAC for Users](rbac.md)), and
+the RBAC that the operator itself relies on to manage Kubernetes resources on
+your behalf.
+
+### RBAC for Database Administrators
+
+Human users, such as Database Administrators (DBAs), should not need
+`cluster-admin` to inspect Clusters and connect to PostgreSQL. The
+[RBAC for Users](rbac.md) page describes a read-only persona, with the
+`cnpg-viewer-role` shipped with the operator and sample roles for the
+additional permissions a DBA needs, and shows which `kubectl cnpg` commands
+each one enables.
+
+### RBAC for automation
+
+Automation (CI/CD, GitOps controllers) that writes CloudNativePG resources in a
+namespace should not need `cluster-admin` either, nor a widened `cnpg-manager`
+role. The [RBAC for Users](rbac.md#editor-roles-for-automation) page describes
+the editor roles shipped with the operator.
 
 ### Role Based Access Control (RBAC)
 
 This section covers the operator's *own* RBAC (the service account and roles it
 uses to manage Kubernetes resources on your behalf), as opposed to the user
 access to custom resources discussed in
-[RBAC on Custom Resources](#rbac-on-custom-resources) above.
+[RBAC on Custom Resources](#rbac-on-custom-resources) and
+[RBAC for Users](rbac.md) above.
 
 The operator interacts with the Kubernetes API server using a dedicated service
 account named `cnpg-manager`. This service account is typically installed in
@@ -442,6 +525,47 @@ PostgreSQL `Cluster` resource name.
     The operand can only access a specific and limited subset of resources
     through the API server. A service account is the
     [recommended way to access the API server from within a Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/).
+:::
+
+#### Disabling the automatic mount of the ServiceAccount token
+
+Some hardened environments enforce admission policies that require
+`automountServiceAccountToken: false` on every Pod and on the
+`ServiceAccount` itself. You can comply with such policies by setting the
+`automountServiceAccountToken` field in the cluster specification:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-example
+spec:
+  automountServiceAccountToken: false
+  instances: 3
+  storage:
+    size: 1Gi
+```
+
+The value is copied verbatim to the specification of the instance Pods, to
+the pod template of the Jobs run by the operator, and to the
+`ServiceAccount` generated by the operator.
+
+Since the instance manager requires access to the Kubernetes API server, when
+the automatic mount is disabled the operator adds to those Pods and Jobs an
+explicit projected volume named `kube-api-access`, equivalent to the volume
+that Kubernetes would have automounted, and mounts it on every container at
+`/var/run/secrets/kubernetes.io/serviceaccount`. As a result, the workload
+keeps the same API server access it would have with the default settings,
+while satisfying policies that check the `automountServiceAccountToken`
+fields.
+
+Changing the field triggers a rolling update of the cluster.
+
+:::note
+When a shared `ServiceAccount` is referenced through `serviceAccountName`
+(see below), the operator does not modify it: setting
+`automountServiceAccountToken: false` on the `ServiceAccount` itself is your
+responsibility in that case.
 :::
 
 #### Using a shared ServiceAccount
@@ -808,23 +932,9 @@ unauthenticated.
 The certificate is never written to disk and is regenerated on every operator
 restart, so trust derives from fingerprint pinning rather than CA validation.
 
-This protection has a hard requirement: the status port **must** be served over
-TLS, which has been the default since v1.24. A client certificate can only be
-presented over a TLS connection, so the protected endpoints are reachable by the
-operator only when the status port uses TLS.
-
-:::warning
-If the status port is not served over TLS, the instance manager cannot
-authenticate the operator and **permanently** rejects every call to its
-protected endpoints (backup, `pg_controldata`, partial WAL archive, and
-instance-manager upgrade) with `401 Unauthorized`. This is not a transient
-condition and will not resolve on its own. It can affect instances created by an
-operator older than v1.24 (whose status port serves plain HTTP) once their
-instance manager is upgraded to a version that enforces this authentication: such
-instances must be rolled out so their Pods are recreated with a TLS-enabled status
-port. Newly created instances always enable TLS on the status port and are
-unaffected.
-:::
+A client certificate can only be presented over a TLS connection, and the
+instance manager always serves the status port over TLS, so this protection is
+unconditional.
 
 ### PostgreSQL
 
@@ -861,9 +971,12 @@ versions it is set to `md5`.
 :::info[Important]
     PostgreSQL may include cleartext role passwords in its logs for some role
     operations, as mentioned in the [PostgreSQL documentation](https://www.postgresql.org/docs/current/sql-createrole.html).
-    CloudNativePG ensures that `postgres` logging (both statement logging and
-    error statement logging) is temporarily suppressed for CREATE/ALTER ROLE
-    operations with passwords, thus preventing any password leakage.
+    CloudNativePG ensures that `postgres` logging (statement, error statement,
+    duration, sampled statement and parse tree logging) is temporarily
+    suppressed for CREATE/ALTER ROLE operations with passwords, preventing the
+    password from appearing in the PostgreSQL server log. The statement text can
+    still be visible in `pg_stat_statements` to superusers and members of
+    `pg_read_all_stats`.
 :::
 
 See the ["Secrets" section in the "Connecting from an application" page](applications.md#secrets) for more information.
@@ -932,6 +1045,21 @@ as it would in a plain PostgreSQL session. Schema-qualify object
 references in those scripts if you need them to be independent of the
 `search_path`.
 :::
+
+#### Child shell processes reported by runtime threat detection
+
+Runtime threat detection tools, such as the Google Cloud Security Command
+Center, may flag `postgres` starting a shell that runs
+`/controller/manager wal-restore` or `wal-archive`. This is expected: the
+operator sets `restore_command` and `archive_command` to these commands, and
+PostgreSQL always runs them through `/bin/sh -c`, as described in the
+[PostgreSQL documentation](https://www.postgresql.org/docs/current/runtime-config-wal.html#GUC-RESTORE-COMMAND).
+The only values substituted are the WAL file name and path generated by
+PostgreSQL, which users cannot control, so this is not an injection path.
+
+If your tool reports this pattern, add an exception for the parent `postgres`
+process and the `/controller/manager` command line. A shell started by any
+other process, or running a different command, remains worth investigating.
 
 ### Storage
 

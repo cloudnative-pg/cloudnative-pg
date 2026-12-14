@@ -66,7 +66,7 @@ The CloudNativePG operator container images are available on the
 [`cloudnative-pg` project's GitHub Container Registry](https://github.com/cloudnative-pg/cloudnative-pg/pkgs/container/cloudnative-pg)
 in two different flavors:
 
-- Debian 12 distroless
+- Debian 13 distroless
 - Red Hat UBI 9 micro (suffix `-ubi9`)
 
 Red Hat UBI images are primarily intended for OLM consumption.
@@ -99,7 +99,7 @@ Three image flavors are available, each extending the previous one:
     Barman Cloud plugin, or another supported backup solution.
 :::
 
-By default, this version of CloudNativePG deploys `ghcr.io/cloudnative-pg/postgresql:18.4-system-trixie`.
+By default, this version of CloudNativePG deploys `ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie`.
 
 All images are signed and shipped with SBOM and provenance attestations.
 Weekly automated builds ensure that critical vulnerabilities (CVEs) are promptly fixed.
@@ -120,8 +120,8 @@ For details and support, see the [`postgres-containers` project](https://github.
 - Declarative management of key PostgreSQL configurations, including:
     - PostgreSQL settings.
     - Roles, users, and groups.
-    - Databases, extensions, schemas, foreign data wrappers (FDW), and foreign
-      servers.
+    - Databases, extensions, schemas, foreign data wrappers (FDW), foreign
+      servers, and the privileges granted on the database itself.
     - Tablespaces (including temporary tablespaces).
 - Flexible instance definition, supporting any number of instances (minimum 1
   primary server).
@@ -155,7 +155,10 @@ For details and support, see the [`postgres-containers` project](https://github.
     - Continuous backup and full/PITR recovery via volume snapshots (if
       supported by the storage class).
     - Native integration with Barman Cloud for object store backups via
-      `.spec.backup.barmanObjectStore` (*deprecated since v1.26*).
+      `.spec.backup.barmanObjectStore` (*deprecated since v1.26; 1.31 is the
+      last minor release with native support, which is removed starting from
+      1.32.0; see
+      [Migrating from Built-in CloudNativePG Backup](https://cloudnative-pg.io/plugin-barman-cloud/docs/migration/)*).
 - Offline in-place major upgrades of PostgreSQL
 - Offline and online import of PostgreSQL databases, including major upgrades:
     - *Offline Import*: Direct restore from existing databases.
@@ -212,6 +215,6 @@ of Canada, and used with their permission.*
 ---
 
 CloudNativePG is a
-[Cloud Native Computing Foundation Sandbox project](https://www.cncf.io/sandbox-projects/).
+[Cloud Native Computing Foundation Incubating project](https://www.cncf.io/projects/cloudnativepg/).
 
 ![](https://github.com/cncf/artwork/blob/main/other/cncf/horizontal/color/cncf-color.png?raw=true)

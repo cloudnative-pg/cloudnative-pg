@@ -73,7 +73,7 @@ var (
 
 	// errWALArchivePluginNotAvailable is returned when the configured
 	// WAL archiving plugin is not available or cannot be found.
-	errWALArchivePluginNotAvailable = fmt.Errorf("WAL archive plugin not available")
+	errWALArchivePluginNotAvailable = errors.New("WAL archive plugin not available")
 )
 
 func init() {
@@ -88,7 +88,6 @@ func NewCmd() *cobra.Command {
 	var clusterName string
 	var namespace string
 	var pprofHTTPServer bool
-	var statusPortTLS bool
 	var metricsPortTLS bool
 
 	cmd := &cobra.Command{
@@ -113,7 +112,6 @@ func NewCmd() *cobra.Command {
 				WithNamespace(namespace)
 
 			instance.PgData = pgData
-			instance.StatusPortTLS = statusPortTLS
 			instance.MetricsPortTLS = metricsPortTLS
 
 			// Since version 0.19.0 of controller-runtime, it is not allowed to create multiple controllers with the
@@ -127,15 +125,18 @@ func NewCmd() *cobra.Command {
 			})
 
 			if errors.Is(err, postgres.ErrNoFreeWALSpace) {
+				management.ShutdownLogExport()
 				os.Exit(apiv1.MissingWALDiskSpaceExitCode)
 			}
 			if errors.Is(err, errWALArchivePluginNotAvailable) {
+				management.ShutdownLogExport()
 				os.Exit(apiv1.MissingWALArchivePlugin)
 			}
 
 			return err
 		},
 		PostRunE: func(cmd *cobra.Command, _ []string) error {
+			management.ShutdownLogExport()
 			if err := istio.TryInvokeQuitEndpoint(cmd.Context()); err != nil {
 				return err
 			}
@@ -157,10 +158,16 @@ func NewCmd() *cobra.Command {
 		false,
 		"If true it will start a pprof debug http server on localhost:6060. Defaults to false.",
 	)
-	cmd.Flags().BoolVar(&statusPortTLS, "status-port-tls", false,
-		"Enable TLS for communicating with the operator")
 	cmd.Flags().BoolVar(&metricsPortTLS, "metrics-port-tls", false,
 		"Enable TLS for metrics scraping")
+
+	// The status port always uses TLS and this flag is ignored. Keep it
+	// registered as a safety net: an in-place upgrade re-execs this binary with
+	// the argv of the Pod, and rejecting a flag the Pod still carries would
+	// crash-loop the instance manager. Accepting it costs nothing.
+	cmd.Flags().Bool("status-port-tls", false, "Ignored: the status port always uses TLS")
+	_ = cmd.Flags().MarkHidden("status-port-tls")
+
 	return cmd
 }
 
@@ -254,25 +261,30 @@ func runSubCommand( //nolint: gocyclo,gocognit
 	postgresStartConditions := concurrency.MultipleExecuted{}
 	exitedConditions := concurrency.MultipleExecuted{}
 
-	var loadedPluginNames []string
 	pluginRepository := repository.New()
-	if loadedPluginNames, err = pluginRepository.RegisterUnixSocketPluginsInPath(
+	availablePluginNames, err := pluginRepository.RegisterUnixSocketPluginsInPath(
 		configuration.Current.PluginSocketDir,
-	); err != nil {
+	)
+	if err != nil {
 		contextLogger.Error(err, "Unable to load sidecar CNPG-i plugins, skipping")
 	}
 	defer pluginRepository.Close()
 
 	leaseRunnable := lease.New(kubeClientset, instance)
 
-	metricsExporter := metricserver.NewExporter(instance, metrics.NewPluginCollector(pluginRepository))
+	metricsExporter := metricserver.NewExporter(
+		instance,
+		metrics.NewPluginCollector(pluginRepository, availablePluginNames),
+	)
 	reconciler := controller.NewInstanceReconciler(
 		instance,
 		mgr.GetClient(),
 		metricsExporter,
 		pluginRepository,
+		availablePluginNames,
 		leaseRunnable,
 		webhookv1.NewClusterAdmissionGuard(),
+		mgr.GetEventRecorderFor("instance-manager"), //nolint:staticcheck
 	)
 	err = ctrl.NewControllerManagedBy(mgr).
 		For(&apiv1.Cluster{}).
@@ -282,7 +294,7 @@ func runSubCommand( //nolint: gocyclo,gocognit
 		contextLogger.Error(err, "unable to create instance controller")
 		return err
 	}
-	postgresStartConditions = append(postgresStartConditions, reconciler.GetExecutedCondition())
+	postgresStartConditions = append(postgresStartConditions, reconciler.GetInitializedCondition())
 
 	// database reconciler
 	dbReconciler := controller.NewDatabaseReconciler(
@@ -332,7 +344,7 @@ func runSubCommand( //nolint: gocyclo,gocognit
 		contextLogger.Error(err, "unable to add raw logs handler")
 		return err
 	}
-	postgresStartConditions = append(postgresStartConditions, rawPipe.GetExecutedCondition())
+	postgresStartConditions = append(postgresStartConditions, rawPipe.GetInitializedCondition())
 	exitedConditions = append(exitedConditions, rawPipe.GetExitedCondition())
 
 	// json logs handler
@@ -341,8 +353,17 @@ func runSubCommand( //nolint: gocyclo,gocognit
 		contextLogger.Error(err, "unable to add JSON logs handler")
 		return err
 	}
-	postgresStartConditions = append(postgresStartConditions, jsonPipe.GetExecutedCondition())
+	postgresStartConditions = append(postgresStartConditions, jsonPipe.GetInitializedCondition())
 	exitedConditions = append(exitedConditions, jsonPipe.GetExitedCondition())
+
+	// Record these readiness conditions on the instance, so the reconciler can
+	// wait on them before pg_rewind's restore_command or a WAL-archive plugin
+	// invocation could race these readers for the log-destination FIFOs.
+	instance.SetLogPipesReadyCondition(concurrency.MultipleExecuted{
+		postgresLogPipe.GetInitializedCondition(),
+		rawPipe.GetInitializedCondition(),
+		jsonPipe.GetInitializedCondition(),
+	})
 
 	if err := instancestorage.ReconcileWalDirectory(ctx); err != nil {
 		contextLogger.Error(err, "unable to move `pg_wal` directory to the attached volume")
@@ -350,6 +371,7 @@ func runSubCommand( //nolint: gocyclo,gocognit
 	}
 
 	postgresLifecycleManager := lifecycle.NewPostgres(ctx, instance, postgresStartConditions)
+	leaseRunnable.SetMonitorContext(postgresLifecycleManager.GetGlobalContext())
 	if err = mgr.Add(postgresLifecycleManager); err != nil {
 		contextLogger.Error(err, "unable to create instance runnable")
 		return err
@@ -394,7 +416,8 @@ func runSubCommand( //nolint: gocyclo,gocognit
 		}
 	}()
 
-	remoteSrv, err := webserver.NewRemoteWebServer(instance, onlineUpgradeCancelFunc, exitedConditions)
+	remoteSrv, err := webserver.NewRemoteWebServer(
+		instance, onlineUpgradeCancelFunc, exitedConditions, leaseRunnable.Watchdog())
 	if err != nil {
 		contextLogger.Error(err, "unable to create remote webserver runnable")
 		return err
@@ -443,7 +466,17 @@ func runSubCommand( //nolint: gocyclo,gocognit
 	}
 
 	contextLogger.Info("starting controller-runtime manager")
-	if err := mgr.Start(onlineUpgradeCtx); err != nil {
+	err = mgr.Start(onlineUpgradeCtx)
+
+	// Release the primary lease as soon as the manager stops, also on error, so
+	// that nothing avoidable, like the WAL space probe below, delays the final
+	// position. The deferred Release retries if this one failed and covers the
+	// early returns.
+	if releaseErr := leaseRunnable.Release(context.Background()); releaseErr != nil {
+		contextLogger.Error(releaseErr, "failed to release primary lease")
+	}
+
+	if err != nil {
 		contextLogger.Error(err, "unable to run controller-runtime manager")
 		if errors.Is(err, postgres.ErrNoFreeWALSpace) {
 			return makeUnretryableError(postgres.ErrNoFreeWALSpace)
@@ -466,11 +499,11 @@ func runSubCommand( //nolint: gocyclo,gocognit
 	}
 
 	enabledArchiverPluginName := instance.GetClusterOrDefault().GetEnabledWALArchivePluginName()
-	if enabledArchiverPluginName != "" && !slices.Contains(loadedPluginNames, enabledArchiverPluginName) {
+	if enabledArchiverPluginName != "" && !slices.Contains(availablePluginNames, enabledArchiverPluginName) {
 		contextLogger.Info(
 			"Detected missing WAL archiver plugin, waiting for the operator to rollout a new instance Pod",
 			"enabledArchiverPluginName", enabledArchiverPluginName,
-			"loadedPluginNames", loadedPluginNames)
+			"loadedPluginNames", availablePluginNames)
 		return makeUnretryableError(errWALArchivePluginNotAvailable)
 	}
 

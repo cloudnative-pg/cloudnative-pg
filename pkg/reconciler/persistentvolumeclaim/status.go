@@ -59,7 +59,9 @@ const (
 	// List of available instances detected from PVCs
 	instanceNames status = "instanceNames"
 
-	// List of PVCs that are being initialized (they have a corresponding Job but not a corresponding Pod)
+	// List of PVCs that are being initialized: either they have a corresponding
+	// Job but not a corresponding Pod yet, or they have a corresponding Pod
+	// whose bootstrap init container has not completed yet
 	initializing status = "initializing"
 
 	// List of PVCs with resizing condition that have a corresponding pod.
@@ -254,7 +256,7 @@ func classifyPVC(
 		return ignored
 	}
 
-	expectedPVCs := getExpectedInstancePVCNamesFromCluster(cluster, instanceName)
+	expectedPVCs := GetExpectedInstancePVCNamesFromCluster(cluster, instanceName)
 	pvcNames := getNamesFromPVCList(pvcList)
 
 	// PVC is part of an incomplete group
@@ -264,6 +266,16 @@ func classifyPVC(
 
 	// PVC has a corresponding Pod
 	if hasPod(pvc, podList) {
+		// The Pod may carry a bootstrap init container that has not finished
+		// populating this PVC yet (e.g. initdb/join/restore): until it
+		// completes, the PVC is not actually usable, even though a Pod
+		// already references it. Once the PGDATA PVC is ready the bootstrap
+		// is done: the init container running again because Kubernetes
+		// recreated the Pod sandbox (e.g. after a node reboot) doesn't make
+		// the instance initializing.
+		if !podBootstrapComplete(pvc, podList) && !isPgDataReady(pvcList, instanceName) {
+			return initializing
+		}
 		if isResizing(pvc) {
 			return resizing
 		}
@@ -316,6 +328,56 @@ func hasPod(pvc corev1.PersistentVolumeClaim, podList []corev1.Pod) bool {
 		}
 	}
 	return false
+}
+
+// isPgDataReady checks if the PGDATA PVC of the instance is marked as ready
+func isPgDataReady(pvcList []corev1.PersistentVolumeClaim, instanceName string) bool {
+	for _, pvc := range pvcList {
+		if pvc.Name == NewPgDataCalculator().GetName(instanceName) {
+			return pvc.Annotations[utils.PVCStatusAnnotationName] == StatusReady
+		}
+	}
+	return false
+}
+
+// podBootstrapComplete checks whether the PVC's Pod, if it carries a
+// bootstrap init container (specs.BootstrapWorkContainerName), has already
+// completed it successfully. A Pod that declares the init container but has
+// no status for it yet (the kubelet has not reported it) has not completed
+// it. A PVC whose Pod has no such init container is
+// treated as already bootstrapped: this is the normal case when reattaching
+// a Pod to a PVC that was already ready (no bootstrap needed), or for
+// PVC roles (e.g. WAL, tablespaces) that never require one of their own.
+//
+// The container is looked up in pod.Spec because pod.Status is empty until
+// the kubelet first reports on the Pod, so a missing status entry doesn't mean
+// the bootstrap is done.
+func podBootstrapComplete(pvc corev1.PersistentVolumeClaim, podList []corev1.Pod) bool {
+	for _, pod := range podList {
+		if !podUsesPVC(pod, pvc) {
+			continue
+		}
+
+		// A Pod without the bootstrap init container reattaches to an already
+		// initialized PVC, so it tells nothing about this bootstrap.
+		if !slices.ContainsFunc(pod.Spec.InitContainers, func(container corev1.Container) bool {
+			return container.Name == specs.BootstrapWorkContainerName
+		}) {
+			continue
+		}
+
+		for _, containerStatus := range pod.Status.InitContainerStatuses {
+			if containerStatus.Name != specs.BootstrapWorkContainerName {
+				continue
+			}
+			return containerStatus.State.Terminated != nil && containerStatus.State.Terminated.ExitCode == 0
+		}
+
+		return !slices.ContainsFunc(pod.Spec.InitContainers, func(container corev1.Container) bool {
+			return container.Name == specs.BootstrapWorkContainerName
+		})
+	}
+	return true
 }
 
 // jobUsesPVC checks if the given Job uses the given PVC

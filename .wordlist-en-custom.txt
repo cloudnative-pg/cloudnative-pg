@@ -1,3 +1,4 @@
+ABI
 AES
 API's
 APIGroup
@@ -9,14 +10,20 @@ AZs
 AdditionalCommandArgs
 AdditionalPodAffinity
 AdditionalPodAntiAffinity
+AdzerKI
 AffinityConfiguration
 AllNamespaces
+AllowRepeat
+Anand
 AntiAffinity
 AppArmor
 AppArmorProfile
+AppliedExpiration
+ArgoCD
 Armando
 AuthQuery
 AuthQuerySecret
+AutomountServiceAccountToken
 Autoscaler
 AvailableArchitecture
 AvailableArchitectures
@@ -24,6 +31,7 @@ AzureCredentials
 AzurePVCUpdateEnabled
 Azurite
 BDR
+BRGOVIND
 BUSL
 BackupCapabilities
 BackupConfiguration
@@ -83,6 +91,7 @@ Ceph
 CertificatesConfiguration
 CertificatesStatus
 Certmanager
+Chenal
 CiliumNetworkPolicy
 ClassName
 ClientCASecret
@@ -122,9 +131,11 @@ CustomResourceDefinition
 CustomResourceDefinitions
 Customizations
 DBA
+DBAs
 DBaaS
 DISA
 DNS
+DaemonSet
 DataBackupConfiguration
 DataBase
 DataDurabilityLevel
@@ -133,6 +144,8 @@ DataDurabilityLevelRequired
 DataSource
 DatabaseObjectSpec
 DatabaseObjectStatus
+DatabasePermissionStatus
+DatabasePermissionsSpec
 DatabaseReclaimDelete
 DatabaseReclaimPolicy
 DatabaseReclaimRetain
@@ -150,11 +163,14 @@ DatabaseStatus
 DefaultAzureCredential
 DemotionToken
 DeploymentStrategy
+DetectedAt
 DevOps
 DevSecOps
 DigitalOcean
 DisablePassword
 DisabledDefaultServices
+DivergedInstanceStatus
+DivergedInstances
 DoD
 DoS
 DockerHub
@@ -193,13 +209,17 @@ FQDN
 FQDNs
 FailoverQuorum
 FailoverQuorumStatus
+FailureDomainKeys
 Fei
 Filesystem
 Fluentd
+ForkLSN
 Francesco
 GC
 GCE
 GCS
+GEOS
+GHSA
 GID
 GIS
 GKE
@@ -209,6 +229,8 @@ GUCs
 GabriFedi
 Gabriele
 GaugeVec
+GellertBabel
+GeneratedPasswordState
 GeoSpatial
 Gi
 GitOps
@@ -222,8 +244,10 @@ GrantUsageSpecType
 HH
 HPA
 HashiCorp
+Hetzner
 HistoryTags
 Homebrew
+HoniSanders
 Huß
 IAM
 INPLACE
@@ -248,14 +272,18 @@ InstanceID
 InstanceReportedState
 IsolationCheckConfiguration
 Isovalent
+IssuedAt
 Istio
 Istio's
 JSON
+Jamstah
 JefeDavis
 Joda
+KEP
 KV
 Karpenter
 KinD
+Klio
 Krew
 KubeCon
 Kubegres
@@ -290,6 +318,7 @@ ManagedRoles
 ManagedRolesStatus
 ManagedService
 ManagedServices
+ManasBhole
 MaxItems
 MaxLength
 MetricDescription
@@ -307,6 +336,7 @@ MonolithSnapshotType
 MultiNamespace
 NFS
 NGINX
+NIST
 NOBYPASSRLS
 NOCREATEDB
 NOCREATEROLE
@@ -315,7 +345,9 @@ Namespaces
 Nenciarini
 NetworkPolicies
 NetworkPolicy
+NoUpper
 NodeAffinity
+NodeFailureDomainKeys
 NodeMaintenanceWindow
 NodeSelector
 NodesUsed
@@ -325,6 +357,7 @@ OLAP
 OLTP
 OOM
 OSPS
+OTLP
 OU
 ObjectMeta
 OnlineConfiguration
@@ -335,6 +368,7 @@ OpenID
 OpenSSF
 OpenSSL
 OpenShift
+OpenTelemetry
 Openshift
 OperatorCapabilities
 OperatorCertificateFingerprint
@@ -355,11 +389,20 @@ PODNAME
 PPROF
 PSA
 PV
+PVCUID
 PVCs
 PascalBourdier
+PasswordConfiguration
+PasswordCriteria
+PasswordMode
+PasswordModeExternal
+PasswordModeGenerate
+PasswordModeSecret
+PasswordModeSetNull
 PasswordState
 PasswordStatus
 Patroni
+PendingRevocation
 Percona
 PersistentVolumeClaim
 PersistentVolumeClaimSpec
@@ -376,6 +419,7 @@ PodAntiAffinity
 PodAntiAffinityType
 PodDisruptionBudget
 PodDisruptionBudgets
+PodFailureDomainKeys
 PodMonitor
 PodName
 PodSecurityContext
@@ -408,8 +452,10 @@ PostInitApplicationSQLRefs
 PostInitSQLRefs
 PostInitTemplateSQLRefs
 Postgres
+PostgresCapabilities
 PostgresConfiguration
 PrimaryLeaseConfiguration
+PrimaryTimeLineID
 PrimaryUpdateMethod
 PrimaryUpdateMethodRestart
 PrimaryUpdateMethodSwitchover
@@ -452,6 +498,8 @@ RUNTIME
 ReadWriteOnce
 RedHat
 RelabelConfig
+RenewBefore
+ReplayLSN
 ReplicaClusterConfiguration
 ReplicaSet
 ReplicationSlotsConfiguration
@@ -460,6 +508,9 @@ ReplicationTLSSecret
 ResizingPVC
 ResourceRequirements
 ResourceVersion
+ResourcesUpdateStrategy
+ResourcesUpdateStrategyInPlace
+ResourcesUpdateStrategyRecreate
 RestoreJobHook
 RestoreJobHookCapabilities
 RetentionPolicy
@@ -497,6 +548,7 @@ ScheduledBackupList
 ScheduledBackupSpec
 ScheduledBackupStatus
 ScheduledBackups
+SchemaPermissionsSpec
 SchemaSpec
 Scorsolini
 Seccomp
@@ -515,6 +567,7 @@ ServerSpec
 ServerTLSSecret
 ServiceAccount
 ServiceAccountTemplate
+ServiceAccounts
 ServiceMonitor
 ServiceSelectorType
 ServiceSelectorTypeR
@@ -549,7 +602,10 @@ SubscriptionStatus
 SuccessfullyExtracted
 SuperUserSecret
 SwitchReplicaClusterStatus
+SymbolCharacters
+Symlinked
 SyncReplicaElectionConstraints
+SyncReplicationTopologySatisfied
 SynchronizeReplicas
 SynchronizeReplicasConfiguration
 SynchronousReplicaConfiguration
@@ -565,6 +621,7 @@ TTY
 TablespaceClassName
 TablespaceConfiguration
 TablespaceMapFile
+TablespaceMappingEntry
 TablespaceName
 TablespaceState
 TablespaceStatus
@@ -588,6 +645,7 @@ Untrusted
 UpdateStrategy
 UsageSpec
 UsageSpecType
+Utkarsh
 VLDB
 VLDBs
 VM
@@ -635,9 +693,11 @@ alloc
 allocator
 allowConnections
 allowPrivilegeEscalation
+allowPublicConnectToPostgres
 allowVolumeExpansion
 alm
 amd
+andrew
 angus
 anonymization
 api
@@ -657,6 +717,7 @@ appsv
 appuser
 archiveAdditionalCommandArgs
 archiver
+ardentperf
 args
 armru
 async
@@ -666,6 +727,7 @@ authQuerySecret
 authn
 authz
 autocompletion
+automounted
 autoscaler
 autoscalers
 autovacuum
@@ -717,6 +779,7 @@ beginLSN
 beginWal
 benchmarked
 benchmarking
+binak
 bindAsAuth
 bindDN
 bindPassword
@@ -728,6 +791,7 @@ bootstrapconfiguration
 bootstrapinitdb
 bootstrappgbasebackup
 bootstraprecovery
+boto
 bozkayasalihx
 br
 bs
@@ -782,6 +846,7 @@ clusterspec
 clusterstatus
 cmd
 cn
+cncf
 cnp
 cnpg
 codebase
@@ -816,6 +881,7 @@ coreos
 corev
 cp
 cpu
+crashloop
 crds
 createdAt
 createdb
@@ -842,6 +908,7 @@ customresourcedefinitions
 cutover
 cyber
 dT
+daanvinken
 danglingPVC
 dataChecksums
 dataDurability
@@ -850,6 +917,8 @@ databaseReclaimPolicy
 databaseRoleReclaimPolicy
 databaseobjectspec
 databaseobjectstatus
+databasepermissionsspec
+databasepermissionstatus
 databasereclaimpolicy
 databaserole
 databaserolelist
@@ -866,12 +935,14 @@ datallowconn
 datasource
 datistemplate
 datname
+dba
 dbe
 dbname
 ddf
 ddl
 de
 declaratively
+decrypt
 defaultMode
 demotionToken
 dennispidun
@@ -891,6 +962,7 @@ displayName
 distro
 distroless
 distros
+divergedinstancestatus
 dl
 dn
 dns
@@ -924,6 +996,7 @@ ephemeralVolumesSizeLimit
 ephemeralvolumessizelimitconfiguration
 ermakov
 eu
+evan
 excludePatterns
 executables
 expirations
@@ -948,6 +1021,7 @@ failoverquorumstatus
 failovers
 failureThreshold
 faq
+farries
 fastpath
 fb
 fd
@@ -975,6 +1049,7 @@ gce
 gcp
 gcs
 gcsCredentials
+generatedpasswordstate
 geocoder
 ghcr
 github
@@ -1009,6 +1084,7 @@ httpGet
 https
 hu
 hugepages
+ichibahn
 icu
 icuLocale
 icuRules
@@ -1027,8 +1103,10 @@ imageinfo
 imagevolume
 img
 immediateCheckpoint
+immediateShutdownTimeout
 impactful
 importsource
+inPlace
 inProgress
 inRoles
 indistinctively
@@ -1069,12 +1147,15 @@ jaconi
 jdbc
 jmealo
 jobCount
+jonasbadstuebner
 jq
 json
 jsonpath
 juliamertz
+kabbydriver
 kb
 kbytes
+kdautrey
 keepalive
 kms
 kube
@@ -1157,6 +1238,7 @@ maxSyncReplicas
 maximumLag
 maxlengdell
 maxwait
+mbiagetti
 mcache
 md
 mediatype
@@ -1175,6 +1257,7 @@ minSyncReplicas
 minikube
 minio
 misconfigurations
+mjlshen
 mmap
 monitoringconfiguration
 mountPath
@@ -1192,6 +1275,7 @@ networkpolicy
 nextScheduleTime
 nginx
 nodeAffinity
+nodeFailureDomainKeys
 nodeLabelsAntiAffinity
 nodeMaintenanceWindow
 nodeSelector
@@ -1221,6 +1305,7 @@ onlineUpdateEnabled
 onlineconfiguration
 openldap
 openshift
+opentelemetry
 operability
 operativity
 operatorCapabilities
@@ -1239,9 +1324,13 @@ passwd
 passwordSecret
 passwordState
 passwordStatus
+passwordconfiguration
+passwordcriteria
+passwordmode
 passwordstate
 pc
 pchovelon
+pcj
 pdf
 periodSeconds
 persistentVolumeClaims
@@ -1291,6 +1380,7 @@ podAntiAffinity
 podAntiAffinityType
 podCount
 podDisruptionBudgets
+podFailureDomainKeys
 podMetricsEndpoints
 podMonitorMetricRelabelings
 podMonitorRelabelings
@@ -1321,6 +1411,7 @@ poolersecrets
 poolerspec
 poolerstatus
 poolertype
+portforward
 pos
 posix
 postImportApplicationSQL
@@ -1343,6 +1434,7 @@ pprof
 pre
 preferredDuringSchedulingIgnoredDuringExecution
 prefetched
+prefetching
 preload
 prepended
 prepends
@@ -1379,6 +1471,7 @@ pvc
 pvcCount
 pvcName
 pvcTemplate
+qc
 quantile
 queryable
 quickstart
@@ -1406,6 +1499,7 @@ rehydrated
 rehydration
 relabelings
 relatime
+renewBefore
 replicaclusterconfiguration
 replicationSecretVersion
 replicationSlots
@@ -1417,12 +1511,17 @@ reportNonRedacted
 reportRedacted
 req
 requestTimeout
+requeue
+requeued
+requeues
 requiredDuringSchedulingIgnoredDuringExecution
 resizeInUseVolumes
 resizingPVC
 resourceRequirements
 resourceVersion
 resourcerequirements
+resourcesUpdateStrategy
+resourcesupdatestrategy
 restoreAdditionalCommandArgs
 restoreJobHookCapabilities
 resync
@@ -1458,6 +1557,7 @@ scheduledbackupspec
 scheduledbackupstatus
 schedulerName
 schemaOnly
+schemapermissionsspec
 schemas
 schemaspec
 sdk
@@ -1495,8 +1595,11 @@ serviceselectortype
 servicetemplatespec
 serviceupdatestrategy
 sessionToken
+setNull
+setnull
 sha
 sharifmshaker
+sharma
 shm
 shmall
 shmmax
@@ -1514,6 +1617,7 @@ snapshotownerreference
 snapshotted
 snapshotting
 snapshottype
+soname
 sourceNamespace
 specDescriptors
 sql
@@ -1521,6 +1625,7 @@ sqlrefs
 src
 sre
 ssc
+sse
 ssl
 sslCert
 sslKey
@@ -1555,7 +1660,9 @@ strflocaltime
 subcommand
 subcommands
 subdirectory
+subprocesses
 subresource
+subresources
 subscriptionReclaimPolicy
 subscriptionreclaimpolicy
 subscriptionspec
@@ -1580,6 +1687,7 @@ synchronizereplicasconfiguration
 synchronousreplicaconfiguration
 synchronousreplicaconfigurationmethod
 syncreplicaelectionconstraints
+syncreplicas
 sys
 syslog
 systemID
@@ -1595,6 +1703,7 @@ tablespaceName
 tablespaceStatus
 tablespaceStorage
 tablespaceconfiguration
+tablespacemappingentry
 tablespaces
 tablespacesStatus
 tablespacestate
@@ -1629,6 +1738,7 @@ toto
 transactionID
 transactional
 transactionid
+trixie
 tx
 ubi
 ui
@@ -1658,11 +1768,13 @@ usename
 usernamepassword
 usr
 utils
+valeriodelsarto
 validUntil
 validatingwebhookconfigurations
 validator
 valueFrom
 verifier
+verifiers
 virtualized
 virtualxid
 volumeMode
@@ -1671,6 +1783,7 @@ volumeSnapshot
 volumeSnapshots
 volumesnapshot
 volumesnapshotconfiguration
+vp
 vpa
 waitForArchive
 wal

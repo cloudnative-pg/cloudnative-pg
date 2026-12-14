@@ -79,6 +79,16 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 			continue
 		}
 
+		// A resized pod takes no rollout slot. A rejected resize is tried
+		// again at every pass until the pod is rolled out.
+		resized, err := r.resizeInstanceInPlace(ctx, cluster, postgresqlStatus.Pod, podRollout.resizedPod)
+		if err != nil {
+			return false, err
+		}
+		if resized {
+			continue
+		}
+
 		managerResult := r.rolloutManager.CoordinateRollout(client.ObjectKeyFromObject(cluster), postgresqlStatus.Pod.Name)
 		if !managerResult.RolloutAllowed {
 			r.Recorder.Eventf(
@@ -123,6 +133,12 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 	// it should be restarted by the instance manager itself
 	if primaryPostgresqlStatus.PendingRestartForDecrease {
 		return false, nil
+	}
+
+	// Nothing restarts, so a resized primary needs no switchover.
+	resized, err := r.resizeInstanceInPlace(ctx, cluster, primaryPostgresqlStatus.Pod, podRollout.resizedPod)
+	if resized || err != nil {
+		return false, err
 	}
 
 	// If the primary update strategy is supervised, we should not consume a rollout slot.
@@ -211,6 +227,21 @@ func (r *ClusterReconciler) updatePrimaryPod(
 
 	// if the cluster has more than one instance, we should trigger a switchover before upgrading
 	if cluster.Status.Instances > 1 && len(podList.Items) > 1 {
+		// A WAL-archiver plugin was enabled on a cluster whose primary Pod predates
+		// it, so the primary lacks the injected sidecar and cannot archive WAL. A
+		// switchover cannot roll it out: demoting the primary runs ArchiveAllReadyWALs
+		// before pg_rewind (see instance_startup.go), and that archiving needs the
+		// sidecar that is still missing, so the demotion would never complete.
+		// Recreate the Pod in place instead: it comes back as primary with the
+		// sidecar, archiving resumes, and no demotion or rewind is involved.
+		sidecarMissing, err := archiverSidecarMissingOnPrimary(ctx, &primaryPod, cluster)
+		if err != nil {
+			return false, err
+		}
+		if sidecarMissing {
+			return r.recreatePrimaryInPlace(ctx, cluster, &primaryPod, reason)
+		}
+
 		// If this is not a replica cluster, podList.Items[1] is the first replica,
 		// as the pod list is sorted in the same order we use for switchover / failover.
 		// This may not be true for replica clusters, where every instance is a replica
@@ -292,6 +323,11 @@ type rollout struct {
 	needsToChangeOperatorImage bool
 	needsToChangeOperandImage  bool
 
+	// resizedPod is set when the rollout can be avoided by resizing the pod
+	// in place. It is the pod with the new container resources, and with
+	// the pod spec annotation recording them. Ignoring it recreates the pod.
+	resizedPod *corev1.Pod
+
 	reason string
 }
 
@@ -352,7 +388,9 @@ func isConfigNonUniformityFromUpgrade(instancesStatus postgres.PostgresqlStatusL
 		if pod == nil {
 			continue
 		}
-		opImage, err := specs.GetBootstrapControllerImageName(*pod)
+		// Rendered image: a webhook enabled after some Pods were created
+		// would otherwise split one operator version in two.
+		opImage, err := renderedImage(pod, specs.GetBootstrapControllerImageName)
 		if err != nil {
 			continue
 		}
@@ -406,7 +444,11 @@ func isPodNeedingRollout(
 				if podRollout.reason == "" {
 					podRollout.reason = message
 				}
-				contextLogger.Info("Pod rollout required", "podName", pod.Name, "reason", podRollout.reason)
+				if podRollout.resizedPod != nil {
+					contextLogger.Info("Pod in-place resize required", "podName", pod.Name, "reason", podRollout.reason)
+				} else {
+					contextLogger.Info("Pod rollout required", "podName", pod.Name, "reason", podRollout.reason)
+				}
 				return podRollout
 			}
 		}
@@ -454,14 +496,39 @@ func isPodNeedingRollout(
 	return rollout{}
 }
 
-// check if the pod has a valid podSpec
-func hasValidPodSpec(pod *corev1.Pod) bool {
+// recordedPodSpec returns the PodSpec the operator rendered for this Pod, as
+// stored in the `cnpg.io/podSpec` annotation, and whether a valid record exists.
+func recordedPodSpec(pod *corev1.Pod) (*corev1.PodSpec, bool) {
 	podSpecAnnotation, hasStoredPodSpec := pod.Annotations[utils.PodSpecAnnotationName]
 	if !hasStoredPodSpec {
-		return false
+		return nil, false
 	}
-	err := json.Unmarshal([]byte(podSpecAnnotation), &corev1.PodSpec{})
-	return err == nil
+
+	var storedPodSpec corev1.PodSpec
+	if err := json.Unmarshal([]byte(podSpecAnnotation), &storedPodSpec); err != nil {
+		return nil, false
+	}
+
+	return &storedPodSpec, true
+}
+
+// check if the pod has a valid podSpec
+func hasValidPodSpec(pod *corev1.Pod) bool {
+	_, ok := recordedPodSpec(pod)
+	return ok
+}
+
+// renderedImage extracts a container image from the PodSpec the operator
+// rendered for this Pod. A mutating admission webhook (a registry mirror, for
+// instance) can rewrite the live image, which would then never match the
+// target and make the operator replace the Pod forever. It falls back to the
+// live Pod when there is no valid record.
+func renderedImage(pod *corev1.Pod, extract func(corev1.Pod) (string, error)) (string, error) {
+	if storedPodSpec, ok := recordedPodSpec(pod); ok {
+		return extract(corev1.Pod{Spec: *storedPodSpec})
+	}
+
+	return extract(*pod)
 }
 
 func checkPodNeedsUpdatedTopology(_ context.Context, pod *corev1.Pod, cluster *apiv1.Cluster) (rollout, error) {
@@ -539,7 +606,7 @@ func getProjectedVolumeConfigurationFromPod(pod corev1.Pod) *corev1.ProjectedVol
 func checkPodImageIsOutdated(_ context.Context, pod *corev1.Pod, cluster *apiv1.Cluster) (rollout, error) {
 	targetImageName := cluster.Status.Image
 
-	pgCurrentImageName, err := specs.GetPostgresImageName(*pod)
+	pgCurrentImageName, err := renderedImage(pod, specs.GetPostgresImageName)
 	if err != nil {
 		return rollout{}, err
 	}
@@ -556,6 +623,8 @@ func checkPodImageIsOutdated(_ context.Context, pod *corev1.Pod, cluster *apiv1.
 	}, nil
 }
 
+// checkPodBootstrapImage is only reached for Pods without a valid podSpec
+// annotation, so the live Pod is the only source for the image.
 func checkPodBootstrapImage(_ context.Context, pod *corev1.Pod, _ *apiv1.Cluster) (rollout, error) {
 	if configuration.Current.EnableInstanceManagerInplaceUpdates {
 		return rollout{}, nil
@@ -656,6 +725,29 @@ func checkPodEnvironmentIsOutdated(_ context.Context, pod *corev1.Pod, cluster *
 	return rollout{}, nil
 }
 
+// newInstanceForRunningPod evaluates the instance specification that the given
+// running Pod should currently match. It derives the node serial from the Pod,
+// then calls specs.NewInstance, which runs the plugins'
+// OperationVerbEvaluate lifecycle hook so the returned spec already includes any
+// sidecars they inject.
+func newInstanceForRunningPod(
+	ctx context.Context,
+	pod *corev1.Pod,
+	cluster *apiv1.Cluster,
+) (*corev1.Pod, error) {
+	serial, err := utils.GetClusterSerialValue(pod.Annotations)
+	if err != nil {
+		return nil, fmt.Errorf("while getting the pod serial value: %w", err)
+	}
+
+	targetPod, err := specs.NewInstance(ctx, *cluster, serial)
+	if err != nil {
+		return nil, fmt.Errorf("while creating a new instance pod: %w", err)
+	}
+
+	return targetPod, nil
+}
+
 func checkPodSpecIsOutdated(
 	ctx context.Context,
 	pod *corev1.Pod,
@@ -672,21 +764,14 @@ func checkPodSpecIsOutdated(
 		return rollout{}, fmt.Errorf("while unmarshaling the pod resources annotation: %w", err)
 	}
 
-	tlsEnabled := remote.GetStatusSchemeFromPod(pod).IsHTTPS()
-
-	serial, err := utils.GetClusterSerialValue(pod.Annotations)
+	targetPod, err := newInstanceForRunningPod(ctx, pod, cluster)
 	if err != nil {
-		return rollout{}, fmt.Errorf("while getting the pod serial value: %w", err)
-	}
-
-	targetPod, err := specs.NewInstance(ctx, *cluster, serial, tlsEnabled)
-	if err != nil {
-		return rollout{}, fmt.Errorf("while creating a new pod to check podSpec: %w", err)
+		return rollout{}, fmt.Errorf("while building the target instance to check podSpec: %w", err)
 	}
 
 	// the bootstrap init-container could change image after an operator upgrade.
 	// If in-place upgrades of the instance manager are enabled, we don't need rollout.
-	opCurrentImageName, err := specs.GetBootstrapControllerImageName(*pod)
+	opCurrentImageName, err := specs.GetBootstrapControllerImageName(corev1.Pod{Spec: storedPodSpec})
 	if err != nil {
 		return rollout{}, err
 	}
@@ -700,15 +785,124 @@ func checkPodSpecIsOutdated(
 		}, nil
 	}
 
+	inPlace := cluster.Spec.ResourcesUpdateStrategy == apiv1.ResourcesUpdateStrategyInPlace
 	match, diff := specs.ComparePodSpecs(storedPodSpec, targetPod.Spec)
 	if !match {
-		return rollout{
+		podRollout := rollout{
 			required: true,
 			reason:   "original and target PodSpec differ in " + diff,
-		}, nil
+		}
+		if inPlace {
+			var blocker string
+			if podRollout.resizedPod, blocker = specs.ResizePod(pod, &storedPodSpec, &targetPod.Spec); blocker != "" {
+				podRollout.reason += ", not resizable in place: " + blocker
+			}
+		}
+		return podRollout, nil
+	}
+
+	// The node can never satisfy an infeasible resize. A new pod lets the
+	// scheduler choose another node. Since Kubernetes 1.36 the API server
+	// rejects such a resize instead.
+	if inPlace {
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type == corev1.PodResizePending && condition.Status == corev1.ConditionTrue &&
+				condition.Reason == corev1.PodReasonInfeasible {
+				return rollout{
+					required: true,
+					reason:   "the in-place resize is infeasible on the node: " + condition.Message,
+				}, nil
+			}
+		}
 	}
 
 	return rollout{}, nil
+}
+
+// recreatePrimaryInPlace deletes the primary Pod so the operator recreates it
+// with the up-to-date spec, without a switchover. Used when a switchover would
+// dead-lock because the primary lacks the WAL-archiver sidecar it needs to
+// demote (see updatePrimaryPod and issue #10981).
+func (r *ClusterReconciler) recreatePrimaryInPlace(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+	primaryPod *corev1.Pod,
+	reason rolloutReason,
+) (bool, error) {
+	log.FromContext(ctx).Info(
+		"Primary is missing the WAL-archiver sidecar; recreating it in place instead of switching over",
+		"reason", reason,
+		"primaryPod", primaryPod.Name)
+	if err := r.RegisterPhase(ctx, cluster, apiv1.PhaseInplaceDeletePrimaryRestart, reason); err != nil {
+		return false, err
+	}
+	err := r.upgradePod(ctx, cluster, primaryPod, reason)
+	return err == nil, err
+}
+
+// archiverSidecarMissingOnPrimary reports whether the cluster has an enabled
+// WAL-archiver plugin while the given primary Pod is missing one or more of the
+// containers that the enabled plugins inject. Such a primary cannot archive WAL,
+// so it must be recreated to gain the sidecar rather than demoted via a
+// switchover, which would dead-lock on archiving (see issue #10981).
+//
+// Detection diffs the Pod's containers (regular and native-sidecar init
+// containers) against a freshly evaluated instance spec: NewInstance runs the
+// plugins' OperationVerbEvaluate lifecycle hook, so its containers already
+// include any injected sidecars. The check is a
+// deliberate over-approximation. We cannot map a sidecar back to the specific
+// plugin that injected it, so when several sidecar-injecting plugins are enabled
+// this may recreate the primary even if only a non-archiver sidecar is missing.
+// Likewise any container the evaluated spec adds but the running primary lacks
+// (for example one introduced by a newer operator version) triggers the same
+// in-place restart. Both cases are safe: they trade a switchover for an in-place
+// restart, never the other way around.
+//
+// An error stops the caller rather than degrading to a decision: evaluating the
+// instance spec to false would route the primary into the very switchover that
+// dead-locks here, so a transient failure must requeue and retry instead.
+func archiverSidecarMissingOnPrimary(
+	ctx context.Context,
+	pod *corev1.Pod,
+	cluster *apiv1.Cluster,
+) (bool, error) {
+	if cluster.GetEnabledWALArchivePluginName() == "" {
+		return false, nil
+	}
+
+	targetPod, err := newInstanceForRunningPod(ctx, pod, cluster)
+	if err != nil {
+		return false, err
+	}
+
+	// Plugins inject their sidecars either as regular containers or, for native
+	// sidecars, as init containers with RestartPolicy=Always. Compare both, so a
+	// missing native sidecar is detected too. Run-once init containers (including
+	// the bootstrap controller) are skipped: they are not long-running, so they
+	// are never the archiver sidecar.
+	collectContainerNames := func(target *corev1.Pod) map[string]struct{} {
+		names := make(map[string]struct{}, len(target.Spec.Containers))
+		for _, container := range target.Spec.Containers {
+			names[container.Name] = struct{}{}
+		}
+		for _, container := range target.Spec.InitContainers {
+			if container.RestartPolicy == nil ||
+				*container.RestartPolicy != corev1.ContainerRestartPolicyAlways {
+				continue
+			}
+			names[container.Name] = struct{}{}
+		}
+		return names
+	}
+
+	current := collectContainerNames(pod)
+	for name := range collectContainerNames(targetPod) {
+		if _, found := current[name]; !found {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
 
 // upgradePod deletes a Pod to let the operator recreate it using an
