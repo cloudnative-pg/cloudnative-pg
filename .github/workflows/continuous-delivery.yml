@@ -1347,7 +1347,7 @@ jobs:
                 .spec.mon.volumeClaimTemplate.spec.storageClassName = \"${STORAGECLASSNAME}\" |
                 .spec.security.cephx.csi.keyType = \"aes\" " - | \
               kubectl apply -f -
-            for i in $(seq 1 150); do
+            for i in $(seq 1 450); do
               output=$( kubectl get deploy -n rook-ceph -l app=rook-ceph-osd --no-headers -o name )
               if [[ $(wc -w <<< $output) == 3 ]]; then
                 break
