@@ -496,6 +496,31 @@ var _ = Describe("the override.conf file writers", func() {
 		Expect(content).ToNot(ContainSubstring("--rewind"))
 		Expect(content).To(ContainSubstring("primary_slot_name = '_cnpg_test'"))
 	})
+	It("writes no restore_command for a streaming-only replica", func() {
+		changed, err := UpdateStreamingReplicaConfiguration(pgData, primaryConnInfo, "_cnpg_test")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeTrue())
+
+		content := readOverrideConf()
+		Expect(content).ToNot(ContainSubstring("restore_command"))
+		Expect(content).To(ContainSubstring("primary_slot_name = '_cnpg_test'"))
+		Expect(content).To(ContainSubstring(primaryConnInfo))
+	})
+
+	It("drops and restores restore_command as the WAL source comes and goes", func() {
+		_, err := UpdateReplicaConfiguration(pgData, primaryConnInfo, "_cnpg_test")
+		Expect(err).ToNot(HaveOccurred())
+
+		changed, err := UpdateStreamingReplicaConfiguration(pgData, primaryConnInfo, "_cnpg_test")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeTrue())
+		Expect(readOverrideConf()).ToNot(ContainSubstring("restore_command"))
+
+		changed, err = UpdateReplicaConfiguration(pgData, primaryConnInfo, "_cnpg_test")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeTrue())
+		Expect(readOverrideConf()).To(ContainSubstring("wal-restore"))
+	})
 })
 
 var _ = Describe("synchronized_standby_slots", func() {
