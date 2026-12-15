@@ -36,8 +36,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/webhook/guard"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
 
@@ -6800,6 +6805,95 @@ var _ = Describe("getInTreeBarmanWarnings", func() {
 		Expect(warnings[0]).To(ContainSubstring("spec.backup.barmanObjectStore"))
 		Expect(warnings[0]).To(ContainSubstring("spec.externalClusters.0.barmanObjectStore"))
 	})
+})
+
+var _ = Describe("native Barman Cloud support removal on clusters", func() {
+	const barmanPath = "spec.backup.barmanObjectStore"
+
+	v := &ClusterCustomValidator{}
+
+	newCluster := func(inBackup, inExternalClusters bool) *apiv1.Cluster {
+		objectStore := &apiv1.BarmanObjectStoreConfiguration{
+			DestinationPath: "s3://bucket/path",
+			BarmanCredentials: apiv1.BarmanCredentials{
+				AWS: &apiv1.S3Credentials{InheritFromIAMRole: true},
+			},
+		}
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
+			Spec: apiv1.ClusterSpec{
+				Instances:            3,
+				StorageConfiguration: apiv1.StorageConfiguration{Size: "1Gi"},
+			},
+		}
+		if inBackup {
+			cluster.Spec.Backup = &apiv1.BackupConfiguration{BarmanObjectStore: objectStore}
+		}
+		if inExternalClusters {
+			cluster.Spec.ExternalClusters = []apiv1.ExternalCluster{
+				{Name: "origin", BarmanObjectStore: objectStore},
+			}
+		}
+		Expect((&ClusterCustomDefaulter{}).Default(context.Background(), cluster)).To(Succeed())
+		return cluster
+	}
+
+	It("rejects a new cluster using it for backups", func(ctx SpecContext) {
+		_, err := v.ValidateCreate(ctx, newCluster(true, false))
+		Expect(forbiddenFields(err)).To(ConsistOf(barmanPath))
+	})
+
+	It("admits a new cluster carrying it only in the external clusters", func(ctx SpecContext) {
+		_, err := v.ValidateCreate(ctx, newCluster(false, true))
+		Expect(err).ToNot(HaveOccurred())
+	})
+
+	DescribeTable("on update",
+		func(ctx SpecContext, oldUsesIt, newUsesIt, rejected bool) {
+			_, err := v.ValidateUpdate(ctx, newCluster(oldUsesIt, false), newCluster(newUsesIt, false))
+			if rejected {
+				Expect(forbiddenFields(err)).To(ConsistOf(barmanPath))
+			} else {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		},
+		Entry("rejects a cluster that starts using it", false, true, true),
+		Entry("admits a cluster that was already using it", true, true, false),
+		Entry("admits a cluster that stops using it", true, false, false),
+	)
+
+	DescribeTable("on a cluster stored before the upgrade",
+		func(ctx SpecContext, inBackup, inExternalClusters, validationDisabled bool, expectedPhase string) {
+			cluster := newCluster(inBackup, inExternalClusters)
+			if validationDisabled {
+				cluster.Annotations = map[string]string{
+					utils.WebhookValidationAnnotationName: "disabled",
+				}
+			}
+			cli := fake.NewClientBuilder().
+				WithScheme(scheme.BuildWithAllKnownScheme()).
+				WithObjects(cluster).
+				WithStatusSubresource(&apiv1.Cluster{}).
+				Build()
+
+			_, err := NewClusterAdmissionGuard().EnsureResourceIsAdmitted(
+				ctx,
+				guard.AdmissionParams[*apiv1.Cluster]{Object: cluster, Client: cli, ApplyChanges: true},
+			)
+			if expectedPhase == "" {
+				Expect(err).ToNot(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+			}
+
+			var stored apiv1.Cluster
+			Expect(cli.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
+			Expect(stored.Status.Phase).To(Equal(expectedPhase))
+		},
+		Entry("flags as invalid the one using it for backups", true, false, false, apiv1.PhaseDefinitionInvalid),
+		Entry("admits the one carrying it only in the external clusters", false, true, false, ""),
+		Entry("admits the one using it for backups with the validation disabled", true, false, true, ""),
+	)
 })
 
 var _ = Describe("getRetentionPolicyWarnings", func() {

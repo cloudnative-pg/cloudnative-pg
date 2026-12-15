@@ -21,8 +21,10 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -32,6 +34,22 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+// forbiddenFields returns the fields that a validation error forbids
+func forbiddenFields(err error) []string {
+	var statusErr *apierrors.StatusError
+	if !errors.As(err, &statusErr) || statusErr.ErrStatus.Details == nil {
+		return nil
+	}
+
+	var result []string
+	for _, cause := range statusErr.ErrStatus.Details.Causes {
+		if cause.Type == metav1.CauseTypeForbidden {
+			result = append(result, cause.Field)
+		}
+	}
+	return result
+}
 
 func newClusterWithValidationAnnotation(value string) *apiv1.Cluster {
 	return &apiv1.Cluster{
