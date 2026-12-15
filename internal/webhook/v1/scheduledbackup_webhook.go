@@ -91,6 +91,7 @@ func (v *ScheduledBackupCustomValidator) ValidateCreate(
 		"name", scheduledBackup.GetName(), "namespace", scheduledBackup.GetNamespace())
 
 	warnings, allErrs := v.validate(scheduledBackup)
+	allErrs = append(allErrs, validateInTreeBarmanMethod(scheduledBackup.Spec.Method)...)
 	if len(allErrs) == 0 {
 		return warnings, nil
 	}
@@ -103,12 +104,17 @@ func (v *ScheduledBackupCustomValidator) ValidateCreate(
 // ValidateUpdate implements webhook.CustomValidator so a webhook will be registered for the type ScheduledBackup.
 func (v *ScheduledBackupCustomValidator) ValidateUpdate(
 	_ context.Context,
-	_ *apiv1.ScheduledBackup, scheduledBackup *apiv1.ScheduledBackup,
+	oldScheduledBackup *apiv1.ScheduledBackup, scheduledBackup *apiv1.ScheduledBackup,
 ) (admission.Warnings, error) {
 	scheduledBackupLog.Info("Validation for ScheduledBackup upon update",
 		"name", scheduledBackup.GetName(), "namespace", scheduledBackup.GetNamespace())
 
 	warnings, allErrs := v.validate(scheduledBackup)
+	// A ScheduledBackup that was using the barmanObjectStore method before
+	// the removal still accepts updates, so that it can be migrated.
+	if oldScheduledBackup.Spec.Method != apiv1.BackupMethodBarmanObjectStore {
+		allErrs = append(allErrs, validateInTreeBarmanMethod(scheduledBackup.Spec.Method)...)
+	}
 	if len(allErrs) == 0 {
 		return warnings, nil
 	}

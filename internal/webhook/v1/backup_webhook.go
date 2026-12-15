@@ -86,7 +86,7 @@ func (v *BackupCustomValidator) ValidateCreate(_ context.Context, backup *apiv1.
 
 	warnings := getInTreeBarmanMethodWarnings(backup.Spec.Method)
 
-	allErrs := v.validate(backup)
+	allErrs := append(v.validate(backup), validateInTreeBarmanMethod(backup.Spec.Method)...)
 	if len(allErrs) == 0 {
 		return warnings, nil
 	}
@@ -124,8 +124,24 @@ func (v *BackupCustomValidator) ValidateDelete(_ context.Context, backup *apiv1.
 	return nil, nil
 }
 
+// validateInTreeBarmanMethod rejects a Backup or ScheduledBackup using the
+// barmanObjectStore method, as the native Barman Cloud support has been
+// removed. The CRD defaults the method to barmanObjectStore, so an unset
+// method is rejected too. It is checked on creation only: the reconcilers run
+// the creation checks on the stored objects, and flag as invalid the ones
+// that were waiting to run before the upgrade.
+func validateInTreeBarmanMethod(method apiv1.BackupMethod) field.ErrorList {
+	if method != apiv1.BackupMethodBarmanObjectStore {
+		return nil
+	}
+
+	return field.ErrorList{
+		field.Forbidden(field.NewPath("spec", "method"), inTreeBarmanRemovedMessage),
+	}
+}
+
 // getInTreeBarmanMethodWarnings warns when a Backup or ScheduledBackup relies on the
-// in-tree Barman Cloud support, which is going away. The CRD defaults the method to
+// in-tree Barman Cloud support, which has been removed. The CRD defaults the method to
 // barmanObjectStore, so an unset method reaches the webhook already set.
 func getInTreeBarmanMethodWarnings(method apiv1.BackupMethod) admission.Warnings {
 	if method != apiv1.BackupMethodBarmanObjectStore {
@@ -133,8 +149,8 @@ func getInTreeBarmanMethodWarnings(method apiv1.BackupMethod) admission.Warnings
 	}
 
 	return admission.Warnings{
-		"The barmanObjectStore backup method relies on the native Barman Cloud support, which is " +
-			"deprecated and will be completely removed in CloudNativePG 1.32.0. " +
+		"The barmanObjectStore backup method relies on the native Barman Cloud support, which " +
+			"has been removed in CloudNativePG 1.32.0. " +
 			"Please migrate to the Barman Cloud Plugin and use the plugin backup method.",
 	}
 }
