@@ -282,6 +282,10 @@
       groupName: 'objectstore test images',
       separateMajorMinor: false,
       pinDigests: false,
+      // aws-cli releases almost daily (bundled boto upgrades).
+      schedule: [
+        'before 6am on monday',
+      ],
     },
     {
       // RustFS's default image is Alpine/musl, slower than glibc
