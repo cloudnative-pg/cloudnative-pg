@@ -45,7 +45,7 @@ const (
 	collectorImage = "docker.io/otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
 	// busyboxImage is the image used to read the records written by the
 	// collector, whose image has no shell
-	busyboxImage = "docker.io/library/busybox:1.38.0@sha256:2d0d9169fc0a3269ef05f24de738404f8dea709fa115a63d6c24190d6a452082"
+	busyboxImage = "docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
 )
 
 const (
