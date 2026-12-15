@@ -22,7 +22,6 @@ package webserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -100,40 +99,6 @@ func (ws *localWebserverEndpoints) serveCache(w http.ResponseWriter, r *http.Req
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-	case cache.WALRestoreKey, cache.WALArchiveKey:
-		response, err := cache.LoadEnv(requestedObject)
-		if errors.Is(err, cache.ErrCacheMiss) {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		} else if err != nil {
-			log.Error(err, "while loading cached env")
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-
-		js, err = json.Marshal(response)
-		if err != nil {
-			log.Error(err, "while marshalling cached env")
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-	case cache.WALRestoreConfigKey:
-		response, err := cache.Load(requestedObject)
-		if errors.Is(err, cache.ErrCacheMiss) {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		} else if err != nil {
-			log.Error(err, "while loading cached barman object store configuration")
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-
-		js, err = json.Marshal(response)
-		if err != nil {
-			log.Error(err, "while marshalling cached barman object store configuration")
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
 	default:
 		log.Debug("Unsupported cached object type")
 		w.WriteHeader(http.StatusNotFound)
@@ -177,21 +142,6 @@ func (ws *localWebserverEndpoints) requestBackup(w http.ResponseWriter, r *http.
 	}
 
 	switch backup.Spec.Method {
-	case apiv1.BackupMethodBarmanObjectStore:
-		if cluster.Spec.Backup == nil || cluster.Spec.Backup.BarmanObjectStore == nil {
-			http.Error(w, "Barman backup not configured in the cluster", http.StatusConflict)
-			return
-		}
-
-		if err := ws.startBarmanBackup(ctx, cluster, &backup); err != nil {
-			http.Error(
-				w,
-				fmt.Sprintf("error while requesting backup: %v", err.Error()),
-				http.StatusInternalServerError)
-			return
-		}
-		_, _ = fmt.Fprint(w, "OK")
-
 	case apiv1.BackupMethodPlugin:
 		if backup.Spec.PluginConfiguration.IsEmpty() {
 			http.Error(w, "Plugin backup not configured in the cluster", http.StatusConflict)
@@ -218,34 +168,6 @@ func (ws *localWebserverEndpoints) getCluster(ctx context.Context) (*apiv1.Clust
 		return nil, err
 	}
 	return &cluster, nil
-}
-
-func (ws *localWebserverEndpoints) startBarmanBackup(
-	ctx context.Context,
-	cluster *apiv1.Cluster,
-	backup *apiv1.Backup,
-) error {
-	backupLog := log.WithValues(
-		"backupName", backup.Name,
-		"backupNamespace", backup.Name)
-
-	backupCommand, err := postgres.NewBarmanBackupCommand(
-		cluster,
-		backup,
-		ws.typedClient,
-		ws.eventRecorder,
-		ws.instance,
-		backupLog,
-	)
-	if err != nil {
-		return fmt.Errorf("while initializing backup: %w", err)
-	}
-
-	if err := backupCommand.Start(ctx); err != nil {
-		return fmt.Errorf("while starting backup: %w", err)
-	}
-
-	return nil
 }
 
 func (ws *localWebserverEndpoints) startPluginBackup(

@@ -420,6 +420,14 @@ func (r *BackupReconciler) checkPrerequisites(
 		return flagMissingPrerequisite(message, "ClusterIsHibernated")
 	}
 
+	// The admission checks reject this method, so we get here only when the
+	// validation of the backup has been disabled.
+	if backup.Spec.Method == apiv1.BackupMethodBarmanObjectStore {
+		const message = "cannot proceed with the backup as the native Barman Cloud support has been removed, " +
+			"use the plugin backup method"
+		return flagMissingPrerequisite(message, "NativeBarmanCloudRemoved")
+	}
+
 	if backup.Spec.Method == apiv1.BackupMethodPlugin {
 		if len(cluster.Spec.Plugins) == 0 {
 			const message = "cannot proceed with the backup as the cluster has no plugin configured"
@@ -444,13 +452,6 @@ func (r *BackupReconciler) checkPrerequisites(
 		if cluster.Spec.Backup.VolumeSnapshot == nil {
 			const message = "no volumeSnapshot section defined on the target cluster"
 			return flagMissingPrerequisite(message, "ClusterHasNoVolumeSnapshotSection")
-		}
-	}
-
-	if backup.Spec.Method == apiv1.BackupMethodBarmanObjectStore {
-		if cluster.Spec.Backup.BarmanObjectStore == nil {
-			const message = "no barmanObjectStore section defined on the target cluster"
-			return flagMissingPrerequisite(message, "ClusterHasNoBarmanSection")
 		}
 	}
 

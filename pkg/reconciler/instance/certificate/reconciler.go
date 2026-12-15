@@ -107,10 +107,6 @@ func (r *Reconciler) RefreshSecrets(
 		contextLogger.Error(err, "Error while getting cluster CA Server secret")
 		return changed, err
 	}
-	if err := secretRefresher(r.refreshBarmanEndpointCA); err != nil {
-		contextLogger.Error(err, "Error while getting barman endpoint CA secret")
-		return changed, err
-	}
 
 	return changed, nil
 }
@@ -263,70 +259,6 @@ func (r *Reconciler) refreshServerCA(ctx context.Context, cluster *apiv1.Cluster
 	}
 
 	return r.refreshCAFromSecret(ctx, &secret, postgresSpec.ServerCACertificateLocation)
-}
-
-// refreshBarmanEndpointCA updates the barman endpoint CA certificates from the secrets.
-// It returns true if the configuration has been changed.
-//
-// Important: this function is deprecated and will be replaced by the relative feature
-// in the plugin-barman-cloud project
-func (r *Reconciler) refreshBarmanEndpointCA(ctx context.Context, cluster *apiv1.Cluster) (bool, error) {
-	// refreshFileFromSecret receive a secret and rewrite the file corresponding to
-	// the key to the provided location. Implementated with an inner function to discourage
-	// reuse.
-	refreshFileFromSecret := func(
-		secret *corev1.Secret,
-		key, destLocation string,
-	) (bool, error) {
-		contextLogger := log.FromContext(ctx)
-		data, ok := secret.Data[key]
-		if !ok {
-			return false, fmt.Errorf("missing %s entry in Secret", key)
-		}
-
-		changed, err := fileutils.WriteFileAtomic(destLocation, data, 0o600)
-		if err != nil {
-			return false, fmt.Errorf("while writing file: %w", err)
-		}
-
-		if changed {
-			contextLogger.Info("Refreshed configuration file",
-				"filename", destLocation,
-				"secret", secret.Name,
-				"key", key)
-		}
-
-		return changed, nil
-	}
-
-	endpointCAs := map[string]*apiv1.SecretKeySelector{}
-	if cluster.Spec.Backup.IsBarmanEndpointCASet() {
-		endpointCAs[postgresSpec.BarmanBackupEndpointCACertificateLocation] = cluster.Spec.Backup.BarmanObjectStore.EndpointCA
-	}
-	if replicaBarmanCA := cluster.GetBarmanEndpointCAForReplicaCluster(); replicaBarmanCA != nil {
-		endpointCAs[postgresSpec.BarmanRestoreEndpointCACertificateLocation] = replicaBarmanCA
-	}
-	if len(endpointCAs) == 0 {
-		return false, nil
-	}
-
-	var changed bool
-	for target, secretKeySelector := range endpointCAs {
-		var secret corev1.Secret
-		err := r.cli.Get(
-			ctx,
-			client.ObjectKey{Namespace: cluster.Namespace, Name: secretKeySelector.Name},
-			&secret)
-		if err != nil {
-			return false, err
-		}
-		c, err := refreshFileFromSecret(&secret, secretKeySelector.Key, target)
-		changed = changed || c
-		if err != nil {
-			return changed, err
-		}
-	}
-	return changed, nil
 }
 
 // refreshCertificateFilesFromSecret receive a TLS secret, parses it and communicates

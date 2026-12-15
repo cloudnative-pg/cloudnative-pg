@@ -677,6 +677,38 @@ var _ = Describe("checkPrerequisites for plugin backups", func() {
 	})
 })
 
+var _ = Describe("checkPrerequisites for the native Barman Cloud support", func() {
+	var env *testingEnvironment
+	BeforeEach(func() { env = buildTestEnvironment() })
+
+	It("fails the backup, even when the cluster still has an object store", func(ctx context.Context) {
+		ns := newFakeNamespace(env.client)
+
+		cluster := newFakeCNPGCluster(env.client, ns, func(c *apiv1.Cluster) {
+			c.Spec.Backup = &apiv1.BackupConfiguration{
+				BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{DestinationPath: "s3://bucket/path"},
+			}
+		})
+
+		backup := &apiv1.Backup{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-native-backup", Namespace: ns},
+			Spec: apiv1.BackupSpec{
+				Cluster: apiv1.LocalObjectReference{Name: cluster.Name},
+				Method:  apiv1.BackupMethodBarmanObjectStore,
+			},
+		}
+		Expect(env.client.Create(ctx, backup)).To(Succeed())
+
+		res, err := env.backupReconciler.checkPrerequisites(ctx, *backup, *cluster)
+		Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+		Expect(res).ToNot(BeNil())
+
+		var stored apiv1.Backup
+		Expect(env.client.Get(ctx, client.ObjectKeyFromObject(backup), &stored)).To(Succeed())
+		Expect(stored.Status.Phase).To(BeEquivalentTo(apiv1.BackupPhaseFailed))
+	})
+})
+
 var _ = Describe("backup pending state", func() {
 	var env *testingEnvironment
 	BeforeEach(func() { env = buildTestEnvironment() })

@@ -76,22 +76,18 @@ func GetCandidateStorageSourceForReplica(
 	//    access them at the same time. This can happen when we have:
 	//
 	//    - the object store where we upload the WAL files
-	//      i.e. `.spec.backup.barmanObjectStore`
 	//
-	//    - the object store where were we aed WAL files to create the
-	//      bootstrap primary instance
-	//      i.e. `.spec.externalClusters[i].barmanObjectStore` and
+	//    - the object store where we read the WAL files to create the
+	//      bootstrap primary instance, i.e. the one of
 	//      `.spec.bootstrap.recovery.source`
 	//
 	//    This is true only for the backup that was used to bootstrap
 	//    the cluster itself. Other backups are fine because the required
 	//    WALs have been archived in the cluster object store.
 
-	// Unless WAL archiving is active (via BarmanObjectStore or a WAL-archiver plugin),
+	// Unless WAL archiving is active, via a WAL-archiver plugin,
 	// we can't recover a replica from a backup
-	walArchivingActive := (cluster.Spec.Backup != nil && cluster.Spec.Backup.BarmanObjectStore != nil) ||
-		cluster.GetEnabledWALArchivePluginName() != ""
-	if !walArchivingActive {
+	if cluster.GetEnabledWALArchivePluginName() == "" {
 		return nil
 	}
 
