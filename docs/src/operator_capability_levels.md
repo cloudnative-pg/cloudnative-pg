@@ -460,19 +460,16 @@ The operator supports PostgreSQL continuous archiving of WAL files
 to an object store (AWS S3 and S3-compatible, Azure Blob Storage, Google Cloud
 Storage, and gateways like MinIO).
 
-WAL archiving is defined at the cluster level, declaratively, through the
-`backup` parameter in the cluster definition. This is done by specifying an S3 protocol
-destination URL (for example, to point to a specific folder in an AWS S3
-bucket) and, optionally, a generic endpoint URL.
+WAL archiving is defined at the cluster level, declaratively, by enabling a
+CNPG-I plugin as WAL archiver in the `plugins` section of the cluster
+definition.
 
 WAL archiving, a prerequisite for continuous backup, doesn't require any further
 user action. The operator transparently sets
-the `archive_command` to rely on `barman-cloud-wal-archive` to ship WAL
-files to the defined endpoint. You can decide the compression algorithm,
-as well as the number of parallel jobs to concurrently upload WAL files
-in the archive. In addition, `Instance Manager` checks
-the correctness of the archive destination by performing the `barman-cloud-check-wal-archive`
-command before beginning to ship the first set of WAL files.
+the `archive_command` to delegate the shipping of WAL files to the plugin.
+In addition, `Instance Manager` asks the plugin to check
+the correctness of the archive destination
+before beginning to ship the first set of WAL files.
 
 ### PostgreSQL Backups
 

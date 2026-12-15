@@ -130,13 +130,10 @@ When configuring the external cluster, you have the following options:
       designated primary instance, initiating a WAL receiver process to connect
       to the source cluster and receive data.
 
-You still have access to the **`barmanObjectStore` section**, although
-deprecated and removed starting from CloudNativePG 1.32.0:
-
-- Enables use of the WAL archive, with CloudNativePG automatically setting
-  the `restore_command` in the designated primary instance.
-- Allows bootstrapping the replica cluster from an object store using the
- `recovery` section if volume snapshots are not feasible.
+The **`barmanObjectStore` section** can no longer be used, as the native Barman
+Cloud support has been removed in CloudNativePG 1.32.0: a replica cluster whose
+source only defines that section is rejected. See
+["Removal of the native Barman Cloud support"](installation_upgrade.md#removal-of-the-native-barman-cloud-support).
 
 ### Backup and Symmetric Architectures
 
@@ -508,9 +505,6 @@ store using the `recovery` section and continuous recovery using both streaming
 replication and the given object store. For streaming replication, the replica
 cluster connects to the source cluster using basic authentication.
 
-You can check the [sample YAML](samples/cluster-example-replica-from-backup-simple.yaml)
-for it in the `samples/` subdirectory.
-
 Note the `bootstrap` and `replica` sections pointing to the source cluster.
 
 ```yaml
@@ -572,9 +566,6 @@ The **third example** defines a replica cluster that bootstraps
 from a volume snapshot using the `recovery` section. It uses
 streaming replication (via basic authentication) and the object
 store to fetch the WAL files.
-
-You can check the [sample YAML](samples/cluster-example-replica-from-volume-snapshot.yaml)
-for it in the `samples/` subdirectory.
 
 The example assumes that the application database and its owning
 user are set to the default, `app`. If the PostgreSQL cluster being restored
