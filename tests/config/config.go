@@ -182,8 +182,8 @@ type MajorUpgradeConfiguration struct {
 	// PostGISSuffix is the tag suffix of the PostGIS image flavor
 	PostGISSuffix string `json:"postgisSuffix,omitempty"`
 
-	// SkipArchiveScenario skips the WAL archiving scenario of the major
-	// upgrade tests
+	// SkipArchiveScenario skips the scenario using the system image in the
+	// major upgrade tests
 	SkipArchiveScenario bool `json:"skipArchiveScenario,omitempty"`
 }
 

@@ -49,27 +49,3 @@ spec:
         bypassrls: false
         inRoles:
           - app
-
-  backup:
-    barmanObjectStore:
-      destinationPath: s3://cluster-tablespaces/
-      endpointURL: https://object-store.object-store:9000
-      endpointCA:
-        key: ca.crt
-        name: object-store-ca-secret
-      s3Credentials:
-        accessKeyId:
-          name: backup-storage-creds
-          key: ID
-        secretAccessKey:
-          name: backup-storage-creds
-          key: KEY
-      wal:
-        compression: gzip
-      data:
-        immediateCheckpoint: true
-      tags:
-        retention: "30days"
-      historyTags:
-        retention: "30days"
-    retentionPolicy: "30d"
