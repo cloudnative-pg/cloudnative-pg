@@ -183,6 +183,14 @@ spec:
         description: The name of the cluster to backup
         x-descriptors:
           - 'urn:alm:descriptor:io.kubernetes:Clusters'
+      - path: method
+        displayName: Method
+        description: The backup method, use `plugin` or `volumeSnapshot`
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:text'
+      - path: pluginConfiguration
+        displayName: Plugin configuration
+        description: The configuration of the plugin taking the backup
       statusDescriptors:
       - displayName: Phase
         description: Current backup phase
@@ -765,6 +773,14 @@ spec:
         displayName: Cluster name
         x-descriptors:
           - 'urn:alm:descriptor:io.kubernetes:Clusters'
+      - path: method
+        displayName: Method
+        description: The backup method, use `plugin` or `volumeSnapshot`
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:text'
+      - path: pluginConfiguration
+        displayName: Plugin configuration
+        description: The configuration of the plugin taking the backup
       - path: immediate
         description: Whether the first backup needs to be taken immediately after this object is created
         x-descriptors:
