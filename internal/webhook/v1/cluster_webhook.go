@@ -2971,13 +2971,14 @@ const inTreeBarmanRemovedMessage = "native Barman Cloud support has been removed
 
 // validateInTreeBarman rejects a cluster that depends on the native Barman
 // Cloud support, which has been removed: one using it to archive WAL files
-// and take backups, and a replica cluster whose only way to follow its source
-// is the object store. The reconcilers run the creation checks on the stored
+// and take backups, a replica cluster whose only way to follow its source
+// is the object store, and a cluster not yet initialized that recovers
+// from it. The reconcilers run the creation checks on the stored
 // clusters too, so a cluster still depending on it after the upgrade is
 // flagged as invalid and is left untouched, with the instance manager it is
 // running, until it is migrated.
 // An object store left in the external clusters by a past recovery is not
-// rejected, as nothing reads it anymore.
+// rejected on an initialized cluster, as nothing reads it anymore.
 func (v *ClusterCustomValidator) validateInTreeBarman(r *apiv1.Cluster) field.ErrorList {
 	var result field.ErrorList
 
@@ -2986,15 +2987,17 @@ func (v *ClusterCustomValidator) validateInTreeBarman(r *apiv1.Cluster) field.Er
 			field.NewPath("spec", "backup", "barmanObjectStore"), inTreeBarmanRemovedMessage))
 	}
 
-	if !r.IsReplica() {
-		return result
-	}
-
+	recovering := !r.IsInitialized() && r.Spec.Bootstrap != nil && r.Spec.Bootstrap.Recovery != nil
 	for idx, externalCluster := range r.Spec.ExternalClusters {
-		if externalCluster.Name == r.Spec.ReplicaCluster.Source &&
-			externalCluster.BarmanObjectStore != nil &&
-			externalCluster.ConnectionParameters == nil &&
-			externalCluster.PluginConfiguration == nil {
+		if externalCluster.BarmanObjectStore == nil || externalCluster.PluginConfiguration != nil {
+			continue
+		}
+
+		readsRecovery := recovering && externalCluster.Name == r.Spec.Bootstrap.Recovery.Source
+		followsOnlyThroughIt := r.IsReplica() &&
+			externalCluster.Name == r.Spec.ReplicaCluster.Source &&
+			externalCluster.ConnectionParameters == nil
+		if readsRecovery || followsOnlyThroughIt {
 			result = append(result, field.Forbidden(
 				field.NewPath("spec", "externalClusters").Index(idx).Child("barmanObjectStore"),
 				inTreeBarmanRemovedMessage))

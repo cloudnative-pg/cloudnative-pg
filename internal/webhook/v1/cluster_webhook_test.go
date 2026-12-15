@@ -32,6 +32,7 @@ import (
 	pgversion "github.com/cloudnative-pg/machinery/pkg/postgres/version"
 	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -6851,6 +6852,38 @@ var _ = Describe("native Barman Cloud support removal on clusters", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
+	DescribeTable("on a cluster recovering from an external cluster",
+		func(ctx SpecContext, usePlugin, initialized, rejected bool) {
+			cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
+				cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
+					Recovery: &apiv1.BootstrapRecovery{Source: "origin"},
+				}
+				if usePlugin {
+					cluster.Spec.ExternalClusters[0].PluginConfiguration = &apiv1.PluginConfiguration{
+						Name: "barman-cloud.cloudnative-pg.io",
+					}
+				}
+				if initialized {
+					meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{
+						Type:   string(apiv1.ConditionInitialized),
+						Status: metav1.ConditionTrue,
+						Reason: string(apiv1.BootstrapCompleted),
+					})
+				}
+			})
+
+			_, err := v.ValidateCreate(ctx, cluster)
+			if rejected {
+				Expect(forbiddenFields(err)).To(ConsistOf("spec.externalClusters[0].barmanObjectStore"))
+			} else {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		},
+		Entry("rejects a new one using only the object store", false, false, true),
+		Entry("admits a new one with a plugin in charge of the source", true, false, false),
+		Entry("admits an initialized one, that kept the object store", false, true, false),
+	)
+
 	DescribeTable("on a new replica cluster",
 		func(ctx SpecContext, canStream, rejected bool) {
 			cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
@@ -6862,6 +6895,9 @@ var _ = Describe("native Barman Cloud support removal on clusters", func() {
 					Recovery: &apiv1.BootstrapRecovery{Source: "origin"},
 				}
 				if canStream {
+					cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
+						PgBaseBackup: &apiv1.BootstrapPgBaseBackup{Source: "origin"},
+					}
 					cluster.Spec.ExternalClusters[0].ConnectionParameters = map[string]string{
 						"host": "origin-rw",
 					}

@@ -296,9 +296,9 @@ be used:
 - A `Backup` or a `ScheduledBackup` using the `barmanObjectStore` method is
   rejected on creation. As this is still the default value of `.spec.method`,
   the method must be set explicitly.
-- A recovery whose source is an external cluster that defines only
-  `barmanObjectStore`, or a `Backup` taken with the `barmanObjectStore` method,
-  fails.
+- A new `Cluster` whose recovery source is an external cluster that defines
+  only `barmanObjectStore` is rejected on creation. A recovery taken from a
+  `Backup` with the `barmanObjectStore` method is not rejected: it fails.
 
 A `Cluster` that still defines `.spec.backup.barmanObjectStore` when the
 operator is upgraded is flagged as invalid: its phase becomes
