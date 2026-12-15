@@ -1053,7 +1053,10 @@ spec:
                 description: The configuration to be used for backups
                 properties:
                   barmanObjectStore:
-                    description: The configuration for the barman-cloud tool suite
+                    description: |-
+                      The configuration for the barman-cloud tool suite.
+                      The native Barman Cloud support has been removed in 1.32.0: a cluster
+                      using this field is rejected, use a CNPG-I plugin instead.
                     properties:
                       azureCredentials:
                         description: The credentials to use to upload data to Azure
@@ -2754,7 +2757,11 @@ spec:
                     external cluster which is used in the other sections of the configuration
                   properties:
                     barmanObjectStore:
-                      description: The configuration for the barman-cloud tool suite
+                      description: |-
+                        The configuration for the barman-cloud tool suite.
+                        The native Barman Cloud support has been removed in 1.32.0: this
+                        field cannot be used for a recovery or by a replica cluster, use
+                        `plugin` instead.
                       properties:
                         azureCredentials:
                           description: The credentials to use to upload data to Azure

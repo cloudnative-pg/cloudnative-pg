@@ -138,8 +138,9 @@ type BackupSpec struct {
 	// +kubebuilder:validation:Enum=primary;prefer-standby
 	Target BackupTarget `json:"target,omitempty"`
 
-	// The backup method to be used, possible options are `barmanObjectStore`,
-	// `volumeSnapshot` or `plugin`. Defaults to: `barmanObjectStore`.
+	// The backup method to be used, possible options are `volumeSnapshot`
+	// or `plugin`. The `barmanObjectStore` method, which is the default, is
+	// rejected as the native Barman Cloud support has been removed in 1.32.0.
 	// +optional
 	// +kubebuilder:validation:Enum=barmanObjectStore;volumeSnapshot;plugin
 	// +kubebuilder:default:=barmanObjectStore

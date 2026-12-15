@@ -2619,7 +2619,8 @@ const (
 )
 
 // BackupConfiguration defines how the backup of the cluster are taken.
-// The supported backup methods are BarmanObjectStore and VolumeSnapshot.
+// The supported backup method is VolumeSnapshot. Backups on object stores
+// are taken through CNPG-I plugins.
 // For details and examples refer to the Backup and Recovery section of the
 // documentation
 type BackupConfiguration struct {
@@ -2627,7 +2628,9 @@ type BackupConfiguration struct {
 	// +optional
 	VolumeSnapshot *VolumeSnapshotConfiguration `json:"volumeSnapshot,omitempty"`
 
-	// The configuration for the barman-cloud tool suite
+	// The configuration for the barman-cloud tool suite.
+	// The native Barman Cloud support has been removed in 1.32.0: a cluster
+	// using this field is rejected, use a CNPG-I plugin instead.
 	// +optional
 	BarmanObjectStore *BarmanObjectStoreConfiguration `json:"barmanObjectStore,omitempty"`
 
@@ -2749,7 +2752,10 @@ type ExternalCluster struct {
 	// +optional
 	Password *corev1.SecretKeySelector `json:"password,omitempty"`
 
-	// The configuration for the barman-cloud tool suite
+	// The configuration for the barman-cloud tool suite.
+	// The native Barman Cloud support has been removed in 1.32.0: this
+	// field cannot be used for a recovery or by a replica cluster, use
+	// `plugin` instead.
 	// +optional
 	BarmanObjectStore *BarmanObjectStoreConfiguration `json:"barmanObjectStore,omitempty"`
 

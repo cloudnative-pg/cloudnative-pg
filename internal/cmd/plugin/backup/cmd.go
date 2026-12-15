@@ -79,7 +79,6 @@ func NewCmd() *cobra.Command {
 	var dryRun bool
 
 	backupMethods := []string{
-		string(apiv1.BackupMethodBarmanObjectStore),
 		string(apiv1.BackupMethodVolumeSnapshot),
 		string(apiv1.BackupMethodPlugin),
 	}
