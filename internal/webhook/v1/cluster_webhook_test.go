@@ -6812,7 +6812,7 @@ var _ = Describe("native Barman Cloud support removal on clusters", func() {
 
 	v := &ClusterCustomValidator{}
 
-	newCluster := func(inBackup, inExternalClusters bool) *apiv1.Cluster {
+	newCluster := func(inBackup, inExternalClusters bool, mutators ...func(*apiv1.Cluster)) *apiv1.Cluster {
 		objectStore := &apiv1.BarmanObjectStoreConfiguration{
 			DestinationPath: "s3://bucket/path",
 			BarmanCredentials: apiv1.BarmanCredentials{
@@ -6834,6 +6834,9 @@ var _ = Describe("native Barman Cloud support removal on clusters", func() {
 				{Name: "origin", BarmanObjectStore: objectStore},
 			}
 		}
+		for _, mutate := range mutators {
+			mutate(cluster)
+		}
 		Expect((&ClusterCustomDefaulter{}).Default(context.Background(), cluster)).To(Succeed())
 		return cluster
 	}
@@ -6847,6 +6850,34 @@ var _ = Describe("native Barman Cloud support removal on clusters", func() {
 		_, err := v.ValidateCreate(ctx, newCluster(false, true))
 		Expect(err).ToNot(HaveOccurred())
 	})
+
+	DescribeTable("on a new replica cluster",
+		func(ctx SpecContext, canStream, rejected bool) {
+			cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
+				cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{
+					Enabled: ptr.To(true),
+					Source:  "origin",
+				}
+				cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
+					Recovery: &apiv1.BootstrapRecovery{Source: "origin"},
+				}
+				if canStream {
+					cluster.Spec.ExternalClusters[0].ConnectionParameters = map[string]string{
+						"host": "origin-rw",
+					}
+				}
+			})
+
+			_, err := v.ValidateCreate(ctx, cluster)
+			if rejected {
+				Expect(forbiddenFields(err)).To(ConsistOf("spec.externalClusters[0].barmanObjectStore"))
+			} else {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		},
+		Entry("rejects the one following its source only through it", false, true),
+		Entry("admits the one that can also stream from its source", true, false),
+	)
 
 	DescribeTable("on update",
 		func(ctx SpecContext, oldUsesIt, newUsesIt, rejected bool) {

@@ -2969,27 +2969,46 @@ func getStorageWarnings(r *apiv1.Cluster) admission.Warnings {
 const inTreeBarmanRemovedMessage = "native Barman Cloud support has been removed in CloudNativePG 1.32.0, " +
 	"use the Barman Cloud Plugin instead"
 
-// validateInTreeBarman rejects a cluster archiving WAL files and taking
-// backups with the native Barman Cloud support, which has been removed. The
-// reconcilers run the creation checks on the stored clusters too, so a
-// cluster still relying on it after the upgrade is flagged as invalid and is
-// left untouched, with the instance manager it is running, until it is
-// migrated.
+// validateInTreeBarman rejects a cluster that depends on the native Barman
+// Cloud support, which has been removed: one using it to archive WAL files
+// and take backups, and a replica cluster whose only way to follow its source
+// is the object store. The reconcilers run the creation checks on the stored
+// clusters too, so a cluster still depending on it after the upgrade is
+// flagged as invalid and is left untouched, with the instance manager it is
+// running, until it is migrated.
+// An object store left in the external clusters by a past recovery is not
+// rejected, as nothing reads it anymore.
 func (v *ClusterCustomValidator) validateInTreeBarman(r *apiv1.Cluster) field.ErrorList {
-	if r.Spec.Backup == nil || r.Spec.Backup.BarmanObjectStore == nil {
-		return nil
+	var result field.ErrorList
+
+	if r.Spec.Backup != nil && r.Spec.Backup.BarmanObjectStore != nil {
+		result = append(result, field.Forbidden(
+			field.NewPath("spec", "backup", "barmanObjectStore"), inTreeBarmanRemovedMessage))
 	}
 
-	return field.ErrorList{
-		field.Forbidden(field.NewPath("spec", "backup", "barmanObjectStore"), inTreeBarmanRemovedMessage),
+	if !r.IsReplica() {
+		return result
 	}
+
+	for idx, externalCluster := range r.Spec.ExternalClusters {
+		if externalCluster.Name == r.Spec.ReplicaCluster.Source &&
+			externalCluster.BarmanObjectStore != nil &&
+			externalCluster.ConnectionParameters == nil &&
+			externalCluster.PluginConfiguration == nil {
+			result = append(result, field.Forbidden(
+				field.NewPath("spec", "externalClusters").Index(idx).Child("barmanObjectStore"),
+				inTreeBarmanRemovedMessage))
+		}
+	}
+
+	return result
 }
 
-// validateInTreeBarmanChange rejects an update that starts using the native
-// Barman Cloud support. A cluster that was using it before the removal still
-// accepts updates, so that it can be migrated or deleted.
+// validateInTreeBarmanChange rejects an update that starts depending on the
+// native Barman Cloud support. A cluster that was depending on it before the
+// removal still accepts updates, so that it can be migrated or deleted.
 func (v *ClusterCustomValidator) validateInTreeBarmanChange(r, old *apiv1.Cluster) field.ErrorList {
-	if old.Spec.Backup != nil && old.Spec.Backup.BarmanObjectStore != nil {
+	if len(v.validateInTreeBarman(old)) > 0 {
 		return nil
 	}
 	return v.validateInTreeBarman(r)
