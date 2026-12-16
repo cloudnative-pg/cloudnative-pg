@@ -145,12 +145,17 @@ if [[ "${TEST_UPGRADE_TO_V1}" != "false" ]] && [[ "${TEST_CLOUD_VENDOR}" != "ocp
   jq -e -c -f "${ROOT_DIR}/hack/e2e/test-report.jq" "${ROOT_DIR}/tests/e2e/out/upgrade_report.json" || RC=$?
 fi
 
-if [[ "${TEST_CLOUD_VENDOR}" != "ocp" ]]; then
-  K8S_CLI=kubectl
-  bright=${bright:-}
-  reset=${reset:-}
-  source "${ROOT_DIR}/hack/testing-tools/common/20-utils-k8s.sh"
+# Helpers shared by every vendor. OpenShift is driven with oc, as in run-e2e-ocp.sh.
+K8S_CLI=kubectl
+if [[ "${TEST_CLOUD_VENDOR}" == "ocp" ]]; then
+  K8S_CLI=oc
+fi
+bright=${bright:-}
+reset=${reset:-}
+source "${ROOT_DIR}/hack/testing-tools/common/20-utils-k8s.sh"
 
+# On OpenShift the operator is installed through OLM by run-e2e-ocp.sh
+if [[ "${TEST_CLOUD_VENDOR}" != "ocp" ]]; then
   # Getting the operator images needs a pull secret
   reset_operator_namespace
   kubectl create namespace cnpg-system
@@ -168,6 +173,10 @@ if [[ "${TEST_CLOUD_VENDOR}" != "ocp" ]]; then
   # Install plugin-barman-cloud for the plugin-based backup tests.
   install_barman_cloud_plugin
 fi
+
+# Install the official ClusterImageCatalogs used by the e2e tests, on every
+# vendor. The operator, which provides the CRD, is installed at this point.
+install_official_image_catalogs
 
 # Run the main (non-upgrade) test suite via run-e2e-suite.sh,
 # which handles ginkgo install and test execution.
