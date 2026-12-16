@@ -1609,6 +1609,7 @@ type MaintenanceWindow struct {
 	// The final hours of the window in which no update starts, left to the
 	// updates in progress to complete. It must be shorter than the window.
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=23
 	// +kubebuilder:default:=3
 	// +optional
 	ReservedHours *int32 `json:"reservedHours,omitempty"`

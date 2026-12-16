@@ -3460,6 +3460,7 @@ spec:
                         The final hours of the window in which no update starts, left to the
                         updates in progress to complete. It must be shorter than the window.
                       format: int32
+                      maximum: 23
                       minimum: 0
                       type: integer
                     startAt:

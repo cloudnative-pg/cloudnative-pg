@@ -1747,7 +1747,7 @@ _Appears in:_
 | `daysOfWeek` _integer array_ | The days of the week in which the window starts, where 0 is Sunday<br />and 6 is Saturday | True |  | MinItems: 1 <br />items:Maximum: 6 <br />items:Minimum: 0 <br /> |
 | `startAt` _string_ | The time of the day the window starts at, as `HH:MM` | True |  | Pattern: `^([01][0-9]\|2[0-3]):[0-5][0-9]$` <br /> |
 | `endAt` _string_ | The time of the day the window ends at, as `HH:MM`. When it is not<br />after `startAt`, the window ends on the following day. | True |  | Pattern: `^([01][0-9]\|2[0-3]):[0-5][0-9]$` <br /> |
-| `reservedHours` _integer_ | The final hours of the window in which no update starts, left to the<br />updates in progress to complete. It must be shorter than the window. |  | 3 | Minimum: 0 <br /> |
+| `reservedHours` _integer_ | The final hours of the window in which no update starts, left to the<br />updates in progress to complete. It must be shorter than the window. |  | 3 | Maximum: 23 <br />Minimum: 0 <br /> |
 
 
 #### ManagedConfiguration
