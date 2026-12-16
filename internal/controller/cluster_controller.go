@@ -1336,8 +1336,10 @@ func (r *ClusterReconciler) handleRollingUpdate(
 	done, err := r.rolloutRequiredInstances(ctx, cluster, &instancesStatus)
 
 	// With no instance left to roll out, the update that was in progress
-	// is complete
+	// is complete. A replica waiting for the parameters decreased on the
+	// primary is still to be restarted.
 	completed := !done && err == nil &&
+		!instancesStatus.ArePodsWaitingForDecreasedSettings() &&
 		meta.IsStatusConditionTrue(cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))
 
 	// An update waiting for a maintenance window, be it the rollout of an

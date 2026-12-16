@@ -392,6 +392,31 @@ var _ = Describe("rollout of the instances with maintenance windows", func() {
 					storedCluster(ctx).Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeNil())
 			})
 
+		It("keeps the update in progress while a replica waits for the parameters decreased on the primary",
+			func(ctx SpecContext) {
+				cluster := createCluster(ctx, 2, closedMaintenanceWindow(), true)
+				// The primary has been restarted, and the replica cannot be
+				// restarted until it has replayed the new values
+				upToDate := func(serial int) postgres.PostgresqlStatus {
+					pod, err := specs.NewInstance(ctx, *cluster, serial)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+					return postgres.PostgresqlStatus{Pod: pod, IsPodReady: true, ExecutableHash: "test_hash"}
+				}
+				replica := upToDate(2)
+				replica.PendingRestartForDecrease = true
+				podList := postgres.PostgresqlStatusList{Items: []postgres.PostgresqlStatus{upToDate(1), replica}}
+				for _, instance := range podList.Items {
+					Expect(isInstanceNeedingRollout(ctx, instance, cluster).required).To(BeFalse())
+				}
+
+				_, err := reconciler.handleRollingUpdate(ctx, cluster, podList)
+
+				Expect(err).To(MatchError(ErrNextLoop))
+				Expect(meta.IsStatusConditionTrue(
+					storedCluster(ctx).Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeTrue())
+			})
+
 		DescribeTable("reports an image waiting for a window",
 			func(ctx SpecContext, requested, inUse string, reported bool) {
 				cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
