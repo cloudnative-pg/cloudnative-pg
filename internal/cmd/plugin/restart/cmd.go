@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 package restart
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -30,20 +31,28 @@ import (
 
 // NewCmd creates the new "reset" command
 func NewCmd() *cobra.Command {
+	var force bool
+
 	restartCmd := &cobra.Command{
 		Use:   "restart CLUSTER [INSTANCE]",
 		Short: `Restart a cluster or a single instance in a cluster`,
 		Long: `If only the cluster name is specified, the whole cluster will be restarted, 
 rolling out new configurations if present.
 If a specific instance is specified, only that instance will be restarted, 
-in-place if it is a primary, deleting the pod if it is a replica.`,
+in-place if it is a primary, deleting the pod if it is a replica.
+If the restart policy of the cluster is "controlled" and a restart is pending,
+the whole-cluster command authorizes the pending restart instead of restarting
+the cluster, unless --force is used.`,
 		Args:    cobra.RangeArgs(1, 2),
 		GroupID: plugin.GroupIDCluster,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			clusterName := args[0]
 			if len(args) == 1 {
-				return restart(ctx, clusterName)
+				return restart(ctx, clusterName, force)
+			}
+			if force {
+				return errors.New("the --force option is only available when restarting a whole cluster")
 			}
 			node := args[1]
 			if _, err := strconv.Atoi(args[1]); err == nil {
@@ -52,6 +61,14 @@ in-place if it is a primary, deleting the pod if it is a replica.`,
 			return instanceRestart(ctx, clusterName, node)
 		},
 	}
+
+	restartCmd.Flags().BoolVar(
+		&force,
+		"force",
+		false,
+		`restart the whole cluster even if the restart policy is "controlled" and a restart is pending,
+instead of authorizing the pending restart`,
+	)
 
 	return restartCmd
 }
