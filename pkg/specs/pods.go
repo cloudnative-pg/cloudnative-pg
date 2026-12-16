@@ -576,7 +576,7 @@ func buildInstance(
 ) (*corev1.Pod, error) {
 	podName := GetInstanceName(cluster.Name, nodeSerial)
 	gracePeriod := int64(cluster.GetMaxStopDelay())
-	version, _ := cluster.GetPostgresqlMajorVersion()
+	version, _ := cluster.GetPGDataMajorVersion()
 
 	envConfig := CreatePodEnvConfig(cluster, podName)
 
