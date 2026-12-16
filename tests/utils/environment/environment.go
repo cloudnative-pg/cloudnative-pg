@@ -42,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/config"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/namespaces"
@@ -70,6 +71,13 @@ const (
 
 	// PostGISSuffix is the suffix for PostGIS images
 	PostGISSuffix = "3-standard-trixie"
+
+	// CatalogTypeMinimal is the type of the official catalogs with minimal
+	// images and the image volume extensions
+	CatalogTypeMinimal = "minimal"
+
+	// CatalogTypeStandard is the type of the official catalogs with standard images
+	CatalogTypeStandard = "standard"
 )
 
 // Versions of the extension images used by the ImageVolume tests.
@@ -264,6 +272,30 @@ func (env *TestingEnvironment) StandardImageName(tag string) string {
 // Example: ghcr.io/cloudnative-pg/postgresql:17-minimal-trixie
 func (env *TestingEnvironment) MinimalImageName(tag string) string {
 	return fmt.Sprintf("%s:%s-%s", env.PostgresImageName, tag, MinimalSuffix)
+}
+
+// OfficialCatalog returns the official ClusterImageCatalog of the given type
+// (CatalogTypeMinimal or CatalogTypeStandard) installed in the test cluster.
+// The catalog is selected by its images.cnpg.io labels: the type, and the
+// publisher, family and Debian release set in the e2e configuration.
+// It fails unless exactly one catalog matches.
+func (env *TestingEnvironment) OfficialCatalog(catalogType string) (*apiv1.ClusterImageCatalog, error) {
+	catalogs := &apiv1.ClusterImageCatalogList{}
+	catalogsConfig := config.Current().ImageCatalogs
+	selector := client.MatchingLabels{
+		"images.cnpg.io/publisher": catalogsConfig.Publisher,
+		"images.cnpg.io/type":      catalogType,
+		"images.cnpg.io/family":    catalogsConfig.Family,
+		"images.cnpg.io/os":        catalogsConfig.OS,
+	}
+	if err := env.Client.List(env.Ctx, catalogs, selector); err != nil {
+		return nil, fmt.Errorf("while listing the official %s image catalogs: %w", catalogType, err)
+	}
+	if len(catalogs.Items) != 1 {
+		return nil, fmt.Errorf("expected exactly one official %s image catalog with labels %v, found %d",
+			catalogType, map[string]string(selector), len(catalogs.Items))
+	}
+	return &catalogs.Items[0], nil
 }
 
 // PostGISImageName returns the full image name for the official CloudNativePG PostGIS image.

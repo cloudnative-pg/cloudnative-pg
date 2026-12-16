@@ -72,6 +72,19 @@ generate_e2e_config() {
       echo "  postgisImageRepository: $(yaml_string "${POSTGIS_IMG_REPOSITORY}")"
     fi
 
+    if [ -n "${IMAGE_CATALOGS_OS:-}${IMAGE_CATALOGS_FAMILY:-}${IMAGE_CATALOGS_PUBLISHER:-}" ]; then
+      echo "imageCatalogs:"
+      if [ -n "${IMAGE_CATALOGS_OS:-}" ]; then
+        echo "  os: $(yaml_string "${IMAGE_CATALOGS_OS}")"
+      fi
+      if [ -n "${IMAGE_CATALOGS_FAMILY:-}" ]; then
+        echo "  family: $(yaml_string "${IMAGE_CATALOGS_FAMILY}")"
+      fi
+      if [ -n "${IMAGE_CATALOGS_PUBLISHER:-}" ]; then
+        echo "  publisher: $(yaml_string "${IMAGE_CATALOGS_PUBLISHER}")"
+      fi
+    fi
+
     if [ -n "${E2E_DEFAULT_STORAGE_CLASS:-}${E2E_CSI_STORAGE_CLASS:-}${E2E_DEFAULT_VOLUMESNAPSHOT_CLASS:-}" ]; then
       echo "storage:"
       if [ -n "${E2E_DEFAULT_STORAGE_CLASS:-}" ]; then

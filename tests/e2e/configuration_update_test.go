@@ -219,25 +219,25 @@ var _ = Describe("Configuration update", Label(tests.LabelClusterMetadata), func
 		defaultVersion, err := version.FromTag(reference.New(versions.DefaultImageName).Tag)
 		Expect(err).NotTo(HaveOccurred())
 		// Skip this test for development PostgreSQL versions (newer than default)
-		// because they may not have compatible extensions like pgaudit available.
 		// See https://github.com/cloudnative-pg/cloudnative-pg/issues/9331
 		if currentVersion.Major() > defaultVersion.Major() {
 			Skip("Running on a version newer than the default image, skipping this test")
 		}
+
+		// A parameter that requires a restart, which the operator doesn't manage
+		const parameter, value = "track_commit_timestamp", "on"
 
 		cluster := &apiv1.Cluster{}
 		err = retry.OnError(retry.DefaultBackoff, objects.IsRetryableConflictOrTransientError, func() error {
 			cluster, err = clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
 			Expect(err).NotTo(HaveOccurred())
 			cluster.Spec.ImageName = env.StandardImageName(targetTag)
-			cluster.Spec.PostgresConfiguration.Parameters["pgaudit.log"] = "all, -misc"
-			cluster.Spec.PostgresConfiguration.Parameters["pgaudit.log_catalog"] = "off"
-			cluster.Spec.PostgresConfiguration.Parameters["pgaudit.log_parameter"] = "on"
-			cluster.Spec.PostgresConfiguration.Parameters["pgaudit.log_relation"] = "on"
+			cluster.Spec.PostgresConfiguration.Parameters[parameter] = value
 			return env.Client.Update(env.Ctx, cluster)
 		})
 
 		if primaryUpdateMethod == apiv1.PrimaryUpdateMethodSwitchover {
+			// Changing the image and the configuration together is not allowed
 			Expect(apierrors.IsInvalid(err)).To(BeTrue())
 		}
 
@@ -248,16 +248,14 @@ var _ = Describe("Configuration update", Label(tests.LabelClusterMetadata), func
 
 			clusterasserts.AssertClusterIsReady(env, namespace, clusterName, testTimeouts[timeouts.ClusterIsReadyQuick])
 
-			By("verify that pgaudit is enabled", func() {
-				primary, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
+			By("verify that the new parameter is applied on every instance", func() {
+				podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
 				Expect(err).ToNot(HaveOccurred())
-				pgasserts.QueryMatchExpectationPredicate(env, primary, postgres.PostgresDBName,
-					"SELECT extname FROM pg_extension WHERE extname = 'pgaudit'", "pgaudit")
-
-				pgasserts.QueryMatchExpectationPredicate(env, primary, postgres.PostgresDBName, "SHOW pgaudit.log", "all, -misc")
-				pgasserts.QueryMatchExpectationPredicate(env, primary, postgres.PostgresDBName, "SHOW pgaudit.log_catalog", "off")
-				pgasserts.QueryMatchExpectationPredicate(env, primary, postgres.PostgresDBName, "SHOW pgaudit.log_parameter", "on")
-				pgasserts.QueryMatchExpectationPredicate(env, primary, postgres.PostgresDBName, "SHOW pgaudit.log_relation", "on")
+				for _, pod := range podList.Items {
+					Eventually(pgasserts.QueryMatchExpectationPredicate(env, &pod, postgres.PostgresDBName,
+						"SHOW "+parameter, value),
+						RetryTimeout).Should(Succeed())
+				}
 			})
 		}
 	}
@@ -490,7 +488,7 @@ var _ = Describe("Configuration update", Label(tests.LabelClusterMetadata), func
 			}
 		})
 
-		It("10. performing a rolling update when changing imageName and extension GUC at the same time", func() {
+		It("10. performing a rolling update when changing imageName and a GUC requiring restart at the same time", func() {
 			assertChangeImageAndGucs(namespace, apiv1.PrimaryUpdateMethodSwitchover)
 		})
 	})
@@ -618,7 +616,7 @@ var _ = Describe("Configuration update", Label(tests.LabelClusterMetadata), func
 				testTimeouts[timeouts.ClusterIsReadyQuick])
 		})
 
-		It("3. performing a rolling update when changing imageName and extension GUC at the same time", func() {
+		It("3. performing a rolling update when changing imageName and a GUC requiring restart at the same time", func() {
 			oldPrimary := gatherCurrentPrimary(namespace)
 			assertChangeImageAndGucs(namespace, apiv1.PrimaryUpdateMethodRestart)
 			checkSwitchoverHaveNotOccurred(namespace, oldPrimary)
