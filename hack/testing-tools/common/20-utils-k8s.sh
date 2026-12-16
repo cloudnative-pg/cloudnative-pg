@@ -726,67 +726,43 @@ EOF
 }
 
 # Configuration of install_official_image_catalogs, through environment
-# variables. The Debian release and the names are exported so that the e2e
-# tests read them too.
+# variables:
 #   - IMAGE_CATALOGS_BASE_URL:       root of the artifacts repository the
 #                                    default URLs below are built from
-#   - IMAGE_CATALOGS_OS:             Debian release of the default URLs and names
+#   - IMAGE_CATALOGS_OS:             Debian release of the catalogs
+#   - IMAGE_CATALOGS_FAMILY:         family of the catalogs
+#   - IMAGE_CATALOGS_PUBLISHER:      publisher of the catalogs
 #   - IMAGE_CATALOGS_MINIMAL_URL:    where to download the minimal catalog
 #   - IMAGE_CATALOGS_STANDARD_URL:   where to download the standard catalog
-#   - IMAGE_CATALOGS_MINIMAL_NAME:   name of the minimal catalog in the cluster
-#   - IMAGE_CATALOGS_STANDARD_NAME:  name of the standard catalog in the cluster
 # The two URLs don't need to share a base URL: set them directly to download
 # the catalogs from different places.
+# The e2e tests, which read the OS, the family and the publisher too, look the
+# installed catalogs up by their images.cnpg.io/{family,os,type,publisher}
+# labels, so the names of the catalogs don't matter.
 IMAGE_CATALOGS_BASE_URL="${IMAGE_CATALOGS_BASE_URL:-https://raw.githubusercontent.com/cloudnative-pg/artifacts/refs/heads/main}"
 export IMAGE_CATALOGS_OS="${IMAGE_CATALOGS_OS:-trixie}"
+export IMAGE_CATALOGS_FAMILY="${IMAGE_CATALOGS_FAMILY:-postgresql}"
+export IMAGE_CATALOGS_PUBLISHER="${IMAGE_CATALOGS_PUBLISHER:-cnpg.io}"
 IMAGE_CATALOGS_MINIMAL_URL="${IMAGE_CATALOGS_MINIMAL_URL:-${IMAGE_CATALOGS_BASE_URL%/}/image-catalogs-extensions/catalog-minimal-${IMAGE_CATALOGS_OS}.yaml}"
 IMAGE_CATALOGS_STANDARD_URL="${IMAGE_CATALOGS_STANDARD_URL:-${IMAGE_CATALOGS_BASE_URL%/}/image-catalogs/catalog-standard-${IMAGE_CATALOGS_OS}.yaml}"
-export IMAGE_CATALOGS_MINIMAL_NAME="${IMAGE_CATALOGS_MINIMAL_NAME:-postgresql-minimal-${IMAGE_CATALOGS_OS}}"
-export IMAGE_CATALOGS_STANDARD_NAME="${IMAGE_CATALOGS_STANDARD_NAME:-postgresql-standard-${IMAGE_CATALOGS_OS}}"
 
 # install_official_image_catalogs: installs the official ClusterImageCatalogs
 # published in cloudnative-pg/artifacts (the minimal one with the image volume
-# extensions, and the standard one), which the e2e tests consume. See above for
-# how to configure it. The default names are the upstream ones, any other name
-# is applied by renaming the catalog on the fly.
+# extensions, and the standard one), which the e2e tests consume, exactly as
+# they are published. See above for how to configure it.
 # Requires the operator to be installed first, as it provides the CRD. Any
 # download or apply failure aborts the run.
 function install_official_image_catalogs() {
-    local urls=("${IMAGE_CATALOGS_MINIMAL_URL}" "${IMAGE_CATALOGS_STANDARD_URL}")
-    local names=("${IMAGE_CATALOGS_MINIMAL_NAME}" "${IMAGE_CATALOGS_STANDARD_NAME}")
-
-    local i url name kustomize_dir
-    for i in "${!urls[@]}"; do
-        url="${urls[i]}"
-        name="${names[i]}"
-        # A Kubernetes object name (DNS subdomain), also safe to embed in YAML
-        if [[ ! "${name}" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]]; then
-            printf '%bError: invalid image catalog name "%s"%b\n' "${bright}" "${name}" "${reset}" >&2
-            return 1
-        fi
-
-        echo -e "${bright}Installing the official ClusterImageCatalog ${name} from ${url}${reset}"
-        kustomize_dir="$(mktemp -d)"
-        if ! _curl_github -fsSL -o "${kustomize_dir}/catalog.yaml" "${url}"; then
+    local url catalog_file
+    for url in "${IMAGE_CATALOGS_MINIMAL_URL}" "${IMAGE_CATALOGS_STANDARD_URL}"; do
+        echo -e "${bright}Installing the official ClusterImageCatalog from ${url}${reset}"
+        catalog_file="$(mktemp)"
+        if ! _curl_github -fsSL -o "${catalog_file}" "${url}"; then
             printf '%bError: catalog not found at %s%b\n' "${bright}" "${url}" "${reset}" >&2
-            rm -rf "${kustomize_dir}"
+            rm -f "${catalog_file}"
             return 1
         fi
-
-        # Apply the catalog under the requested name
-        cat > "${kustomize_dir}/kustomization.yaml" <<EOF
-resources:
-- catalog.yaml
-patches:
-- target:
-    kind: ClusterImageCatalog
-  patch: |-
-    - op: replace
-      path: /metadata/name
-      value: ${name}
-EOF
-        "${K8S_CLI}" kustomize "${kustomize_dir}" > "${kustomize_dir}/rendered.yaml"
-        retry 5 "${K8S_CLI}" apply --server-side --force-conflicts -f "${kustomize_dir}/rendered.yaml"
-        rm -rf "${kustomize_dir}"
+        retry 5 "${K8S_CLI}" apply --server-side --force-conflicts -f "${catalog_file}"
+        rm -f "${catalog_file}"
     done
 }
