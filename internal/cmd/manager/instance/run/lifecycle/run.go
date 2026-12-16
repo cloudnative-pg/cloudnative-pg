@@ -134,6 +134,7 @@ func (i *PostgresLifecycle) runPostgresAndWait(ctx context.Context) <-chan error
 		defer i.instance.SetCanCheckReadiness(false)
 
 		postmasterExitStatus := streamingCmd.Wait()
+		i.postmasterExited.Store(true)
 		contextLogger.Info(
 			"postmaster exited",
 			"postmasterExitStatus", postmasterExitStatus,
@@ -142,6 +143,7 @@ func (i *PostgresLifecycle) runPostgresAndWait(ctx context.Context) <-chan error
 		return postmasterExitStatus
 	}
 
+	i.postmasterExited.Store(false)
 	errChan := make(chan error, 1)
 
 	// The following goroutine runs the postmaster process, and stops

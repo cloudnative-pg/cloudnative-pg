@@ -552,7 +552,9 @@ func (r *InstanceReconciler) reconcileFencing(ctx context.Context, cluster *apiv
 		if err != nil {
 			contextLogger.Error(err, "while waiting for the instance to be restarted after lifting the fence")
 		}
-		return &reconcile.Result{}
+		// Reconcile again: nothing else may change the Cluster, and a former
+		// primary that started again must still be demoted
+		return &reconcile.Result{RequeueAfter: time.Second}
 	}
 	return nil
 }
