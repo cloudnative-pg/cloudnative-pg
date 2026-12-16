@@ -81,6 +81,11 @@ type InstanceReconciler struct {
 	// and PostgreSQL has not been reloaded yet
 	pendingReload bool
 
+	// hadMaintenanceWindows tells whether the cluster had maintenance
+	// windows at the previous reconciliation. It is read from the cluster,
+	// so it is found again after the instance manager restarts.
+	hadMaintenanceWindows bool
+
 	// pendingFailoverQuorum is the FailoverQuorum status waiting for the
 	// standbys to be aligned with the primary before being published.
 	// Written and read only by Reconcile. Losing it is safe: a new one
