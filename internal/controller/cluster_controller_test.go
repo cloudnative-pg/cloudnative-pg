@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 package controller
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"time"
@@ -2100,6 +2101,143 @@ var _ = Describe("reconcileResources surfaces a permanently failed instance crea
 			Expect(updated.Status.Phase).To(Equal(apiv1.PhaseUnrecoverable))
 			Expect(updated.Status.PhaseReason).To(ContainSubstring(failedJob.Name))
 		})
+})
+
+var _ = Describe("expandVolumeHoldingWALOnFullDisk", func() {
+	var env *testingEnvironment
+	var namespace string
+
+	BeforeEach(func() {
+		env = buildTestEnvironment()
+		namespace = newFakeNamespace(env.client)
+	})
+
+	pvcSize := func(ctx context.Context, name string) string {
+		var pvc corev1.PersistentVolumeClaim
+		Expect(env.client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &pvc)).To(Succeed())
+		size := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+		return size.String()
+	}
+
+	statusFor := func(cluster *apiv1.Cluster, diskFull bool) postgres.PostgresqlStatusList {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: specs.GetInstanceName(cluster.Name, 1)}}
+		if diskFull {
+			pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+				Name: specs.PostgresContainerName,
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ExitCode: apiv1.MissingWALDiskSpaceExitCode,
+				}},
+			}}
+		}
+		return postgres.PostgresqlStatusList{Items: []postgres.PostgresqlStatus{{Pod: pod}}}
+	}
+
+	// setup creates a two-instance cluster at 1Gi and requests 2Gi afterwards
+	setup := func(ctx context.Context, withWalStorage bool, mutate func(*apiv1.Cluster)) (
+		*apiv1.Cluster, []corev1.PersistentVolumeClaim,
+	) {
+		cluster := newFakeCNPGCluster(env.client, namespace, func(c *apiv1.Cluster) {
+			c.Spec.Instances = 2
+			c.Spec.StorageConfiguration.Size = "1Gi"
+			if withWalStorage {
+				c.Spec.WalStorage = &apiv1.StorageConfiguration{Size: "1Gi"}
+			}
+			if mutate != nil {
+				mutate(c)
+			}
+		})
+		pvcs := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
+
+		cluster.Spec.StorageConfiguration.Size = "2Gi"
+		if withWalStorage {
+			cluster.Spec.WalStorage.Size = "2Gi"
+		}
+		Expect(env.client.Update(ctx, cluster)).To(Succeed())
+		return cluster, pvcs
+	}
+
+	dataPVC := func(cluster *apiv1.Cluster, serial int) string {
+		return specs.GetInstanceName(cluster.Name, serial)
+	}
+	walPVC := func(cluster *apiv1.Cluster, serial int) string {
+		return specs.GetInstanceName(cluster.Name, serial) + apiv1.WalArchiveVolumeSuffix
+	}
+
+	It("expands only the WAL PVCs of every instance when walStorage is configured", func(ctx SpecContext) {
+		cluster, pvcs := setup(ctx, true, nil)
+
+		env.clusterReconciler.expandVolumeHoldingWALOnFullDisk(ctx, cluster, pvcs, statusFor(cluster, true))
+
+		Expect(pvcSize(ctx, walPVC(cluster, 1))).To(Equal("2Gi"))
+		Expect(pvcSize(ctx, walPVC(cluster, 2))).To(Equal("2Gi"))
+		Expect(pvcSize(ctx, dataPVC(cluster, 1))).To(Equal("1Gi"))
+		Expect(pvcSize(ctx, dataPVC(cluster, 2))).To(Equal("1Gi"))
+	})
+
+	It("expands the volumes and still blocks the reconciliation through the disk-full guard", func(ctx SpecContext) {
+		cluster, pvcs := setup(ctx, true, nil)
+
+		res, err := env.clusterReconciler.handleFullDisk(ctx, cluster, pvcs, statusFor(cluster, true))
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(10 * time.Second))
+		Expect(pvcSize(ctx, walPVC(cluster, 1))).To(Equal("2Gi"))
+		Expect(pvcSize(ctx, walPVC(cluster, 2))).To(Equal("2Gi"))
+	})
+
+	It("lets the reconciliation proceed when no instance is out of WAL space", func(ctx SpecContext) {
+		cluster, pvcs := setup(ctx, true, nil)
+
+		res, err := env.clusterReconciler.handleFullDisk(ctx, cluster, pvcs, statusFor(cluster, false))
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.IsZero()).To(BeTrue())
+		Expect(pvcSize(ctx, walPVC(cluster, 1))).To(Equal("1Gi"))
+	})
+
+	It("expands the data PVCs of every instance when pg_wal lives on the data volume", func(ctx SpecContext) {
+		cluster, pvcs := setup(ctx, false, nil)
+
+		env.clusterReconciler.expandVolumeHoldingWALOnFullDisk(ctx, cluster, pvcs, statusFor(cluster, true))
+
+		Expect(pvcSize(ctx, dataPVC(cluster, 1))).To(Equal("2Gi"))
+		Expect(pvcSize(ctx, dataPVC(cluster, 2))).To(Equal("2Gi"))
+	})
+
+	It("does nothing when no instance is out of WAL space", func(ctx SpecContext) {
+		cluster, pvcs := setup(ctx, true, nil)
+
+		env.clusterReconciler.expandVolumeHoldingWALOnFullDisk(ctx, cluster, pvcs, statusFor(cluster, false))
+
+		Expect(pvcSize(ctx, walPVC(cluster, 1))).To(Equal("1Gi"))
+		Expect(pvcSize(ctx, dataPVC(cluster, 1))).To(Equal("1Gi"))
+	})
+
+	It("does nothing when resizeInUseVolumes is disabled", func(ctx SpecContext) {
+		cluster, pvcs := setup(ctx, true, func(c *apiv1.Cluster) {
+			c.Spec.StorageConfiguration.ResizeInUseVolumes = ptr.To(false)
+		})
+
+		env.clusterReconciler.expandVolumeHoldingWALOnFullDisk(ctx, cluster, pvcs, statusFor(cluster, true))
+
+		Expect(pvcSize(ctx, walPVC(cluster, 1))).To(Equal("1Gi"))
+	})
+
+	It("does not touch the volume attributes class", func(ctx SpecContext) {
+		cluster, pvcs := setup(ctx, false, nil)
+		cluster.Spec.StorageConfiguration.PersistentVolumeClaimTemplate = &corev1.PersistentVolumeClaimSpec{
+			VolumeAttributesClassName: ptr.To("gold"),
+		}
+		Expect(env.client.Update(ctx, cluster)).To(Succeed())
+
+		env.clusterReconciler.expandVolumeHoldingWALOnFullDisk(ctx, cluster, pvcs, statusFor(cluster, true))
+
+		var pvc corev1.PersistentVolumeClaim
+		Expect(env.client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: dataPVC(cluster, 1)}, &pvc)).
+			To(Succeed())
+		Expect(pvc.Spec.VolumeAttributesClassName).To(BeNil())
+		Expect(pvcSize(ctx, dataPVC(cluster, 1))).To(Equal("2Gi"))
+	})
 })
 
 var _ = Describe("mapClusterOwnedResourceToCluster", func() {

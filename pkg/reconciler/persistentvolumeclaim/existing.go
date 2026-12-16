@@ -163,3 +163,56 @@ func reconcilePVCQuantity(
 
 	return nil
 }
+
+// ReconcilePVCQuantities expands the storage request of the PVCs having the
+// given role to the size declared in the cluster specification. It is a
+// narrower alternative to ReconcileExistingPVCs: no other reconciliation unit
+// (e.g. the volume attributes class) is executed and PVCs with a different
+// role are left untouched.
+//
+// It returns the names of the PVCs whose storage request has been patched.
+// Nothing is done when the in-use volumes resize is disabled.
+func ReconcilePVCQuantities(
+	ctx context.Context,
+	c client.Client,
+	cluster *apiv1.Cluster,
+	pvcs []corev1.PersistentVolumeClaim,
+	role utils.PVCRole,
+) ([]string, error) {
+	if !cluster.ShouldResizeInUseVolumes() {
+		return nil, nil
+	}
+
+	var expanded []string
+	for idx := range pvcs {
+		pvc := &pvcs[idx]
+		if pvc.Labels[utils.PvcRoleLabelName] != string(role) {
+			continue
+		}
+
+		calculator, err := GetExpectedObjectCalculator(pvc.GetLabels())
+		if err != nil {
+			return expanded, err
+		}
+		storageConfiguration, err := calculator.GetStorageConfiguration(cluster)
+		if err != nil {
+			return expanded, err
+		}
+
+		parsedSize := storageConfiguration.GetSizeOrNil()
+		if parsedSize == nil {
+			return expanded, ErrorInvalidSize
+		}
+		currentSize := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+		willExpand := currentSize.AsDec().Cmp(parsedSize.AsDec()) < 0
+
+		if err := reconcilePVCQuantity(ctx, c, &storageConfiguration, pvc); err != nil {
+			return expanded, err
+		}
+		if willExpand {
+			expanded = append(expanded, pvc.Name)
+		}
+	}
+
+	return expanded, nil
+}
