@@ -51,10 +51,35 @@ var errRolloutDelayed = errors.New("pod rollout delayed")
 
 type rolloutReason = string
 
+// rolloutRequiredInstances rolls out the instances needing it and, when the
+// restart policy is `controlled`, reports in the PendingRestart condition
+// the restarts waiting for the user authorization
 func (r *ClusterReconciler) rolloutRequiredInstances(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
 	podList *postgres.PostgresqlStatusList,
+) (bool, error) {
+	pending := newPendingRestarts()
+
+	done, err := r.rolloutInstances(ctx, cluster, podList, pending)
+	if done || err != nil {
+		// A rollout has been started, the condition is left as it is:
+		// the rollout itself will change what is pending
+		return done, err
+	}
+
+	return false, r.reconcilePendingRestartCondition(ctx, cluster, podList, pending)
+}
+
+// rolloutInstances rolls out the first instance needing it, replicas first and
+// the primary last, unless the restart policy holds it back: in that case the
+// instance is recorded in the passed pending restarts and the next one is
+// considered. It returns true when a rollout has been started.
+func (r *ClusterReconciler) rolloutInstances(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+	podList *postgres.PostgresqlStatusList,
+	pending *pendingRestarts,
 ) (bool, error) {
 	// The following code works under the assumption that podList.Items list is ordered
 	// by lag (primary first)
@@ -86,6 +111,10 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 			return false, err
 		}
 		if resized {
+			continue
+		}
+
+		if pending.holdUntilAuthorized(cluster, postgresqlStatus.Pod, podRollout) {
 			continue
 		}
 
@@ -132,13 +161,19 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 	// if the primary instance is marked for restart due to hot standby sensitive parameter decrease,
 	// it should be restarted by the instance manager itself
 	if primaryPostgresqlStatus.PendingRestartForDecrease {
-		return false, nil
+		return r.handlePrimaryRestartForDecrease(ctx, cluster, *primaryPostgresqlStatus.Pod, pending)
 	}
 
 	// Nothing restarts, so a resized primary needs no switchover.
 	resized, err := r.resizeInstanceInPlace(ctx, cluster, primaryPostgresqlStatus.Pod, podRollout.resizedPod)
 	if resized || err != nil {
 		return false, err
+	}
+
+	// If the restart policy is controlled, the primary waits for the user
+	// authorization and no rollout slot is consumed.
+	if pending.holdUntilAuthorized(cluster, primaryPostgresqlStatus.Pod, podRollout) {
+		return false, nil
 	}
 
 	// If the primary update strategy is supervised, we should not consume a rollout slot.
@@ -206,13 +241,7 @@ func (r *ClusterReconciler) updatePrimaryPod(
 	if cluster.GetPrimaryUpdateMethod() == apiv1.PrimaryUpdateMethodRestart {
 		if inPlacePossible {
 			// In-place restart is possible
-			if err := r.updateRestartAnnotation(ctx, cluster, primaryPod); err != nil {
-				return false, err
-			}
-			contextLogger.Info("Restarting primary instance in-place",
-				"reason", reason)
-			err := r.RegisterPhase(ctx, cluster, apiv1.PhaseInplacePrimaryRestart, reason)
-			return err == nil, err
+			return r.restartPrimaryInPlace(ctx, cluster, primaryPod, reason)
 		}
 		// The pod needs to be deleted and recreated for the change to be applied
 		contextLogger.Info("Restarting primary instance without a switchover first",
@@ -289,6 +318,49 @@ func (r *ClusterReconciler) updatePrimaryPod(
 	}
 
 	return true, r.upgradePod(ctx, cluster, &primaryPod, reason)
+}
+
+// handlePrimaryRestartForDecrease handles a primary that needs a restart
+// after a decrease of the hot standby sensitive parameters.
+//
+// The instance manager restarts it by itself, unless the restart policy is
+// controlled: in that case it is up to us, once the user authorizes it.
+func (r *ClusterReconciler) handlePrimaryRestartForDecrease(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+	primaryPod corev1.Pod,
+	pending *pendingRestarts,
+) (bool, error) {
+	if !cluster.IsRestartControlled() {
+		return false, nil
+	}
+
+	pending.addDecreaseOfSensitiveParameters()
+	if !cluster.IsRestartAuthorized() {
+		return false, nil
+	}
+
+	return r.restartPrimaryInPlace(ctx, cluster, primaryPod, "decrease of hot standby sensitive parameters")
+}
+
+// restartPrimaryInPlace asks the instance manager of the primary to restart
+// PostgreSQL in-place
+func (r *ClusterReconciler) restartPrimaryInPlace(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+	primaryPod corev1.Pod,
+	reason rolloutReason,
+) (bool, error) {
+	if err := r.updateRestartAnnotation(ctx, cluster, primaryPod); err != nil {
+		return false, err
+	}
+	log.FromContext(ctx).Info(
+		"Restarting primary instance in-place",
+		"primaryPod", primaryPod.Name,
+		"reason", reason,
+	)
+	err := r.RegisterPhase(ctx, cluster, apiv1.PhaseInplacePrimaryRestart, reason)
+	return err == nil, err
 }
 
 func (r *ClusterReconciler) updateRestartAnnotation(
@@ -664,17 +736,21 @@ func checkClusterHasDifferentRestartAnnotation(
 	cluster *apiv1.Cluster,
 ) (rollout, error) {
 	// If the pod restart value doesn't match with the one contained in the cluster, restart the pod.
-	if clusterRestart, ok := cluster.Annotations[utils.ClusterRestartAnnotationName]; ok {
-		podRestart := pod.Annotations[utils.ClusterRestartAnnotationName]
-		if clusterRestart != podRestart {
-			return rollout{
-				required: true,
-				reason:   "cluster has been explicitly restarted via annotation",
-			}, nil
-		}
+	if isRestartRequestedByUser(pod, cluster) {
+		return rollout{
+			required: true,
+			reason:   "cluster has been explicitly restarted via annotation",
+		}, nil
 	}
 
 	return rollout{}, nil
+}
+
+// isRestartRequestedByUser returns true when the user asked to restart the
+// cluster, via the restart annotation, and the pod has not been restarted yet
+func isRestartRequestedByUser(pod *corev1.Pod, cluster *apiv1.Cluster) bool {
+	clusterRestart, ok := cluster.Annotations[utils.ClusterRestartAnnotationName]
+	return ok && clusterRestart != pod.Annotations[utils.ClusterRestartAnnotationName]
 }
 
 // checkPodEnvironmentIsOutdated checks if the environment variables in the pod have changed.

@@ -108,6 +108,73 @@ var _ = Describe("PostgreSQL services name", func() {
 	})
 })
 
+var _ = Describe("Restart policy", func() {
+	pendingSince := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+
+	newCluster := func(
+		policy RestartPolicy,
+		conditionStatus metav1.ConditionStatus,
+		annotations map[string]string,
+	) *Cluster {
+		cluster := &Cluster{
+			ObjectMeta: metav1.ObjectMeta{Annotations: annotations},
+			Spec:       ClusterSpec{RestartPolicy: policy},
+		}
+		if conditionStatus != "" {
+			cluster.Status.Conditions = []metav1.Condition{{
+				Type:               string(ConditionPendingRestart),
+				Status:             conditionStatus,
+				LastTransitionTime: metav1.NewTime(pendingSince),
+			}}
+		}
+		return cluster
+	}
+
+	authorizedAt := func(t time.Time) map[string]string {
+		return map[string]string{utils.RestartAuthorizedAtAnnotationName: t.Format(time.RFC3339)}
+	}
+
+	It("is automatic by default", func() {
+		Expect((&Cluster{}).IsRestartControlled()).To(BeFalse())
+		Expect((&Cluster{}).IsRestartAuthorized()).To(BeTrue())
+	})
+
+	It("authorizes every restart when the policy is auto", func() {
+		cluster := newCluster(RestartPolicyAuto, metav1.ConditionTrue, nil)
+		Expect(cluster.IsRestartControlled()).To(BeFalse())
+		Expect(cluster.IsRestartAuthorized()).To(BeTrue())
+	})
+
+	DescribeTable("when the policy is controlled",
+		func(conditionStatus metav1.ConditionStatus, annotations map[string]string, expected bool) {
+			cluster := newCluster(RestartPolicyControlled, conditionStatus, annotations)
+			Expect(cluster.IsRestartControlled()).To(BeTrue())
+			Expect(cluster.IsRestartAuthorized()).To(Equal(expected))
+		},
+		Entry("is not authorized without the condition",
+			metav1.ConditionStatus(""), authorizedAt(pendingSince), false),
+		Entry("is not authorized when nothing is pending",
+			metav1.ConditionFalse, authorizedAt(pendingSince), false),
+		Entry("is not authorized without the annotation",
+			metav1.ConditionTrue, nil, false),
+		Entry("is not authorized with a malformed annotation",
+			metav1.ConditionTrue,
+			map[string]string{utils.RestartAuthorizedAtAnnotationName: "tomorrow"}, false),
+		Entry("is not authorized when the authorization is older than the pending restart",
+			metav1.ConditionTrue, authorizedAt(pendingSince.Add(-time.Second)), false),
+		Entry("is authorized when the times are the same",
+			metav1.ConditionTrue, authorizedAt(pendingSince), true),
+		Entry("is authorized when the authorization is newer than the pending restart",
+			metav1.ConditionTrue, authorizedAt(pendingSince.Add(time.Hour)), true),
+		Entry("takes the time zone into account",
+			metav1.ConditionTrue,
+			map[string]string{
+				utils.RestartAuthorizedAtAnnotationName: pendingSince.
+					In(time.FixedZone("CET", 3600)).Format(time.RFC3339),
+			}, true),
+	)
+})
+
 var _ = Describe("Primary update strategy", func() {
 	It("defaults to switchover", func() {
 		emptyCluster := Cluster{}

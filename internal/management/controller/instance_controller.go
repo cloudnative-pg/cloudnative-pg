@@ -1212,6 +1212,14 @@ func (r *InstanceReconciler) processConfigReloadAndManageRestart(ctx context.Con
 	isActingPrimary := status.IsPrimary || isDesignatedPrimary
 
 	if isActingPrimary && status.PendingRestartForDecrease {
+		if cluster.IsRestartControlled() {
+			// The operator reports the pending restart and restarts the primary
+			// in-place when the user authorizes it: this runs only after a
+			// configuration reload, so waiting here would never resume.
+			contextLogger.Info("The primary instance needs a restart, which the user has to authorize",
+				"cluster", cluster.Name, "primaryPod", status.Pod.Name)
+			return nil
+		}
 		if cluster.GetPrimaryUpdateStrategy() == apiv1.PrimaryUpdateStrategyUnsupervised {
 			return r.triggerRestartForDecrease(ctx, cluster)
 		}
