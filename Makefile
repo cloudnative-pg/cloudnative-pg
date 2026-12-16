@@ -71,7 +71,7 @@ OPM_VERSION ?= v1.74.0
 # renovate: datasource=github-tags depName=redhat-openshift-ecosystem/openshift-preflight
 PREFLIGHT_VERSION ?= 1.23.0
 # renovate: datasource=docker depName=cuelang/cue versioning=docker
-CUE_VERSION ?= 0.18.0@sha256:6e394433bfcfb87848ab824f294264b667535c3de53051715637d328d01eddc7
+CUE_VERSION ?= 0.18.1@sha256:c4fcfeeac532d63f4c6621a6e0708cf1ab9e8eb0ceda62f49fc9666ac8bf800a
 # renovate: datasource=go depName=github.com/gemaraproj/gemara
 GEMARA_VERSION ?= v1.6.0
 ARCH ?= amd64
