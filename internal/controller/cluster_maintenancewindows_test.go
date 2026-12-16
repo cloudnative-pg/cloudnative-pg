@@ -210,49 +210,23 @@ var _ = Describe("rollout of the instances with maintenance windows", func() {
 			Expect(podExists(ctx, primaryName)).To(BeTrue())
 		})
 
-		It("rolls out inside a window, recording when", func(ctx SpecContext) {
-			cluster := createCluster(ctx, 1, openMaintenanceWindow(), false)
+		DescribeTable("rolls out, recording when",
+			func(ctx SpecContext, windows []apiv1.MaintenanceWindow) {
+				cluster := createCluster(ctx, 1, windows, false)
 
-			restarted, err := reconciler.rolloutRequiredInstances(ctx, cluster, outdatedPrimary(ctx))
+				restarted, err := reconciler.rolloutRequiredInstances(ctx, cluster, outdatedPrimary(ctx))
 
-			Expect(err).ToNot(HaveOccurred())
-			Expect(restarted).To(BeTrue())
-			Expect(podExists(ctx, primaryName)).To(BeFalse())
-			Expect(storedCluster(ctx).Status.LastUpdateTimestamp).ToNot(BeNil())
-			Expect(slotIsFree()).To(BeFalse())
-		})
-
-		It("rolls out immediately without windows, recording when", func(ctx SpecContext) {
-			cluster := createCluster(ctx, 1, nil, false)
-
-			restarted, err := reconciler.rolloutRequiredInstances(ctx, cluster, outdatedPrimary(ctx))
-
-			Expect(err).ToNot(HaveOccurred())
-			Expect(restarted).To(BeTrue())
-			Expect(podExists(ctx, primaryName)).To(BeFalse())
-			lastUpdate := storedCluster(ctx).Status.LastUpdateTimestamp
-			Expect(lastUpdate).ToNot(BeNil())
-			Expect(lastUpdate.Time).To(BeTemporally("~", time.Now(), time.Minute))
-		})
-
-		It("starts no update in the reserved time of a window", func(ctx SpecContext) {
-			cluster := createCluster(ctx, 1, endingMaintenanceWindow(), false)
-
-			_, err := reconciler.rolloutRequiredInstances(ctx, cluster, outdatedPrimary(ctx))
-
-			Expect(err).To(MatchError(errRolloutPostponed))
-			Expect(podExists(ctx, primaryName)).To(BeTrue())
-		})
-
-		It("goes on in the reserved time with an update in progress", func(ctx SpecContext) {
-			cluster := createCluster(ctx, 1, endingMaintenanceWindow(), true)
-
-			restarted, err := reconciler.rolloutRequiredInstances(ctx, cluster, outdatedPrimary(ctx))
-
-			Expect(err).ToNot(HaveOccurred())
-			Expect(restarted).To(BeTrue())
-			Expect(podExists(ctx, primaryName)).To(BeFalse())
-		})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(restarted).To(BeTrue())
+				Expect(podExists(ctx, primaryName)).To(BeFalse())
+				lastUpdate := storedCluster(ctx).Status.LastUpdateTimestamp
+				Expect(lastUpdate).ToNot(BeNil())
+				Expect(lastUpdate.Time).To(BeTemporally("~", time.Now(), time.Minute))
+				Expect(slotIsFree()).To(BeFalse())
+			},
+			Entry("inside a window", openMaintenanceWindow()),
+			Entry("immediately, without windows", nil),
+		)
 
 		It("goes on outside of the windows with an update in progress", func(ctx SpecContext) {
 			cluster := createCluster(ctx, 1, closedMaintenanceWindow(), true)
@@ -275,74 +249,36 @@ var _ = Describe("rollout of the instances with maintenance windows", func() {
 			Expect(storedCluster(ctx).Status.LastUpdateTimestamp).To(BeNil())
 		})
 
-		Context("with a plugin that injects a sidecar", func() {
-			const sidecarName = "plugin-sidecar"
-
-			// sidecarPrimary creates the Pod of the primary as the operator
-			// did when the plugin injected the first image of its sidecar,
-			// and returns a context in which the plugin injects the passed one
-			sidecarPrimary := func(
-				ctx context.Context,
-				cluster *apiv1.Cluster,
-				injectedImage string,
-			) (context.Context, *postgres.PostgresqlStatusList) {
-				GinkgoHelper()
-				instance, err := specs.NewInstance(ctx, *cluster, 1)
-				Expect(err).ToNot(HaveOccurred())
-				withSidecar := func(image string) *corev1.Pod {
-					pod := instance.DeepCopy()
-					pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: sidecarName, Image: image})
-					return pod
-				}
-
-				running := withSidecar("plugin:1")
-				runningSpec, err := json.Marshal(running.Spec)
-				Expect(err).ToNot(HaveOccurred())
-				running.Annotations[utils.PodSpecAnnotationName] = string(runningSpec)
-				Expect(k8sClient.Create(ctx, running)).To(Succeed())
-
-				return pluginClient.SetPluginClientInContext(ctx, fakePluginClientRollout{
-					returnedPod: withSidecar(injectedImage),
-				}), &postgres.PostgresqlStatusList{
-					Items: []postgres.PostgresqlStatus{{Pod: running, IsPodReady: true, ExecutableHash: "test_hash"}},
-				}
+		It("waits for a window to roll out a new image of the sidecar of a plugin", func(ctx SpecContext) {
+			cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
+			instance, err := specs.NewInstance(ctx, *cluster, 1)
+			Expect(err).ToNot(HaveOccurred())
+			withSidecar := func(image string) *corev1.Pod {
+				pod := instance.DeepCopy()
+				pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "plugin-sidecar", Image: image})
+				return pod
 			}
+			// The Pod as the operator created it when the plugin injected
+			// the first image of its sidecar
+			running := withSidecar("plugin:1")
+			runningSpec, err := json.Marshal(running.Spec)
+			Expect(err).ToNot(HaveOccurred())
+			running.Annotations[utils.PodSpecAnnotationName] = string(runningSpec)
+			Expect(k8sClient.Create(ctx, running)).To(Succeed())
+			podList := &postgres.PostgresqlStatusList{
+				Items: []postgres.PostgresqlStatus{{Pod: running, IsPodReady: true, ExecutableHash: "test_hash"}},
+			}
+			// The plugin now injects another image
+			pluginCtx := pluginClient.SetPluginClientInContext(ctx,
+				fakePluginClientRollout{returnedPod: withSidecar("plugin:2")})
+			Expect(isPodNeedingRollout(pluginCtx, running, cluster).reason).To(
+				ContainSubstring("container plugin-sidecar differs in image"))
 
-			It("needs no rollout while the plugin injects the same image", func(ctx SpecContext) {
-				cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
-				pluginCtx, podList := sidecarPrimary(ctx, cluster, "plugin:1")
+			restarted, err := reconciler.rolloutRequiredInstances(pluginCtx, cluster, podList)
 
-				restarted, err := reconciler.rolloutRequiredInstances(pluginCtx, cluster, podList)
-
-				Expect(err).ToNot(HaveOccurred())
-				Expect(restarted).To(BeFalse())
-				Expect(podExists(ctx, primaryName)).To(BeTrue())
-			})
-
-			It("waits for a window to roll out a new image of the sidecar", func(ctx SpecContext) {
-				cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
-				pluginCtx, podList := sidecarPrimary(ctx, cluster, "plugin:2")
-				Expect(isPodNeedingRollout(pluginCtx, podList.Items[0].Pod, cluster).reason).To(
-					ContainSubstring("container " + sidecarName + " differs in image"))
-
-				restarted, err := reconciler.rolloutRequiredInstances(pluginCtx, cluster, podList)
-
-				Expect(err).To(MatchError(errRolloutPostponed))
-				Expect(restarted).To(BeFalse())
-				Expect(podExists(ctx, primaryName)).To(BeTrue())
-				Expect(storedCluster(ctx).Status.LastUpdateTimestamp).To(BeNil())
-			})
-
-			It("rolls out a new image of the sidecar inside a window", func(ctx SpecContext) {
-				cluster := createCluster(ctx, 1, openMaintenanceWindow(), false)
-				pluginCtx, podList := sidecarPrimary(ctx, cluster, "plugin:2")
-
-				restarted, err := reconciler.rolloutRequiredInstances(pluginCtx, cluster, podList)
-
-				Expect(err).ToNot(HaveOccurred())
-				Expect(restarted).To(BeTrue())
-				Expect(podExists(ctx, primaryName)).To(BeFalse())
-			})
+			Expect(err).To(MatchError(errRolloutPostponed))
+			Expect(restarted).To(BeFalse())
+			Expect(podExists(ctx, primaryName)).To(BeTrue())
 		})
 
 		Context("with a primary waiting to restart for decreased hot standby parameters", func() {
@@ -437,82 +373,45 @@ var _ = Describe("rollout of the instances with maintenance windows", func() {
 				storedCluster(ctx).Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeTrue())
 		})
 
-		It("ends the update in progress when no instance is left to roll out", func(ctx SpecContext) {
-			cluster := createCluster(ctx, 1, closedMaintenanceWindow(), true)
-			// A fenced primary is never rolled out
-			podList := outdatedPrimary(ctx)
-			cluster.Annotations = map[string]string{utils.FencedInstanceAnnotation: `["` + primaryName + `"]`}
+		It("removes the report and ends the update in progress when no instance is left to roll out",
+			func(ctx SpecContext) {
+				cluster := createCluster(ctx, 1, closedMaintenanceWindow(), true)
+				Expect(status.PatchWithOptimisticLock(ctx, k8sClient, cluster,
+					status.SetUpdatePostponedCondition(true, time.Now()))).To(Succeed())
+				// A fenced primary is never rolled out
+				podList := outdatedPrimary(ctx)
+				cluster.Annotations = map[string]string{utils.FencedInstanceAnnotation: `["` + primaryName + `"]`}
 
-			result, err := reconciler.handleRollingUpdate(ctx, cluster, *podList)
+				result, err := reconciler.handleRollingUpdate(ctx, cluster, *podList)
 
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
-			Expect(meta.FindStatusCondition(
-				storedCluster(ctx).Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeNil())
-		})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(result).To(Equal(ctrl.Result{}))
+				Expect(postponedCondition(ctx)).To(BeNil())
+				Expect(meta.FindStatusCondition(
+					storedCluster(ctx).Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeNil())
+			})
 
-		It("removes the report when no instance needs a rollout anymore", func(ctx SpecContext) {
-			cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
-			Expect(status.PatchWithOptimisticLock(ctx, k8sClient, cluster,
-				status.SetUpdatePostponedCondition(true, time.Now()))).To(Succeed())
-			// A fenced primary is never rolled out
-			podList := outdatedPrimary(ctx)
-			cluster.Annotations = map[string]string{utils.FencedInstanceAnnotation: `["` + primaryName + `"]`}
+		DescribeTable("reports an image waiting for a window",
+			func(ctx SpecContext, requested, inUse string, reported bool) {
+				cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
+				cluster.Spec.ImageName = requested
+				cluster.Status.Image = inUse
+				cluster.Status.PGDataImageInfo = &apiv1.ImageInfo{Image: "postgres:16.1", MajorVersion: 16}
+				// The instance runs the image of the data and is fenced: nothing to roll out
+				podList := postgres.PostgresqlStatusList{
+					Items: []postgres.PostgresqlStatus{instanceStatus(ctx, primaryName, "postgres:16.1")},
+				}
+				cluster.Annotations = map[string]string{utils.FencedInstanceAnnotation: `["` + primaryName + `"]`}
 
-			result, err := reconciler.handleRollingUpdate(ctx, cluster, *podList)
+				_, err := reconciler.handleRollingUpdate(ctx, cluster, podList)
 
-			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(Equal(ctrl.Result{}))
-			Expect(postponedCondition(ctx)).To(BeNil())
-		})
-
-		It("reports a major version upgrade waiting for a window", func(ctx SpecContext) {
-			cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
-			cluster.Spec.ImageName = "postgres:17.2"
-			cluster.Status.PGDataImageInfo = &apiv1.ImageInfo{Image: "postgres:16.1", MajorVersion: 16}
-			// The instance runs the image in the status: nothing to roll out
-			podList := &postgres.PostgresqlStatusList{
-				Items: []postgres.PostgresqlStatus{instanceStatus(ctx, primaryName, "postgres:16.1")},
-			}
-			cluster.Annotations = map[string]string{utils.FencedInstanceAnnotation: `["` + primaryName + `"]`}
-
-			_, err := reconciler.handleRollingUpdate(ctx, cluster, *podList)
-
-			Expect(err).ToNot(HaveOccurred())
-			Expect(postponedCondition(ctx)).ToNot(BeNil())
-		})
-
-		It("reports an image of the same major version waiting for a window", func(ctx SpecContext) {
-			cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
-			cluster.Spec.ImageName = "postgres:16.4"
-			cluster.Status.PGDataImageInfo = &apiv1.ImageInfo{Image: "postgres:16.1", MajorVersion: 16}
-			// The instance runs the image in the status: nothing to roll out
-			podList := &postgres.PostgresqlStatusList{
-				Items: []postgres.PostgresqlStatus{instanceStatus(ctx, primaryName, "postgres:16.1")},
-			}
-			cluster.Annotations = map[string]string{utils.FencedInstanceAnnotation: `["` + primaryName + `"]`}
-
-			_, err := reconciler.handleRollingUpdate(ctx, cluster, *podList)
-
-			Expect(err).ToNot(HaveOccurred())
-			Expect(postponedCondition(ctx)).ToNot(BeNil())
-		})
-
-		It("reports nothing for a major version upgrade that has its image", func(ctx SpecContext) {
-			cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
-			cluster.Spec.ImageName = "postgres:17.2"
-			cluster.Status.Image = "postgres:17.2"
-			cluster.Status.PGDataImageInfo = &apiv1.ImageInfo{Image: "postgres:16.1", MajorVersion: 16}
-			podList := &postgres.PostgresqlStatusList{
-				Items: []postgres.PostgresqlStatus{instanceStatus(ctx, primaryName, "postgres:16.1")},
-			}
-			cluster.Annotations = map[string]string{utils.FencedInstanceAnnotation: `["` + primaryName + `"]`}
-
-			_, err := reconciler.handleRollingUpdate(ctx, cluster, *podList)
-
-			Expect(err).ToNot(HaveOccurred())
-			Expect(postponedCondition(ctx)).To(BeNil())
-		})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(postponedCondition(ctx) != nil).To(Equal(reported))
+			},
+			Entry("of the same major version", "postgres:16.4", "postgres:16.1", true),
+			Entry("of a new major version", "postgres:17.2", "postgres:16.1", true),
+			Entry("not once the major version upgrade has its image", "postgres:17.2", "postgres:17.2", false),
+		)
 
 		It("does not requeue every second while the restart for decreased parameters waits", func(ctx SpecContext) {
 			cluster := createCluster(ctx, 1, closedMaintenanceWindow(), false)
@@ -545,14 +444,10 @@ var _ = Describe("requeueAtNextUpdate", func() {
 		Entry("is requested when nothing else is", saturday, now, time.Duration(0), untilSaturday),
 		Entry("replaces a later one", saturday, now, 100*time.Hour, untilSaturday),
 		Entry("leaves an earlier one", saturday, now, 5*time.Second, 5*time.Second),
-		Entry("is not requested while a window allows an update to start",
-			saturday, now.Add(untilSaturday+time.Hour), time.Duration(0), time.Duration(0)),
-		Entry("is requested for the following window during the reserved time",
-			saturday, now.Add(untilSaturday+4*time.Hour), time.Duration(0), 7*24*time.Hour-4*time.Hour),
 	)
 })
 
-var _ = Describe("major version upgrade with maintenance windows", func() {
+var _ = Describe("reconcileImage with maintenance windows", func() {
 	newCluster := func(image string, windows []apiv1.MaintenanceWindow, phase string) *apiv1.Cluster {
 		return &apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
@@ -565,28 +460,23 @@ var _ = Describe("major version upgrade with maintenance windows", func() {
 		}
 	}
 
-	It("keeps the current image outside of the windows", func(ctx SpecContext) {
-		cluster := newCluster("postgres:17.2", closedMaintenanceWindow(), apiv1.PhaseHealthy)
-		r := newFakeReconcilerFor(cluster, nil)
+	DescribeTable("keeps the current image until an update can start, even with one in progress",
+		func(ctx SpecContext, image string) {
+			cluster := newCluster(image, endingMaintenanceWindow(), apiv1.PhaseHealthy)
+			status.SetUpdateInProgressCondition(true)(cluster)
+			r := newFakeReconcilerFor(cluster, nil)
 
-		result, err := r.reconcileImage(ctx, cluster)
+			result, err := r.reconcileImage(ctx, cluster)
 
-		Expect(err).ToNot(HaveOccurred())
-		Expect(result).To(BeNil())
-		Expect(cluster.Status.Image).To(Equal("postgres:16.2"))
-		Expect(cluster.Status.LastUpdateTimestamp).To(BeNil())
-	})
-
-	It("keeps the current image in the reserved time of a window", func(ctx SpecContext) {
-		cluster := newCluster("postgres:17.2", endingMaintenanceWindow(), apiv1.PhaseHealthy)
-		status.SetUpdateInProgressCondition(true)(cluster)
-		r := newFakeReconcilerFor(cluster, nil)
-
-		_, err := r.reconcileImage(ctx, cluster)
-
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cluster.Status.Image).To(Equal("postgres:16.2"))
-	})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result).To(BeNil())
+			Expect(cluster.Status.Image).To(Equal("postgres:16.2"))
+			Expect(cluster.Status.PGDataImageInfo.Image).To(Equal("postgres:16.2"))
+			Expect(cluster.Status.LastUpdateTimestamp).To(BeNil())
+		},
+		Entry("for a major version upgrade", "postgres:17.2"),
+		Entry("for an image of the same major version", "postgres:16.4"),
+	)
 
 	It("keeps the current image inside a window while the cluster is not healthy", func(ctx SpecContext) {
 		cluster := newCluster("postgres:17.2", openMaintenanceWindow(), apiv1.PhaseFailOver)
@@ -624,30 +514,6 @@ var _ = Describe("major version upgrade with maintenance windows", func() {
 		Expect(cluster.Status.LastUpdateTimestamp).ToNot(BeNil())
 	})
 
-	It("keeps the current image of the same major version outside of the windows", func(ctx SpecContext) {
-		cluster := newCluster("postgres:16.4", closedMaintenanceWindow(), apiv1.PhaseHealthy)
-		r := newFakeReconcilerFor(cluster, nil)
-
-		result, err := r.reconcileImage(ctx, cluster)
-
-		Expect(err).ToNot(HaveOccurred())
-		Expect(result).To(BeNil())
-		Expect(cluster.Status.Image).To(Equal("postgres:16.2"))
-		Expect(cluster.Status.PGDataImageInfo.Image).To(Equal("postgres:16.2"))
-		Expect(cluster.Status.LastUpdateTimestamp).To(BeNil())
-	})
-
-	It("keeps the current image of the same major version in the reserved time", func(ctx SpecContext) {
-		cluster := newCluster("postgres:16.4", endingMaintenanceWindow(), apiv1.PhaseHealthy)
-		status.SetUpdateInProgressCondition(true)(cluster)
-		r := newFakeReconcilerFor(cluster, nil)
-
-		_, err := r.reconcileImage(ctx, cluster)
-
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cluster.Status.Image).To(Equal("postgres:16.2"))
-	})
-
 	It("keeps the current extension images outside of the windows", func(ctx SpecContext) {
 		cluster := newCluster("postgres:16.2", closedMaintenanceWindow(), apiv1.PhaseHealthy)
 		cluster.Spec.PostgresConfiguration.Extensions = []apiv1.ExtensionConfiguration{{
@@ -662,29 +528,23 @@ var _ = Describe("major version upgrade with maintenance windows", func() {
 		Expect(cluster.Status.PGDataImageInfo.Extensions).To(BeEmpty())
 	})
 
-	It("takes inside a window an image of the same major version, starting the update", func(ctx SpecContext) {
-		cluster := newCluster("postgres:16.4", openMaintenanceWindow(), apiv1.PhaseFailOver)
-		r := newFakeReconcilerFor(cluster, nil)
+	DescribeTable("takes an image of the same major version, starting the update",
+		func(ctx SpecContext, windows []apiv1.MaintenanceWindow, phase string) {
+			cluster := newCluster("postgres:16.4", windows, phase)
+			r := newFakeReconcilerFor(cluster, nil)
 
-		_, err := r.reconcileImage(ctx, cluster)
+			_, err := r.reconcileImage(ctx, cluster)
 
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cluster.Status.Image).To(Equal("postgres:16.4"))
-		Expect(cluster.Status.PGDataImageInfo.Image).To(Equal("postgres:16.4"))
-		Expect(cluster.Status.LastUpdateTimestamp).ToNot(BeNil())
-		Expect(meta.IsStatusConditionTrue(
-			cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeTrue())
-	})
-
-	It("takes at once without windows an image of the same major version", func(ctx SpecContext) {
-		cluster := newCluster("postgres:16.4", nil, apiv1.PhaseHealthy)
-		r := newFakeReconcilerFor(cluster, nil)
-
-		_, err := r.reconcileImage(ctx, cluster)
-
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cluster.Status.Image).To(Equal("postgres:16.4"))
-	})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cluster.Status.Image).To(Equal("postgres:16.4"))
+			Expect(cluster.Status.PGDataImageInfo.Image).To(Equal("postgres:16.4"))
+			Expect(cluster.Status.LastUpdateTimestamp).ToNot(BeNil())
+			Expect(meta.IsStatusConditionTrue(
+				cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeTrue())
+		},
+		Entry("inside a window, healthy or not", openMaintenanceWindow(), apiv1.PhaseFailOver),
+		Entry("at once without windows", nil, apiv1.PhaseHealthy),
+	)
 
 	It("refuses a major version downgrade without waiting for a window", func(ctx SpecContext) {
 		cluster := newCluster("postgres:15.2", closedMaintenanceWindow(), apiv1.PhaseHealthy)

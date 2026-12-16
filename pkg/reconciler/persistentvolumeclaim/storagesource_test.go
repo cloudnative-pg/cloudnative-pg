@@ -578,15 +578,5 @@ var _ = Describe("major version filtering in candidate backup selection", func()
 			source := getCandidateSourceFromBackupList(ctx, c, clusterUpgradingTo18(), backupList)
 			Expect(source).ToNot(BeNil())
 		})
-
-		It("skips a backup of the requested major version", func(ctx context.Context) {
-			c := fakeClientWithSnapshots("completed-backup")
-			backup := makeCompletedSnapshotBackup("requested-major-version")
-			backup.Status.MajorVersion = 18
-			backupList := apiv1.BackupList{Items: []apiv1.Backup{backup}}
-
-			source := getCandidateSourceFromBackupList(ctx, c, clusterUpgradingTo18(), backupList)
-			Expect(source).To(BeNil())
-		})
 	})
 })

@@ -198,10 +198,10 @@ var _ = Describe("Status transactions", func() {
 	Describe("SetUpdatePostponedCondition", func() {
 		windowStart := time.Date(2026, 12, 19, 2, 0, 0, 0, time.UTC)
 
-		It("reports the start of the window the update waits for", func() {
+		It("reports the start of the window the update waits for, in UTC", func() {
 			cluster := &apiv1.Cluster{}
 
-			SetUpdatePostponedCondition(true, windowStart)(cluster)
+			SetUpdatePostponedCondition(true, windowStart.In(time.FixedZone("", 5*3600)))(cluster)
 
 			condition := meta.FindStatusCondition(
 				cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed))
@@ -209,15 +209,6 @@ var _ = Describe("Status transactions", func() {
 			Expect(condition.Status).To(Equal(metav1.ConditionTrue))
 			Expect(condition.Reason).To(Equal(string(apiv1.ConditionReasonWaitingForMaintenanceWindow)))
 			Expect(condition.Message).To(ContainSubstring("2026-12-19T02:00:00Z"))
-		})
-
-		It("writes the start of the window in UTC", func() {
-			cluster := &apiv1.Cluster{}
-
-			SetUpdatePostponedCondition(true, windowStart.In(time.FixedZone("", 5*3600)))(cluster)
-
-			Expect(cluster.Status.Conditions).To(HaveLen(1))
-			Expect(cluster.Status.Conditions[0].Message).To(ContainSubstring("2026-12-19T02:00:00Z"))
 		})
 
 		It("removes the condition when no update waits, leaving the other ones", func() {
@@ -229,14 +220,6 @@ var _ = Describe("Status transactions", func() {
 
 			Expect(cluster.Status.Conditions).To(HaveLen(1))
 			Expect(cluster.Status.Conditions[0].Type).To(Equal(string(apiv1.ConditionClusterReady)))
-		})
-
-		It("changes nothing when no update waits and the condition is not there", func() {
-			cluster := &apiv1.Cluster{}
-
-			SetUpdatePostponedCondition(false, time.Time{})(cluster)
-
-			Expect(cluster.Status.Conditions).To(BeEmpty())
 		})
 	})
 

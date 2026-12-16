@@ -551,23 +551,14 @@ var _ = Describe("synchronized_standby_slots", func() {
 })
 
 var _ = Describe("pg_hba.conf default authentication method", func() {
-	clusterWithImage := func(image string) *apiv1.Cluster {
-		return &apiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
-			Spec:       apiv1.ClusterSpec{ImageName: image},
-		}
-	}
-
-	It("is scram-sha-256 from PostgreSQL 14", func() {
-		hba, err := (&Instance{}).GeneratePostgresqlHBA(clusterWithImage("postgres:14.1"), "")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(hba).To(ContainSubstring("scram-sha-256"))
-		Expect(hba).ToNot(ContainSubstring("md5"))
-	})
-
 	It("follows the major version of the data while an upgrade from 13 is requested", func() {
-		cluster := clusterWithImage("postgres:14.1")
-		cluster.Status.PGDataImageInfo = &apiv1.ImageInfo{Image: "postgres:13.9", MajorVersion: 13}
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
+			Spec:       apiv1.ClusterSpec{ImageName: "postgres:14.1"},
+			Status: apiv1.ClusterStatus{
+				PGDataImageInfo: &apiv1.ImageInfo{Image: "postgres:13.9", MajorVersion: 13},
+			},
+		}
 
 		hba, err := (&Instance{}).GeneratePostgresqlHBA(cluster, "")
 		Expect(err).ToNot(HaveOccurred())

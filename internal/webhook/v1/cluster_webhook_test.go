@@ -7806,99 +7806,51 @@ var _ = Describe("maintenance windows validation", func() {
 
 	weekend := apiv1.MaintenanceWindow{DaysOfWeek: []int{0, 6}, StartAt: "02:00", EndAt: "08:00"}
 
-	It("accepts a cluster without maintenance windows, whatever its update strategy", func() {
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
+	wednesdayNight := apiv1.MaintenanceWindow{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00"}
+	reserving := func(hours int32) apiv1.MaintenanceWindow {
+		window := wednesdayNight
+		window.ReservedHours = ptr.To(hours)
+		return window
+	}
+
+	DescribeTable("validateMaintenanceWindows",
+		func(spec apiv1.ClusterSpec, invalidField string) {
+			errs := v.validateMaintenanceWindows(&apiv1.Cluster{Spec: spec})
+			if invalidField == "" {
+				Expect(errs).To(BeEmpty())
+				return
+			}
+			Expect(errs).To(HaveLen(1))
+			Expect(errs[0].Field).To(Equal(invalidField))
+		},
+		Entry("accepts a cluster without windows, whatever its update strategy",
+			apiv1.ClusterSpec{
 				PrimaryUpdateStrategy: apiv1.PrimaryUpdateStrategySupervised,
 				PrimaryUpdateMethod:   apiv1.PrimaryUpdateMethodSwitchover,
-			},
-		}
-		Expect(v.validateMaintenanceWindows(cluster)).To(BeEmpty())
-	})
-
-	It("accepts windows on a cluster using the default update strategy and method", func() {
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
-				MaintenanceWindows: []apiv1.MaintenanceWindow{
-					weekend,
-					{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00"},
-				},
-			},
-		}
-		Expect(v.validateMaintenanceWindows(cluster)).To(BeEmpty())
-	})
-
-	It("rejects windows with the supervised strategy", func() {
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
+			}, ""),
+		Entry("accepts windows of the minimum length with the default update strategy and method",
+			apiv1.ClusterSpec{MaintenanceWindows: []apiv1.MaintenanceWindow{weekend, wednesdayNight}}, ""),
+		Entry("rejects windows with the supervised strategy",
+			apiv1.ClusterSpec{
 				PrimaryUpdateStrategy: apiv1.PrimaryUpdateStrategySupervised,
 				MaintenanceWindows:    []apiv1.MaintenanceWindow{weekend},
-			},
-		}
-		errs := v.validateMaintenanceWindows(cluster)
-		Expect(errs).To(HaveLen(1))
-		Expect(errs[0].Field).To(Equal("spec.maintenanceWindows"))
-	})
-
-	It("rejects windows with the switchover method", func() {
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
+			}, "spec.maintenanceWindows"),
+		Entry("rejects windows with the switchover method",
+			apiv1.ClusterSpec{
 				PrimaryUpdateMethod: apiv1.PrimaryUpdateMethodSwitchover,
 				MaintenanceWindows:  []apiv1.MaintenanceWindow{weekend},
-			},
-		}
-		Expect(v.validateMaintenanceWindows(cluster)).To(HaveLen(1))
-	})
-
-	It("rejects a window shorter than the minimum, pointing at it", func() {
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
-				MaintenanceWindows: []apiv1.MaintenanceWindow{
-					weekend,
-					{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "03:59"},
-				},
-			},
-		}
-		errs := v.validateMaintenanceWindows(cluster)
-		Expect(errs).To(HaveLen(1))
-		Expect(errs[0].Field).To(Equal("spec.maintenanceWindows[1]"))
-	})
-
-	It("accepts a window of exactly the minimum length", func() {
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
-				MaintenanceWindows: []apiv1.MaintenanceWindow{
-					{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00"},
-				},
-			},
-		}
-		Expect(v.validateMaintenanceWindows(cluster)).To(BeEmpty())
-	})
-
-	It("rejects reserved hours that leave no time to start an update", func() {
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
-				MaintenanceWindows: []apiv1.MaintenanceWindow{
-					{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00", ReservedHours: ptr.To(int32(6))},
-				},
-			},
-		}
-		errs := v.validateMaintenanceWindows(cluster)
-		Expect(errs).To(HaveLen(1))
-		Expect(errs[0].Field).To(Equal("spec.maintenanceWindows[0].reservedHours"))
-	})
-
-	It("accepts reserved hours shorter than the window, and none at all", func() {
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
-				MaintenanceWindows: []apiv1.MaintenanceWindow{
-					{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00", ReservedHours: ptr.To(int32(5))},
-					{DaysOfWeek: []int{4}, StartAt: "22:00", EndAt: "04:00", ReservedHours: ptr.To(int32(0))},
-				},
-			},
-		}
-		Expect(v.validateMaintenanceWindows(cluster)).To(BeEmpty())
-	})
+			}, "spec.maintenanceWindows"),
+		Entry("rejects a window shorter than the minimum, pointing at it",
+			apiv1.ClusterSpec{MaintenanceWindows: []apiv1.MaintenanceWindow{
+				weekend,
+				{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "03:59"},
+			}}, "spec.maintenanceWindows[1]"),
+		Entry("rejects reserved hours that leave no time to start an update",
+			apiv1.ClusterSpec{MaintenanceWindows: []apiv1.MaintenanceWindow{reserving(6)}},
+			"spec.maintenanceWindows[0].reservedHours"),
+		Entry("accepts reserved hours shorter than the window, and none at all",
+			apiv1.ClusterSpec{MaintenanceWindows: []apiv1.MaintenanceWindow{reserving(5), reserving(0)}}, ""),
+	)
 
 	It("is part of the validation of a cluster", func() {
 		cluster := &apiv1.Cluster{
