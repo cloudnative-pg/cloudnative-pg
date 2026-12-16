@@ -38,6 +38,22 @@ const (
 	DatabaseReclaimRetain DatabaseReclaimPolicy = "retain"
 )
 
+// DatabaseCreationStrategy is the strategy PostgreSQL uses to copy the
+// template when creating a database, mapped to the `STRATEGY` parameter of
+// `CREATE DATABASE`.
+// +enum
+type DatabaseCreationStrategy string
+
+const (
+	// DatabaseCreationStrategyWalLog copies the template block by block,
+	// writing each block to the write-ahead log. This is the PostgreSQL default.
+	DatabaseCreationStrategyWalLog DatabaseCreationStrategy = "wal_log"
+
+	// DatabaseCreationStrategyFileCopy copies the template at the file level,
+	// as configured by the `file_copy_method` PostgreSQL setting.
+	DatabaseCreationStrategyFileCopy DatabaseCreationStrategy = "file_copy"
+)
+
 // UsageSpecType describes whether a privilege is granted to or revoked from a
 // role in the `Database` object.
 // +enum
@@ -87,6 +103,14 @@ type DatabaseSpec struct {
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="template is immutable"
 	Template string `json:"template,omitempty"`
+
+	// Maps to the `STRATEGY` parameter of `CREATE DATABASE`. This setting
+	// cannot be changed. How the template is copied: `wal_log` (the
+	// PostgreSQL default) or `file_copy`. Available from PostgreSQL 15.
+	// +kubebuilder:validation:Enum=wal_log;file_copy
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="strategy is immutable"
+	// +optional
+	Strategy DatabaseCreationStrategy `json:"strategy,omitempty"`
 
 	// Maps to the `ENCODING` parameter of `CREATE DATABASE`. This setting
 	// cannot be changed. Character set encoding to use in the database.
