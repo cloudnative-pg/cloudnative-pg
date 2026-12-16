@@ -473,19 +473,25 @@ var _ = Describe("reconcileImage with maintenance windows", func() {
 			Expect(cluster.Status.Image).To(Equal("postgres:16.2"))
 			Expect(cluster.Status.PGDataImageInfo.Image).To(Equal("postgres:16.2"))
 			Expect(cluster.Status.LastUpdateTimestamp).To(BeNil())
+			Expect(meta.IsStatusConditionTrue(
+				cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed))).To(BeTrue())
 		},
 		Entry("for a major version upgrade", "postgres:17.2"),
 		Entry("for an image of the same major version", "postgres:16.4"),
 	)
 
-	It("keeps the current image inside a window while the cluster is not healthy", func(ctx SpecContext) {
+	It("keeps the current image inside a window while the cluster is not healthy, "+
+		"without reporting it as waiting for a window", func(ctx SpecContext) {
 		cluster := newCluster("postgres:17.2", openMaintenanceWindow(), apiv1.PhaseFailOver)
+		status.SetUpdatePostponedCondition(true, time.Now())(cluster)
 		r := newFakeReconcilerFor(cluster, nil)
 
 		_, err := r.reconcileImage(ctx, cluster)
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cluster.Status.Image).To(Equal("postgres:16.2"))
+		Expect(meta.FindStatusCondition(
+			cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed))).To(BeNil())
 	})
 
 	It("takes the new image inside a window, recording when and removing the report", func(ctx SpecContext) {

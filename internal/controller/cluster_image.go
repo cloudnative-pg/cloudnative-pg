@@ -81,6 +81,11 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 		return nil, nil
 	}
 
+	// An image waiting for a maintenance window is reported in the status
+	// here, as a hibernated cluster has no rolling update to report it
+	now := time.Now()
+	nextUpdate := cluster.GetNextUpdateTime(now)
+
 	// Case 3: there's a running image. The code checks if the user selected
 	// an image of the same major version or if a change in the major
 	// version has been requested.
@@ -101,9 +106,10 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 			// them, and only while healthy. Until then the image stays the
 			// current one: the instances, and the ones created meanwhile,
 			// keep running it, and the upgrade does not start without it.
-			if now := time.Now(); cluster.GetNextUpdateTime(now).After(now) ||
+			if nextUpdate.After(now) ||
 				(len(cluster.Spec.MaintenanceWindows) > 0 && cluster.Status.Phase != apiv1.PhaseHealthy) {
-				return nil, nil
+				return nil, status.PatchWithOptimisticLock(ctx, r.Client, cluster,
+					status.SetUpdatePostponedCondition(nextUpdate.After(now), nextUpdate))
 			}
 
 			return nil, status.PatchWithOptimisticLock(
@@ -122,8 +128,9 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 	// takes them when an update is allowed to start: until then the
 	// instances, and the ones created meanwhile, keep running the current
 	// ones. Taking them starts the update of the instances.
-	if now := time.Now(); cluster.GetNextUpdateTime(now).After(now) {
-		return nil, nil
+	if nextUpdate.After(now) {
+		return nil, status.PatchWithOptimisticLock(ctx, r.Client, cluster,
+			status.SetUpdatePostponedCondition(true, nextUpdate))
 	}
 
 	return nil, status.PatchWithOptimisticLock(
