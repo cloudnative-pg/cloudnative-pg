@@ -29,6 +29,7 @@ import (
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/cloudnative-pg/machinery/pkg/postgres/version"
 	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
@@ -38,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/hibernation"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils/extensions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils/imagecatalog"
@@ -133,6 +135,10 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 			status.SetUpdatePostponedCondition(true, nextUpdate))
 	}
 
+	// A hibernated cluster has no instance to update: they are created
+	// with the new images when it is back
+	hibernated := meta.IsStatusConditionTrue(cluster.Status.Conditions, hibernation.HibernationConditionType)
+
 	return nil, status.PatchWithOptimisticLock(
 		ctx,
 		r.Client,
@@ -141,7 +147,7 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 		status.SetPGDataImageInfo(&requestedImageInfo),
 		status.SetLastUpdateTimestamp,
 		status.SetUpdatePostponedCondition(false, time.Time{}),
-		status.SetUpdateInProgressCondition(true))
+		status.SetUpdateInProgressCondition(!hibernated))
 }
 
 // isImageUpdateWaiting tells whether the cluster requests an image, or

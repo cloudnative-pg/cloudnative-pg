@@ -39,6 +39,7 @@ import (
 	rolloutManager "github.com/cloudnative-pg/cloudnative-pg/internal/controller/rollout"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/hibernation"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
@@ -554,6 +555,24 @@ var _ = Describe("reconcileImage with maintenance windows", func() {
 		Entry("inside a window, healthy or not", openMaintenanceWindow(), apiv1.PhaseFailOver),
 		Entry("at once without windows", nil, apiv1.PhaseHealthy),
 	)
+
+	It("takes an image of the same major version on a hibernated cluster without starting an update",
+		func(ctx SpecContext) {
+			cluster := newCluster("postgres:16.4", openMaintenanceWindow(), apiv1.PhaseHealthy)
+			meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{
+				Type:   hibernation.HibernationConditionType,
+				Status: metav1.ConditionTrue,
+				Reason: hibernation.HibernationConditionReasonHibernated,
+			})
+			r := newFakeReconcilerFor(cluster, nil)
+
+			_, err := r.reconcileImage(ctx, cluster)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cluster.Status.Image).To(Equal("postgres:16.4"))
+			Expect(meta.FindStatusCondition(
+				cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeNil())
+		})
 
 	It("refuses a major version downgrade without waiting for a window", func(ctx SpecContext) {
 		cluster := newCluster("postgres:15.2", closedMaintenanceWindow(), apiv1.PhaseHealthy)
