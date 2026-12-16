@@ -118,13 +118,40 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 	}
 
 	// Case 4: This is either a minor version upgrade/downgrade or a
-	// change to the extension images.
+	// change to the extension images. A cluster with maintenance windows
+	// takes them when an update is allowed to start: until then the
+	// instances, and the ones created meanwhile, keep running the current
+	// ones. Taking them starts the update of the instances.
+	if now := time.Now(); cluster.GetNextUpdateTime(now).After(now) {
+		return nil, nil
+	}
+
 	return nil, status.PatchWithOptimisticLock(
 		ctx,
 		r.Client,
 		cluster,
 		status.SetImage(requestedImageInfo.Image),
-		status.SetPGDataImageInfo(&requestedImageInfo))
+		status.SetPGDataImageInfo(&requestedImageInfo),
+		status.SetLastUpdateTimestamp,
+		status.SetUpdateInProgressCondition(true))
+}
+
+// isImageUpdateWaiting tells whether the cluster requests an image, or
+// extension images, that reconcileImage has not put in its status yet
+func (r *ClusterReconciler) isImageUpdateWaiting(ctx context.Context, cluster *apiv1.Cluster) bool {
+	current := cluster.Status.PGDataImageInfo
+	requested, err := r.getRequestedImageInfo(ctx, cluster)
+	if err != nil || current == nil {
+		return false
+	}
+
+	// The image of a new major version is in the status from the start of
+	// the upgrade, the information on the data when it completes
+	if requested.MajorVersion > current.MajorVersion {
+		return requested.Image != cluster.Status.Image
+	}
+
+	return requested.Image != current.Image || !extensionsEqual(current.Extensions, requested.Extensions)
 }
 
 func getImageInfoFromCluster(cluster *apiv1.Cluster) (apiv1.ImageInfo, error) {

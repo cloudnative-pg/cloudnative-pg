@@ -643,6 +643,7 @@ UTF
 Uncomment
 Unrealizable
 Untrusted
+UpdateInProgress
 UpdatePostponed
 UpdateStrategy
 UsageSpec
@@ -1522,6 +1523,7 @@ requeue
 requeued
 requeues
 requiredDuringSchedulingIgnoredDuringExecution
+reservedHours
 resizeInUseVolumes
 resizingPVC
 resourceRequirements

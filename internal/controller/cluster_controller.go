@@ -1335,22 +1335,29 @@ func (r *ClusterReconciler) handleRollingUpdate(
 	// If we need to roll out a restart of any instance, this is the right moment
 	done, err := r.rolloutRequiredInstances(ctx, cluster, &instancesStatus)
 
+	// With no instance left to roll out, the update that was in progress
+	// is complete
+	completed := !done && err == nil &&
+		meta.IsStatusConditionTrue(cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))
+
 	// An update waiting for a maintenance window, be it the rollout of an
-	// instance or a major version upgrade, is reported in the status of the
-	// cluster, which stays healthy: the reconciliation goes on
+	// instance or a new image, is reported in the status of the cluster,
+	// which stays healthy: the reconciliation goes on
 	now := time.Now()
 	nextUpdate := cluster.GetNextUpdateTime(now)
 	postponed := errors.Is(err, errRolloutPostponed)
 	if postponed {
 		err = nil
 	}
-	if majorupgrade.IsWaitingForImage(cluster) && nextUpdate.After(now) {
+	if nextUpdate.After(now) && r.isImageUpdateWaiting(ctx, cluster) {
 		postponed = true
 	}
-	if postponed || meta.FindStatusCondition(
+	if postponed || completed || meta.FindStatusCondition(
 		cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed)) != nil {
 		if err := status.PatchWithOptimisticLock(ctx, r.Client, cluster,
 			status.SetUpdatePostponedCondition(postponed, nextUpdate),
+			status.SetUpdateInProgressCondition(!completed && meta.IsStatusConditionTrue(
+				cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))),
 		); err != nil {
 			return ctrl.Result{}, err
 		}

@@ -165,8 +165,9 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 // has been found to need one, starts now. It returns errRolloutPostponed
 // when the maintenance windows of the cluster do not allow it, and
 // errRolloutDelayed when the operator is spacing the rollouts. A rollout
-// that starts is recorded in the status of the cluster, and takes a
-// rollout slot: call this only to act on it.
+// that starts is recorded in the status of the cluster, where it marks the
+// update as in progress, and takes a rollout slot: call this only to act
+// on it.
 func (r *ClusterReconciler) admitRollout(ctx context.Context, cluster *apiv1.Cluster, podName string) error {
 	if !cluster.IsUpdateAllowed(time.Now()) {
 		return errRolloutPostponed
@@ -185,7 +186,10 @@ func (r *ClusterReconciler) admitRollout(ctx context.Context, cluster *apiv1.Clu
 		return errRolloutDelayed
 	}
 
-	return status.PatchWithOptimisticLock(ctx, r.Client, cluster, status.SetLastUpdateTimestamp)
+	return status.PatchWithOptimisticLock(ctx, r.Client, cluster,
+		status.SetLastUpdateTimestamp,
+		status.SetUpdateInProgressCondition(true),
+	)
 }
 
 func (r *ClusterReconciler) switchPrimary(

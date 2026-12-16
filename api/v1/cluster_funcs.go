@@ -893,10 +893,9 @@ const (
 	// maintenance window
 	MaintenanceWindowMinimumLength = 6 * time.Hour
 
-	// MaintenanceWindowReservedTime is the final part of a maintenance
-	// window. A cluster that has not started an update earlier in that
-	// window starts none in it: it is left to complete the ones in progress.
-	MaintenanceWindowReservedTime = 3 * time.Hour
+	// DefaultMaintenanceWindowReservedHours is the default length of the
+	// final part of a maintenance window, in which no update starts
+	DefaultMaintenanceWindowReservedHours = 3
 )
 
 // timeOfDay returns a `HH:MM` time as the time elapsed since midnight.
@@ -915,71 +914,59 @@ func (window MaintenanceWindow) GetLength() time.Duration {
 	return length
 }
 
-// maintenanceWindowsAt returns the start of the earliest maintenance window
-// that is open at the passed moment, and the start of the first one to come.
-// The final part of every window, as long as the passed duration, counts as
-// closed. The first result is the zero time when no window is open.
-func (cluster *Cluster) maintenanceWindowsAt(now time.Time, reserved time.Duration) (openSince, next time.Time) {
+// GetReservedTime returns the length of the final part of the window, in
+// which no update starts
+func (window MaintenanceWindow) GetReservedTime() time.Duration {
+	if window.ReservedHours == nil {
+		return DefaultMaintenanceWindowReservedHours * time.Hour
+	}
+	return time.Duration(*window.ReservedHours) * time.Hour
+}
+
+// GetNextUpdateTime returns the first moment, starting from the passed
+// one, in which an update of the instances is allowed to start. It is the
+// passed moment itself when a maintenance window is open and not yet in
+// its reserved time, or when the cluster has no maintenance windows.
+func (cluster *Cluster) GetNextUpdateTime(now time.Time) time.Time {
+	var next time.Time
 	today := now.UTC()
 	for _, window := range cluster.Spec.MaintenanceWindows {
 		startAt := int(timeOfDay(window.StartAt).Minutes())
-		usable := window.GetLength() - reserved
+		usable := window.GetLength() - window.GetReservedTime()
 
 		// A window started yesterday may still be open. From today, the
-		// first day with a start to come is found within a year and a week.
-		for offset := -1; offset <= 373; offset++ {
+		// first day with a start to come is found within a week.
+		for offset := -1; offset <= 7; offset++ {
 			start := time.Date(today.Year(), today.Month(), today.Day()+offset, 0, startAt, 0, 0, time.UTC)
-			if !slices.Contains(window.DaysOfWeek, int(start.Weekday())) ||
-				(len(window.Months) > 0 && !slices.Contains(window.Months, int(start.Month()))) {
+			if !slices.Contains(window.DaysOfWeek, int(start.Weekday())) {
 				continue
 			}
 			if !now.Before(start.Add(usable)) {
 				continue
 			}
-
-			switch {
-			case now.Before(start):
-				if next.IsZero() || start.Before(next) {
-					next = start
-				}
-			case openSince.IsZero() || start.Before(openSince):
-				openSince = start
+			if !now.Before(start) {
+				return now
+			}
+			if next.IsZero() || start.Before(next) {
+				next = start
 			}
 			break
 		}
 	}
 
-	return openSince, next
-}
-
-// GetNextUpdateTime returns the first moment, starting from the passed
-// one, in which an update of the instances is allowed to start. It is the
-// passed moment itself when a maintenance window allows an update to start
-// in it, or when the cluster has no maintenance windows.
-func (cluster *Cluster) GetNextUpdateTime(now time.Time) time.Time {
-	if len(cluster.Spec.MaintenanceWindows) == 0 {
-		return now
-	}
-
-	openSince, next := cluster.maintenanceWindowsAt(now, MaintenanceWindowReservedTime)
-	if !openSince.IsZero() {
+	if next.IsZero() {
 		return now
 	}
 	return next
 }
 
 // IsUpdateAllowed tells whether the rollout of an instance is allowed at
-// the passed moment. In the first part of a maintenance window it always
-// is. In the final part it is only when the cluster has already started an
-// update in that same window, so that the update can complete.
+// the passed moment: when an update is allowed to start, and at any time
+// for an update the operator has already started, so that it is not left
+// with only a part of the instances updated.
 func (cluster *Cluster) IsUpdateAllowed(now time.Time) bool {
-	if !cluster.GetNextUpdateTime(now).After(now) {
-		return true
-	}
-
-	openSince, _ := cluster.maintenanceWindowsAt(now, 0)
-	lastUpdate := cluster.Status.LastUpdateTimestamp
-	return !openSince.IsZero() && lastUpdate != nil && !lastUpdate.Time.Before(openSince)
+	return !cluster.GetNextUpdateTime(now).After(now) ||
+		meta.IsStatusConditionTrue(cluster.Status.Conditions, string(ConditionUpdateInProgress))
 }
 
 // IsInstanceFenced check if in a given instance should be fenced

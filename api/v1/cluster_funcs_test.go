@@ -2069,6 +2069,8 @@ var _ = Describe("Maintenance windows", func() {
 	// 2026-12-16 is a Wednesday, 2026-12-19 a Saturday, 2026-12-20 a Sunday
 	weekend := MaintenanceWindow{DaysOfWeek: []int{0, 6}, StartAt: "02:00", EndAt: "08:00"}
 	wednesdayNight := MaintenanceWindow{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00"}
+	sunday := MaintenanceWindow{DaysOfWeek: []int{0}, StartAt: "02:00", EndAt: "08:00"}
+	saturday := MaintenanceWindow{DaysOfWeek: []int{6}, StartAt: "03:00", EndAt: "09:30"}
 
 	DescribeTable("GetNextUpdateTime",
 		func(windows []MaintenanceWindow, now string, expected string) {
@@ -2097,74 +2099,69 @@ var _ = Describe("Maintenance windows", func() {
 			[]MaintenanceWindow{weekend, wednesdayNight}, "2026-12-16T23:00:00Z", "2026-12-16T23:00:00Z"),
 		Entry("reads the days and the times in UTC, whatever the zone of the passed moment",
 			[]MaintenanceWindow{weekend}, "2026-12-19T03:30:00+05:00", "2026-12-19T02:00:00Z"),
-		Entry("skips the months that are not listed",
-			[]MaintenanceWindow{{DaysOfWeek: []int{6}, Months: []int{1, 7}, StartAt: "02:00", EndAt: "08:00"}},
-			"2026-12-16T10:00:00Z", "2027-01-02T02:00:00Z"),
-		Entry("goes to the next listed month after the last window of this one",
-			[]MaintenanceWindow{{DaysOfWeek: []int{6}, Months: []int{1, 7}, StartAt: "02:00", EndAt: "08:00"}},
-			"2027-01-30T05:00:00Z", "2027-07-03T02:00:00Z"),
-		Entry("goes to the following year when the only listed month is over",
-			[]MaintenanceWindow{{DaysOfWeek: []int{0}, Months: []int{1}, StartAt: "23:00", EndAt: "05:00"}},
-			"2027-02-01T02:00:00Z", "2028-01-02T23:00:00Z"),
-		Entry("keeps open in the following month a window that started in a listed one",
-			[]MaintenanceWindow{{DaysOfWeek: []int{0}, Months: []int{1}, StartAt: "23:00", EndAt: "05:00"}},
-			"2027-02-01T01:00:00Z", "2027-02-01T01:00:00Z"),
-		Entry("finds the 29th of February",
-			[]MaintenanceWindow{{DaysOfWeek: []int{2}, Months: []int{2}, StartAt: "22:00", EndAt: "04:00"}},
-			"2028-02-23T12:00:00Z", "2028-02-29T22:00:00Z"),
 		Entry("treats equal start and end as a window of one day",
 			[]MaintenanceWindow{{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "02:00"}},
 			"2026-12-19T22:59:00Z", "2026-12-19T22:59:00Z"),
 		Entry("reserves the last hours of a window of one day too",
 			[]MaintenanceWindow{{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "02:00"}},
 			"2026-12-19T23:00:00Z", "2026-12-26T02:00:00Z"),
+		Entry("waits for the start of the window of the day, with one window per day",
+			[]MaintenanceWindow{sunday, saturday}, "2026-12-19T02:30:00Z", "2026-12-19T03:00:00Z"),
+		Entry("is now until three hours before the end of a window of six hours and a half",
+			[]MaintenanceWindow{sunday, saturday}, "2026-12-19T06:29:59Z", "2026-12-19T06:29:59Z"),
+		Entry("is the window of the following day from then on",
+			[]MaintenanceWindow{sunday, saturday}, "2026-12-19T06:30:00Z", "2026-12-20T02:00:00Z"),
+		Entry("is now in the default reserved time of a window that reserves one hour",
+			[]MaintenanceWindow{{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "08:00", ReservedHours: ptr.To(int32(1))}},
+			"2026-12-19T06:59:59Z", "2026-12-19T06:59:59Z"),
+		Entry("is the next window from the requested reserved time on",
+			[]MaintenanceWindow{{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "08:00", ReservedHours: ptr.To(int32(1))}},
+			"2026-12-19T07:00:00Z", "2026-12-26T02:00:00Z"),
+		Entry("is now until the end of a window that reserves no time",
+			[]MaintenanceWindow{{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "08:00", ReservedHours: ptr.To(int32(0))}},
+			"2026-12-19T07:59:59Z", "2026-12-19T07:59:59Z"),
+		Entry("is the next window once a window that reserves no time is over",
+			[]MaintenanceWindow{{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "08:00", ReservedHours: ptr.To(int32(0))}},
+			"2026-12-19T08:00:00Z", "2026-12-26T02:00:00Z"),
 	)
 
 	DescribeTable("IsUpdateAllowed",
-		func(windows []MaintenanceWindow, now string, lastUpdate string, expected bool) {
+		func(windows []MaintenanceWindow, now string, inProgress bool, expected bool) {
 			cluster := &Cluster{Spec: ClusterSpec{MaintenanceWindows: windows}}
-			if lastUpdate != "" {
-				cluster.Status.LastUpdateTimestamp = ptr.To(metav1.NewTime(at(lastUpdate)))
+			if inProgress {
+				cluster.Status.Conditions = []metav1.Condition{{
+					Type:   string(ConditionUpdateInProgress),
+					Status: metav1.ConditionTrue,
+				}}
 			}
 			Expect(cluster.IsUpdateAllowed(at(now))).To(Equal(expected))
 		},
 		Entry("always, without maintenance windows",
-			nil, "2026-12-18T12:00:00Z", "", true),
+			nil, "2026-12-18T12:00:00Z", false, true),
 		Entry("in the first part of a window",
-			[]MaintenanceWindow{weekend}, "2026-12-19T04:00:00Z", "", true),
+			[]MaintenanceWindow{weekend}, "2026-12-19T04:00:00Z", false, true),
 		Entry("not outside of the windows",
-			[]MaintenanceWindow{weekend}, "2026-12-18T12:00:00Z", "", false),
-		Entry("not outside of the windows, even right after an update",
-			[]MaintenanceWindow{weekend}, "2026-12-18T12:00:00Z", "2026-12-18T11:59:00Z", false),
-		Entry("not in the reserved time of a cluster that was never updated",
-			[]MaintenanceWindow{weekend}, "2026-12-19T06:00:00Z", "", false),
-		Entry("not in the reserved time when the last update belongs to an earlier window",
-			[]MaintenanceWindow{weekend}, "2026-12-19T06:00:00Z", "2026-12-12T03:00:00Z", false),
-		Entry("not in the reserved time when the last update came right before the window",
-			[]MaintenanceWindow{weekend}, "2026-12-19T06:00:00Z", "2026-12-19T01:59:59Z", false),
-		Entry("in the reserved time when the update started with the window",
-			[]MaintenanceWindow{weekend}, "2026-12-19T06:00:00Z", "2026-12-19T02:00:00Z", true),
-		Entry("in the reserved time when the update went on in it",
-			[]MaintenanceWindow{weekend}, "2026-12-19T07:59:59Z", "2026-12-19T06:00:00Z", true),
-		Entry("not when the window is over",
-			[]MaintenanceWindow{weekend}, "2026-12-19T08:00:00Z", "2026-12-19T03:00:00Z", false),
-		Entry("in the reserved time of a window that started the day before",
-			[]MaintenanceWindow{wednesdayNight}, "2026-12-17T03:00:00Z", "2026-12-16T23:00:00Z", true),
+			[]MaintenanceWindow{weekend}, "2026-12-18T12:00:00Z", false, false),
+		Entry("not in the reserved time, for an update that has not started",
+			[]MaintenanceWindow{weekend}, "2026-12-19T06:00:00Z", false, false),
+		Entry("in the reserved time, for an update in progress",
+			[]MaintenanceWindow{weekend}, "2026-12-19T06:00:00Z", true, true),
+		Entry("when the window is over, for an update in progress",
+			[]MaintenanceWindow{weekend}, "2026-12-19T08:00:00Z", true, true),
+		Entry("far from any window, for an update in progress",
+			[]MaintenanceWindow{weekend}, "2026-12-16T12:00:00Z", true, true),
 		Entry("in the reserved time of a window when another one allows an update to start",
 			[]MaintenanceWindow{weekend, {DaysOfWeek: []int{6}, StartAt: "05:00", EndAt: "11:00"}},
-			"2026-12-19T06:00:00Z", "", true),
-		Entry("in the reserved time of two windows, for an update started in the one still open",
-			[]MaintenanceWindow{
-				{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "10:00"},
-				{DaysOfWeek: []int{6}, StartAt: "06:00", EndAt: "12:00"},
-			},
-			"2026-12-19T09:30:00Z", "2026-12-19T05:00:00Z", true),
-		Entry("not in the reserved time of a window, for an update started in one that is over",
-			[]MaintenanceWindow{
-				{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "10:00"},
-				{DaysOfWeek: []int{6}, StartAt: "06:00", EndAt: "12:00"},
-			},
-			"2026-12-19T11:00:00Z", "2026-12-19T05:00:00Z", false),
+			"2026-12-19T06:00:00Z", false, true),
+	)
+
+	DescribeTable("GetReservedTime",
+		func(reservedHours *int32, expected time.Duration) {
+			Expect(MaintenanceWindow{ReservedHours: reservedHours}.GetReservedTime()).To(Equal(expected))
+		},
+		Entry("is three hours by default", nil, 3*time.Hour),
+		Entry("is the requested one", ptr.To(int32(1)), time.Hour),
+		Entry("can be empty", ptr.To(int32(0)), time.Duration(0)),
 	)
 
 	DescribeTable("GetLength",

@@ -7875,6 +7875,31 @@ var _ = Describe("maintenance windows validation", func() {
 		Expect(v.validateMaintenanceWindows(cluster)).To(BeEmpty())
 	})
 
+	It("rejects reserved hours that leave no time to start an update", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				MaintenanceWindows: []apiv1.MaintenanceWindow{
+					{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00", ReservedHours: ptr.To(int32(6))},
+				},
+			},
+		}
+		errs := v.validateMaintenanceWindows(cluster)
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Field).To(Equal("spec.maintenanceWindows[0].reservedHours"))
+	})
+
+	It("accepts reserved hours shorter than the window, and none at all", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				MaintenanceWindows: []apiv1.MaintenanceWindow{
+					{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00", ReservedHours: ptr.To(int32(5))},
+					{DaysOfWeek: []int{4}, StartAt: "22:00", EndAt: "04:00", ReservedHours: ptr.To(int32(0))},
+				},
+			},
+		}
+		Expect(v.validateMaintenanceWindows(cluster)).To(BeEmpty())
+	})
+
 	It("is part of the validation of a cluster", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{

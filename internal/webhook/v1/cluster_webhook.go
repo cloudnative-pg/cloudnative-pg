@@ -1784,6 +1784,12 @@ func (v *ClusterCustomValidator) validateMaintenanceWindows(r *apiv1.Cluster) fi
 				window,
 				fmt.Sprintf("a maintenance window lasts at least %s", apiv1.MaintenanceWindowMinimumLength)))
 		}
+		if window.GetReservedTime() >= window.GetLength() {
+			result = append(result, field.Invalid(
+				path.Index(i).Child("reservedHours"),
+				window.ReservedHours,
+				"the reserved hours must be shorter than the maintenance window"))
+		}
 	}
 
 	return result

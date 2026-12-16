@@ -240,6 +240,21 @@ var _ = Describe("Status transactions", func() {
 		})
 	})
 
+	Describe("SetUpdateInProgressCondition", func() {
+		It("marks the update as in progress, and removes the mark", func() {
+			cluster := &apiv1.Cluster{}
+
+			SetUpdateInProgressCondition(true)(cluster)
+
+			Expect(meta.IsStatusConditionTrue(
+				cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeTrue())
+
+			SetUpdateInProgressCondition(false)(cluster)
+
+			Expect(cluster.Status.Conditions).To(BeEmpty())
+		})
+	})
+
 	Describe("SetLastUpdateTimestamp", func() {
 		It("records the current time", func() {
 			cluster := &apiv1.Cluster{}

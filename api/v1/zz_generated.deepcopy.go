@@ -2215,10 +2215,10 @@ func (in *MaintenanceWindow) DeepCopyInto(out *MaintenanceWindow) {
 		*out = make([]int, len(*in))
 		copy(*out, *in)
 	}
-	if in.Months != nil {
-		in, out := &in.Months, &out.Months
-		*out = make([]int, len(*in))
-		copy(*out, *in)
+	if in.ReservedHours != nil {
+		in, out := &in.ReservedHours, &out.ReservedHours
+		*out = new(int32)
+		**out = **in
 	}
 }
 
