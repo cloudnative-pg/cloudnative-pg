@@ -178,6 +178,12 @@ A change that requires a rollout and is requested in the meantime becomes
 part of the update in progress, and does not wait for the next window. A new
 PostgreSQL or extension image waits for it instead.
 
+An update in progress has no time limit. When it cannot complete, for
+example because an instance does not become ready, the cluster keeps
+reporting the `UpdateInProgress` condition, and a change that requires a
+rollout is still applied outside the windows, until no instance is left to
+update.
+
 While an update is waiting, the cluster stays healthy and reports the
 `UpdatePostponed` condition, whose message contains the start of the window
 the update is waiting for. The `kubectl cnpg status` command shows it too:
@@ -202,6 +208,15 @@ the `restart` method.
     [in-place update of the instance manager](installation_upgrade.md#in-place-updates-of-the-instance-manager)
     and the in-place resize of the resources of the Pods do not restart
     PostgreSQL, and do not wait for a window either.
+:::
+
+:::warning
+    After the upgrade of the operator from a version that does not support
+    maintenance windows, an instance keeps running the previous instance
+    manager until it is rolled out, or until its instance manager is updated
+    in place. Until then, a primary restarts by itself as soon as the
+    PostgreSQL parameters that standbys depend on are decreased, without
+    waiting for a window.
 :::
 
 All the clusters sharing a maintenance window start their updates when it
