@@ -1168,6 +1168,10 @@ func (instance *Instance) Demote(ctx context.Context, cluster *apiv1.Cluster) er
 
 	contextLogger.Info("Demoting instance", "pgpdata", instance.PgData)
 	slotName := cluster.GetSlotNameFromInstanceName(instance.GetPodName())
+	if !cluster.HasWALRestoreSource() {
+		_, err := UpdateStreamingReplicaConfiguration(instance.PgData, instance.GetPrimaryConnInfo(), slotName)
+		return err
+	}
 	_, err := UpdateReplicaConfiguration(instance.PgData, instance.GetPrimaryConnInfo(), slotName)
 	return err
 }

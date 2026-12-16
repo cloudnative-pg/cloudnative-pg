@@ -269,6 +269,19 @@ func UpdateReplicaConfiguration(pgData, primaryConnInfo, slotName string) (chang
 	return changed, createStandbySignal(pgData)
 }
 
+// UpdateStreamingReplicaConfiguration is UpdateReplicaConfiguration without a
+// restore_command, for clusters with no WAL archive to restore from. PostgreSQL
+// would otherwise exec `wal-restore` once per segment during recovery only to
+// learn there is nothing to restore, which throttles replay (see #10561).
+func UpdateStreamingReplicaConfiguration(pgData, primaryConnInfo, slotName string) (changed bool, err error) {
+	changed, err = writePostgresOverrideConfFile(pgData, primaryConnInfo, slotName, "")
+	if err != nil {
+		return changed, err
+	}
+
+	return changed, createStandbySignal(pgData)
+}
+
 // configurePostgresOverrideConfFile writes the content of override.conf file, including
 // replication information. The “primary_slot_name` parameter will be generated only when the parameter slotName is not
 // empty.
@@ -298,14 +311,18 @@ func configurePostgresOverrideConfFileForRewind(pgData, primaryConnInfo string) 
 }
 
 // writePostgresOverrideConfFile writes the content of override.conf file, using the
-// given restore_command and replication information.
+// given restore_command and replication information. An empty restoreCommand
+// leaves restore_command unset, so recovery relies on streaming alone.
 // Returns a boolean indicating if any changes were done and any errors encountered
 func writePostgresOverrideConfFile(pgData, primaryConnInfo, slotName, restoreCommand string) (changed bool, err error) {
 	targetFile := path.Join(pgData, constants.PostgresqlOverrideConfigurationFile)
 	options := map[string]string{
-		"restore_command":          restoreCommand,
 		"recovery_target_timeline": "latest",
 		"primary_conninfo":         primaryConnInfo,
+	}
+
+	if len(restoreCommand) > 0 {
+		options["restore_command"] = restoreCommand
 	}
 
 	if len(slotName) > 0 {

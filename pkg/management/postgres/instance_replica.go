@@ -71,6 +71,9 @@ func (instance *Instance) RefreshReplicaConfiguration(
 func (instance *Instance) writeReplicaConfigurationForReplica(cluster *apiv1.Cluster) (changed bool, err error) {
 	slotName := cluster.GetSlotNameFromInstanceName(instance.GetPodName())
 	primaryConnInfo := instance.GetPrimaryConnInfo()
+	if !cluster.HasWALRestoreSource() {
+		return UpdateStreamingReplicaConfiguration(instance.PgData, primaryConnInfo, slotName)
+	}
 	return UpdateReplicaConfiguration(instance.PgData, primaryConnInfo, slotName)
 }
 
