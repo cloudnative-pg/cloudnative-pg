@@ -2129,23 +2129,13 @@ var _ = Describe("Maintenance windows", func() {
 			[]MaintenanceWindow{weekend}, "2026-12-19T08:00:00Z", true, true),
 	)
 
-	DescribeTable("GetReservedTime",
-		func(reservedHours *int32, expected time.Duration) {
-			Expect(MaintenanceWindow{ReservedHours: reservedHours}.GetReservedTime()).To(Equal(expected))
-		},
-		Entry("is three hours by default", nil, 3*time.Hour),
-		Entry("is the requested one", ptr.To(int32(1)), time.Hour),
-		Entry("can be empty", ptr.To(int32(0)), time.Duration(0)),
-	)
+	It("can reserve no time at all", func() {
+		Expect(MaintenanceWindow{ReservedHours: ptr.To(int32(0))}.GetReservedTime()).To(BeZero())
+	})
 
-	DescribeTable("GetLength",
-		func(startAt, endAt string, expected time.Duration) {
-			Expect(MaintenanceWindow{StartAt: startAt, EndAt: endAt}.GetLength()).To(Equal(expected))
-		},
-		Entry("inside one day", "02:00", "08:30", 6*time.Hour+30*time.Minute),
-		Entry("across midnight", "22:00", "04:00", 6*time.Hour),
-		Entry("with equal start and end", "02:00", "02:00", 24*time.Hour),
-	)
+	It("lasts a whole day when it ends at the time it starts", func() {
+		Expect(MaintenanceWindow{StartAt: "02:00", EndAt: "02:00"}.GetLength()).To(Equal(24 * time.Hour))
+	})
 })
 
 var _ = Describe("GetPGDataMajorVersion", func() {

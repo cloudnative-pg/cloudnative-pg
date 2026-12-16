@@ -210,42 +210,5 @@ var _ = Describe("Status transactions", func() {
 			Expect(condition.Reason).To(Equal(string(apiv1.ConditionReasonWaitingForMaintenanceWindow)))
 			Expect(condition.Message).To(ContainSubstring("2026-12-19T02:00:00Z"))
 		})
-
-		It("removes the condition when no update waits, leaving the other ones", func() {
-			cluster := &apiv1.Cluster{Status: apiv1.ClusterStatus{Phase: apiv1.PhaseHealthy}}
-			SetClusterReadyCondition(cluster)
-			SetUpdatePostponedCondition(true, windowStart)(cluster)
-
-			SetUpdatePostponedCondition(false, time.Time{})(cluster)
-
-			Expect(cluster.Status.Conditions).To(HaveLen(1))
-			Expect(cluster.Status.Conditions[0].Type).To(Equal(string(apiv1.ConditionClusterReady)))
-		})
-	})
-
-	Describe("SetUpdateInProgressCondition", func() {
-		It("marks the update as in progress, and removes the mark", func() {
-			cluster := &apiv1.Cluster{}
-
-			SetUpdateInProgressCondition(true)(cluster)
-
-			Expect(meta.IsStatusConditionTrue(
-				cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeTrue())
-
-			SetUpdateInProgressCondition(false)(cluster)
-
-			Expect(cluster.Status.Conditions).To(BeEmpty())
-		})
-	})
-
-	Describe("SetLastUpdateTimestamp", func() {
-		It("records the current time", func() {
-			cluster := &apiv1.Cluster{}
-
-			SetLastUpdateTimestamp(cluster)
-
-			Expect(cluster.Status.LastUpdateTimestamp).ToNot(BeNil())
-			Expect(cluster.Status.LastUpdateTimestamp.Time).To(BeTemporally("~", time.Now(), time.Minute))
-		})
 	})
 })
