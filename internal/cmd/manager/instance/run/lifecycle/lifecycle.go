@@ -25,7 +25,9 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 
@@ -40,6 +42,10 @@ type PostgresLifecycle struct {
 	globalCtx            context.Context
 	globalCancel         context.CancelFunc
 	systemInitialization concurrency.MultipleExecuted
+
+	// postmasterExited is set when the postmaster of the current session
+	// exited, while the session can still run its cleanup
+	postmasterExited atomic.Bool
 }
 
 // NewPostgres creates a new PostgresLifecycle
@@ -162,6 +168,51 @@ func (i *PostgresLifecycle) Start(ctx context.Context) error {
 
 				// We execute the requested operation
 				restartNeeded, err := i.instance.HandleInstanceCommandRequests(ctx, req)
+				if errors.Is(err, postgres.ErrExitAfterLiftingFence) {
+					// The checks found no PID file and a clean shutdown, so the exit
+					// status of the fencing shutdown can still be on its way
+					if postMasterErrChan != nil {
+						select {
+						case exitStatus := <-postMasterErrChan:
+							pgStopHandler(exitStatus)
+						case <-time.After(5 * time.Second):
+						}
+					}
+					switch {
+					case i.instance.LiftRevoked():
+						// The fence was set again meanwhile: keep it, and the lease
+						contextLogger.Info("The fence was set again on a former primary, not exiting")
+						restartNeeded, err = false, nil
+					case postMasterErrChan == nil || i.postmasterExited.Load():
+						// PostgreSQL is stopped, also when a slow cleanup of the session
+						// delays its exit status after the postmaster exited. Exiting
+						// releases the primary lease, and the next instance manager
+						// demotes this former primary.
+						contextLogger.Info("The fence was lifted on a former primary, exiting so that it restarts as a replica")
+						return nil
+					case i.instance.GetPostmasterPID() == 0:
+						// The session did not start a postmaster yet: the fence stays, so
+						// that it does not start one, and the manager exits after it
+						contextLogger.Info("The fence was lifted on a former primary while its start was pending, " +
+							"exiting when the start ends")
+						select {
+						case exitStatus := <-postMasterErrChan:
+							pgStopHandler(exitStatus)
+						case <-ctx.Done():
+						}
+						if i.instance.LiftRevoked() {
+							// The fence was set again during the wait: keep it, and the lease
+							contextLogger.Info("The fence was set again on a former primary, not exiting")
+							break signalLoop
+						}
+						return nil
+					default:
+						// A postmaster session is still active, for example one that was
+						// starting when the fence was set: restart as before, unless
+						// the lift was revoked by a fence set again
+						restartNeeded, err = i.instance.CommitFenceLift(), nil
+					}
+				}
 				if err != nil {
 					contextLogger.Error(err, "while handling instance command request")
 				}

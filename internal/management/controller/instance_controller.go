@@ -121,6 +121,20 @@ func (r *InstanceReconciler) Reconcile(
 		return reconcile.Result{}, fmt.Errorf("could not fetch Cluster: %w", err)
 	}
 
+	// A fence comes first: the steps below can fail, as the loading of the
+	// plugins or the refresh of the secrets. It also revokes earlier lifts.
+	if cluster.IsInstanceFenced(r.instance.GetPodName()) {
+		r.instance.ObserveFence()
+		if r.firstReconcileDone.Load() && !r.instance.IsFenced() {
+			contextLogger.Info("Fencing requested, shutting down the instance")
+			// The shutdown uses the timeouts of this Cluster
+			r.instance.SetCluster(cluster)
+			r.instance.RequestFencingOn(ctx)
+			// The next reconcile applies the rest of this Cluster, as a new target for the lease
+			return reconcile.Result{RequeueAfter: time.Second}, nil
+		}
+	}
+
 	// Load the probe server certificate before the admission guard: the kubelet
 	// TLS probes must keep working even when the cached Cluster fails validation
 	// and the guard short-circuits the rest of the loop. See
@@ -543,18 +557,88 @@ func (r *InstanceReconciler) reconcileFencing(ctx context.Context, cluster *apiv
 	switch {
 	case !isFenced && fencingRequired:
 		// fencing required and not enabled yet, request fencing and stop
-		r.instance.RequestFencingOn()
+		r.instance.RequestFencingOn(ctx)
 		return &reconcile.Result{}
 	case isFenced && !fencingRequired:
 		// fencing enabled and not required anymore, request to disable fencing and continue
+		// The fence can be set again while this reconcile ran: read it once
+		// more, as a lift that the lifecycle takes at once cannot be revoked
+		var current apiv1.Cluster
+		if err := r.uncachedReader().Get(ctx, client.ObjectKeyFromObject(cluster), &current); err != nil ||
+			current.IsInstanceFenced(r.instance.GetPodName()) ||
+			current.Status.TargetPrimary != cluster.Status.TargetPrimary {
+			// The fence stays until a reconcile sees the same Cluster twice. An
+			// earlier lift that the lifecycle may still handle is revoked too.
+			contextLogger.Info("The Cluster changed before the fence was lifted, keeping the fence", "error", err)
+			r.instance.ObserveFence()
+			return &reconcile.Result{RequeueAfter: time.Second}
+		}
 		timeout := time.Second * time.Duration(cluster.GetMaxStartDelay())
-		err := r.instance.RequestAndWaitFencingOff(ctx, timeout)
+		// A fence that is set again during the wait must not wait for it to end
+		waitCtx, cancelWait := context.WithCancel(ctx)
+		defer cancelWait()
+		// The request exists before the first poll, so that a fence seen by it revokes the request
+		lift := r.instance.NewFenceLift()
+		fencedAgain := make(chan *apiv1.Cluster, 1)
+		go func() {
+			fencedAgain <- r.cancelWhenFencedAgain(waitCtx, cancelWait, cluster)
+		}()
+		err := r.instance.RequestAndWaitFencingOff(waitCtx, timeout, lift)
 		if err != nil {
 			contextLogger.Error(err, "while waiting for the instance to be restarted after lifting the fence")
 		}
-		return &reconcile.Result{}
+		// The poller ends before this reconcile: it cannot revoke a later lift
+		cancelWait()
+		seen := <-fencedAgain
+		// The wait was canceled by a fence set again. If the lift was already
+		// done, stop PostgreSQL now, with the timeouts of the Cluster that set
+		// the fence: the next reconcile would first refresh the secrets and the
+		// configuration
+		if seen != nil && ctx.Err() == nil && r.instance.FenceAgainAfterCanceledLift() {
+			contextLogger.Info("The fence was set again after it was lifted, shutting down the instance")
+			r.instance.SetCluster(seen)
+			r.instance.RequestFencingOn(ctx)
+		}
+		// Reconcile again: nothing else may change the Cluster, and a former
+		// primary that started again must still be demoted
+		return &reconcile.Result{RequeueAfter: time.Second}
 	}
 	return nil
+}
+
+// cancelWhenFencedAgain calls cancel once the cluster fences this instance
+// again, so that the wait after lifting the fence ends and the next
+// reconciliation fences the instance at once
+func (r *InstanceReconciler) cancelWhenFencedAgain(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	lifted *apiv1.Cluster,
+) *apiv1.Cluster {
+	key := client.ObjectKeyFromObject(lifted)
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	// The first check runs at once: the fence can have been set again after
+	// the reconcile read the Cluster
+	for {
+		var cluster apiv1.Cluster
+		// A new target primary also revokes the lift: the lifecycle decides
+		// with the Cluster of the lift
+		if err := r.client.Get(ctx, key, &cluster); err == nil &&
+			(cluster.IsInstanceFenced(r.instance.GetPodName()) ||
+				cluster.Status.TargetPrimary != lifted.Status.TargetPrimary) {
+			log.FromContext(ctx).Info("The instance was fenced again, or the target primary changed, " +
+				"while the fence was being lifted")
+			// Revoke before the waiter wakes up: the lifecycle can decide meanwhile
+			r.instance.ObserveFence()
+			cancel()
+			return &cluster
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
 }
 
 func handleErrNextLoop(err error) (reconcile.Result, error) {

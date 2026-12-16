@@ -27,6 +27,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/util/retry"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
@@ -262,6 +263,147 @@ var _ = Describe("Fencing", Label(tests.LabelPlugin), func() {
 		})
 	}
 
+	// setPrimaryStatus writes the current and target primary as the plugin's
+	// promote command does, bypassing its checks
+	setPrimaryStatus := func(currentPrimary, targetPrimary string) {
+		err := retry.OnError(retry.DefaultBackoff, objects.IsRetryableConflictOrTransientError, func() error {
+			cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+			if err != nil {
+				return err
+			}
+			if currentPrimary != "" {
+				cluster.Status.CurrentPrimary = currentPrimary
+			}
+			cluster.Status.TargetPrimary = targetPrimary
+			return env.Client.Status().Update(env.Ctx, cluster)
+		})
+		Expect(err).ToNot(HaveOccurred())
+	}
+
+	expectCurrentPrimary := func(podName string, timeout int) {
+		Eventually(func(g Gomega) {
+			cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(cluster.Status.CurrentPrimary).To(Equal(podName))
+			g.Expect(cluster.Status.TargetPrimary).To(Equal(podName))
+		}, timeout, 2).Should(Succeed())
+	}
+
+	fenceThePrimaryAndRequestASwitchover := func(fencingMethod fencing.Method) (oldPrimary, targetPrimary string) {
+		clusterasserts.AssertClusterIsReady(env, namespace, clusterName, testTimeouts[timeouts.ClusterIsReadyQuick])
+		primaryPod, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
+		Expect(err).ToNot(HaveOccurred())
+		oldPrimary = primaryPod.GetName()
+		podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
+		Expect(err).ToNot(HaveOccurred())
+		for _, pod := range podList.Items {
+			if specs.IsPodStandby(pod) {
+				targetPrimary = pod.GetName()
+				break
+			}
+		}
+		Expect(targetPrimary).ToNot(BeEmpty())
+
+		By("fencing the primary instance", func() {
+			Expect(fencing.On(env.Ctx, env.Client, oldPrimary, namespace, clusterName, fencingMethod)).To(Succeed())
+			checkInstanceStatusReadyOrNot(oldPrimary, namespace, false)
+		})
+		By(fmt.Sprintf("requesting a switchover to %s", targetPrimary), func() {
+			setPrimaryStatus("", targetPrimary)
+		})
+		By("checking the switchover waits while the primary is fenced", func() {
+			Consistently(func(g Gomega) {
+				cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(cluster.Status.CurrentPrimary).To(Equal(oldPrimary))
+			}, 20, 2).Should(Succeed())
+		})
+		return oldPrimary, targetPrimary
+	}
+
+	assertSwitchoverAfterLiftingTheFence := func(fencingMethod fencing.Method) {
+		It("completes a switchover requested while the primary was fenced, once the fence is lifted", func() {
+			oldPrimary, targetPrimary := fenceThePrimaryAndRequestASwitchover(fencingMethod)
+
+			By("lifting the fencing", func() {
+				Expect(fencing.Off(env.Ctx, env.Client, oldPrimary, namespace, clusterName, fencingMethod)).To(Succeed())
+			})
+			By(fmt.Sprintf("checking %s becomes the primary", targetPrimary), func() {
+				expectCurrentPrimary(targetPrimary, testTimeouts[timeouts.NewPrimaryAfterSwitchover])
+			})
+			By("checking the former primary rejoins as a streaming standby", func() {
+				checkInstanceStatusReadyOrNot(oldPrimary, namespace, true)
+				checkInstanceIsStreaming(oldPrimary, namespace)
+				replicationasserts.AssertClusterStandbysAreStreaming(env, namespace, clusterName, 140)
+			})
+			By("checking the promotion was never held back", func() {
+				// A former primary that starts again as a primary writes WAL that the
+				// target does not have, and the promotion gate holds the target back
+				var events corev1.EventList
+				Expect(env.Client.List(env.Ctx, &events, ctrlclient.InNamespace(namespace),
+					ctrlclient.MatchingFields{"reason": "PromotionHeldBack"})).To(Succeed())
+				Expect(events.Items).To(BeEmpty())
+			})
+			checkFencingAnnotationSet(fencingMethod, nil)
+			clusterasserts.AssertClusterIsReady(env, namespace, clusterName, testTimeouts[timeouts.ClusterIsReadyQuick])
+		})
+	}
+
+	assertQuickFenceSwitchoverUnfence := func(fencingMethod fencing.Method) {
+		It("completes a switchover requested between a fence and its quick removal", func() {
+			clusterasserts.AssertClusterIsReady(env, namespace, clusterName, testTimeouts[timeouts.ClusterIsReadyQuick])
+			primaryPod, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
+			Expect(err).ToNot(HaveOccurred())
+			oldPrimary := primaryPod.GetName()
+			podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
+			Expect(err).ToNot(HaveOccurred())
+			var targetPrimary string
+			for _, pod := range podList.Items {
+				if specs.IsPodStandby(pod) {
+					targetPrimary = pod.GetName()
+					break
+				}
+			}
+			Expect(targetPrimary).ToNot(BeEmpty())
+
+			By("fencing the primary, requesting a switchover and lifting the fence right away", func() {
+				Expect(fencing.On(env.Ctx, env.Client, oldPrimary, namespace, clusterName, fencingMethod)).To(Succeed())
+				setPrimaryStatus("", targetPrimary)
+				Expect(fencing.Off(env.Ctx, env.Client, oldPrimary, namespace, clusterName, fencingMethod)).To(Succeed())
+			})
+			By(fmt.Sprintf("checking %s becomes the primary", targetPrimary), func() {
+				expectCurrentPrimary(targetPrimary, testTimeouts[timeouts.NewPrimaryAfterSwitchover])
+			})
+			By("checking the former primary rejoins as a streaming standby", func() {
+				checkInstanceStatusReadyOrNot(oldPrimary, namespace, true)
+				checkInstanceIsStreaming(oldPrimary, namespace)
+			})
+			checkFencingAnnotationSet(fencingMethod, nil)
+			clusterasserts.AssertClusterIsReady(env, namespace, clusterName, testTimeouts[timeouts.ClusterIsReadyQuick])
+		})
+	}
+
+	assertCanceledSwitchoverAfterLiftingTheFence := func(fencingMethod fencing.Method) {
+		It("keeps the former primary when its switchover is canceled before the fence is lifted", func() {
+			oldPrimary, _ := fenceThePrimaryAndRequestASwitchover(fencingMethod)
+
+			// The plugin refuses this while the primary is fenced: write the status directly
+			By("canceling the switchover in the status, with the marker that `promote --force` writes", func() {
+				setPrimaryStatus("cancel", oldPrimary)
+			})
+			By("lifting the fencing", func() {
+				Expect(fencing.Off(env.Ctx, env.Client, oldPrimary, namespace, clusterName, fencingMethod)).To(Succeed())
+			})
+			By(fmt.Sprintf("checking %s is the primary again", oldPrimary), func() {
+				expectCurrentPrimary(oldPrimary, testTimeouts[timeouts.NewPrimaryAfterSwitchover])
+				checkInstanceStatusReadyOrNot(oldPrimary, namespace, true)
+				replicationasserts.AssertClusterStandbysAreStreaming(env, namespace, clusterName, 140)
+			})
+			checkFencingAnnotationSet(fencingMethod, nil)
+			clusterasserts.AssertClusterIsReady(env, namespace, clusterName, testTimeouts[timeouts.ClusterIsReadyQuick])
+		})
+	}
+
 	Context("using kubectl-cnpg plugin", Ordered, func() {
 		var err error
 		BeforeAll(func() {
@@ -277,6 +419,9 @@ var _ = Describe("Fencing", Label(tests.LabelPlugin), func() {
 		assertFencingPrimaryWorks(fencing.UsingPlugin)
 		assertFencingFollowerWorks(fencing.UsingPlugin)
 		assertFencingClusterWorks(fencing.UsingPlugin)
+		assertSwitchoverAfterLiftingTheFence(fencing.UsingPlugin)
+		assertCanceledSwitchoverAfterLiftingTheFence(fencing.UsingPlugin)
+		assertQuickFenceSwitchoverUnfence(fencing.UsingPlugin)
 	})
 
 	Context("using annotation", Ordered, func() {
@@ -294,5 +439,8 @@ var _ = Describe("Fencing", Label(tests.LabelPlugin), func() {
 		assertFencingPrimaryWorks(fencing.UsingAnnotation)
 		assertFencingFollowerWorks(fencing.UsingAnnotation)
 		assertFencingClusterWorks(fencing.UsingAnnotation)
+		assertSwitchoverAfterLiftingTheFence(fencing.UsingAnnotation)
+		assertCanceledSwitchoverAfterLiftingTheFence(fencing.UsingAnnotation)
+		assertQuickFenceSwitchoverUnfence(fencing.UsingAnnotation)
 	})
 })
