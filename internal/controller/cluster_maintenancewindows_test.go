@@ -528,9 +528,10 @@ var _ = Describe("reconcileImage with maintenance windows", func() {
 		Expect(cluster.Status.PGDataImageInfo.Extensions).To(BeEmpty())
 	})
 
-	DescribeTable("takes an image of the same major version, starting the update",
+	DescribeTable("takes an image of the same major version, starting the update and removing the report",
 		func(ctx SpecContext, windows []apiv1.MaintenanceWindow, phase string) {
 			cluster := newCluster("postgres:16.4", windows, phase)
+			status.SetUpdatePostponedCondition(true, time.Now())(cluster)
 			r := newFakeReconcilerFor(cluster, nil)
 
 			_, err := r.reconcileImage(ctx, cluster)
@@ -541,6 +542,8 @@ var _ = Describe("reconcileImage with maintenance windows", func() {
 			Expect(cluster.Status.LastUpdateTimestamp).ToNot(BeNil())
 			Expect(meta.IsStatusConditionTrue(
 				cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))).To(BeTrue())
+			Expect(meta.FindStatusCondition(
+				cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed))).To(BeNil())
 		},
 		Entry("inside a window, healthy or not", openMaintenanceWindow(), apiv1.PhaseFailOver),
 		Entry("at once without windows", nil, apiv1.PhaseHealthy),

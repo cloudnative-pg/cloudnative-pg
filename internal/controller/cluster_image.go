@@ -133,6 +133,7 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 		status.SetImage(requestedImageInfo.Image),
 		status.SetPGDataImageInfo(&requestedImageInfo),
 		status.SetLastUpdateTimestamp,
+		status.SetUpdatePostponedCondition(false, time.Time{}),
 		status.SetUpdateInProgressCondition(true))
 }
 
