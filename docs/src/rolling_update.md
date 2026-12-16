@@ -111,3 +111,90 @@ kubectl cnpg restart [cluster] [current_primary]
 ```
 
 You can find more information in the [`cnpg` plugin page](kubectl-plugin.md).
+
+## Maintenance windows
+
+By default, the operator updates the instances as soon as an update is
+required. You can instead confine the updates to weekly maintenance windows by
+listing them in the `.spec.maintenanceWindows` stanza of the cluster:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-example
+spec:
+  instances: 3
+
+  maintenanceWindows:
+    - daysOfWeek: [0, 6]
+      startAt: "02:00"
+      endAt: "08:00"
+    - daysOfWeek: [3]
+      months: [1, 4, 7, 10]
+      startAt: "22:00"
+      endAt: "04:00"
+
+  storage:
+    size: 1Gi
+```
+
+Each window is defined by:
+
+- `daysOfWeek`: the days in which the window starts, where `0` is Sunday and
+  `6` is Saturday;
+- `months`: the months in which the window starts, where `1` is January and
+  `12` is December; when omitted, the window starts in every month;
+- `startAt` and `endAt`: the times of the day, as `HH:MM`, at which the window
+  starts and ends; when `endAt` is not after `startAt`, the window ends on the
+  following day.
+
+Days, months, and times are in UTC. A window must last at least six hours.
+
+Outside the maintenance windows, the operator starts none of the following
+operations, and leaves the instances running as they are:
+
+- the rollout of an instance, for any of the reasons listed at the beginning
+  of this page, including a restart requested with `kubectl cnpg restart`;
+- the restart of the primary required by a decrease of the PostgreSQL
+  parameters that standbys depend on, such as `max_connections`;
+- an [offline in-place major upgrade](postgres_upgrades.md#offline-in-place-major-upgrades),
+  which starts only if the cluster is also healthy.
+
+An update starts in the first part of a window. The last three hours are
+reserved to complete it: a cluster that has not started an update earlier in
+that same window starts none in them. An update that cannot complete within
+the window continues in the following one.
+
+While an update is waiting, the cluster stays healthy and reports the
+`UpdatePostponed` condition, whose message contains the start of the window
+the update is waiting for. The `kubectl cnpg status` command shows it too:
+
+```bash
+kubectl get cluster cluster-example \
+  -o jsonpath='{.status.conditions[?(@.type=="UpdatePostponed")].message}'
+```
+
+The moment the operator last started an update is available in
+`.status.lastUpdateTimestamp`.
+
+Maintenance windows require the `unsupervised` primary update strategy with
+the `restart` method.
+
+:::info[Important]
+    Maintenance windows only defer operations on running instances. An instance
+    that is created outside a window, for example to replace a failed one or
+    to scale up the cluster, uses the current definition of the cluster,
+    including a new image of the same PostgreSQL major version. The
+    [in-place update of the instance manager](installation_upgrade.md#in-place-updates-of-the-instance-manager)
+    and the in-place resize of the resources of the Pods do not restart
+    PostgreSQL, and do not wait for a window either.
+:::
+
+All the clusters sharing a maintenance window start their updates when it
+opens. To spread them, set the `CLUSTERS_ROLLOUT_DELAY` and
+`INSTANCES_ROLLOUT_DELAY` options in the
+[operator configuration](operator_conf.md#available-options).
+
+To apply an update without waiting for the next window, remove the
+`maintenanceWindows` stanza or change it to include the current time.

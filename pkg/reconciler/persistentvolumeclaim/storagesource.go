@@ -144,7 +144,7 @@ func getCandidateSourceFromBackupList(
 ) *StorageSource {
 	contextLogger := log.FromContext(ctx)
 
-	majorVersion, err := cluster.GetPostgresqlMajorVersion()
+	majorVersion, err := cluster.GetPGDataMajorVersion()
 	if err != nil {
 		contextLogger.Warning(
 			"unable to determine cluster major version; skipping backup as a recovery source",

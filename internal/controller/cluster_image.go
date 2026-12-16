@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/image/reference"
 	"github.com/cloudnative-pg/machinery/pkg/log"
@@ -95,12 +96,23 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 		}
 
 		if currentMajorVersion < requestedMajorVersion {
-			// Major version upgrade requested
+			// Major version upgrade requested. It stops every instance, so
+			// a cluster with maintenance windows starts it inside one of
+			// them, and only while healthy. Until then the image stays the
+			// current one: the instances, and the ones created meanwhile,
+			// keep running it, and the upgrade does not start without it.
+			if now := time.Now(); cluster.GetNextUpdateTime(now).After(now) ||
+				(len(cluster.Spec.MaintenanceWindows) > 0 && cluster.Status.Phase != apiv1.PhaseHealthy) {
+				return nil, nil
+			}
+
 			return nil, status.PatchWithOptimisticLock(
 				ctx,
 				r.Client,
 				cluster,
 				status.SetImage(requestedImageInfo.Image),
+				status.SetLastUpdateTimestamp,
+				status.SetUpdatePostponedCondition(false, time.Time{}),
 			)
 		}
 	}

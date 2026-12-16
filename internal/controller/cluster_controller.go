@@ -37,6 +37,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrs "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -267,6 +268,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 	// Run the inner reconcile loop. Translate any ErrNextLoop to an errorless return
 	result, err := r.reconcile(ctx, cluster)
+	result = requeueAtNextUpdate(cluster, time.Now(), result)
 	if errors.Is(err, ErrNextLoop) {
 		return result, nil
 	}
@@ -292,6 +294,17 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, err
 	}
 	return result, nil
+}
+
+// requeueAtNextUpdate makes sure that the cluster is reconciled again when
+// its next maintenance window starts: no event tells that, only the clock
+// does. A reconciliation already due before that moment is left as it is.
+func requeueAtNextUpdate(cluster *apiv1.Cluster, now time.Time, result ctrl.Result) ctrl.Result {
+	if wait := cluster.GetNextUpdateTime(now).Sub(now); wait > 0 &&
+		(result.RequeueAfter == 0 || wait < result.RequeueAfter) {
+		result.RequeueAfter = wait
+	}
+	return result
 }
 
 // getPluginsNeededForReconcile returns the names of the plugins that must be
@@ -1321,6 +1334,28 @@ func (r *ClusterReconciler) handleRollingUpdate(
 
 	// If we need to roll out a restart of any instance, this is the right moment
 	done, err := r.rolloutRequiredInstances(ctx, cluster, &instancesStatus)
+
+	// An update waiting for a maintenance window, be it the rollout of an
+	// instance or a major version upgrade, is reported in the status of the
+	// cluster, which stays healthy: the reconciliation goes on
+	now := time.Now()
+	nextUpdate := cluster.GetNextUpdateTime(now)
+	postponed := errors.Is(err, errRolloutPostponed)
+	if postponed {
+		err = nil
+	}
+	if majorupgrade.IsWaitingForImage(cluster) && nextUpdate.After(now) {
+		postponed = true
+	}
+	if postponed || meta.FindStatusCondition(
+		cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed)) != nil {
+		if err := status.PatchWithOptimisticLock(ctx, r.Client, cluster,
+			status.SetUpdatePostponedCondition(postponed, nextUpdate),
+		); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	switch {
 	case errors.Is(err, errLogShippingReplicaElected):
 		contextLogger.Warning(
@@ -1350,7 +1385,7 @@ func (r *ClusterReconciler) handleRollingUpdate(
 		return ctrl.Result{}, ErrNextLoop
 	}
 
-	if instancesStatus.ArePodsWaitingForDecreasedSettings() {
+	if !postponed && instancesStatus.ArePodsWaitingForDecreasedSettings() {
 		// requeue and wait for the pods to be ready to be restarted,
 		// which will be handled by rolloutDueToCondition
 		return ctrl.Result{RequeueAfter: 1 * time.Second}, ErrNextLoop

@@ -1212,6 +1212,17 @@ func (r *InstanceReconciler) processConfigReloadAndManageRestart(ctx context.Con
 	isActingPrimary := status.IsPrimary || isDesignatedPrimary
 
 	if isActingPrimary && status.PendingRestartForDecrease {
+		if len(cluster.Spec.MaintenanceWindows) > 0 {
+			// The operator restarts this instance in place, inside a
+			// maintenance window: it is told that the restart is pending
+			return clusterstatus.PatchWithOptimisticLock(
+				ctx,
+				r.client,
+				cluster,
+				clusterstatus.SetPhase(phase, "Decrease of hot standby sensitive parameters"),
+				clusterstatus.SetClusterReadyCondition,
+			)
+		}
 		if cluster.GetPrimaryUpdateStrategy() == apiv1.PrimaryUpdateStrategyUnsupervised {
 			return r.triggerRestartForDecrease(ctx, cluster)
 		}

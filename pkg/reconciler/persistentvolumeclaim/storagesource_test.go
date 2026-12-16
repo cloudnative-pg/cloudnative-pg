@@ -547,4 +547,46 @@ var _ = Describe("major version filtering in candidate backup selection", func()
 		source := getCandidateSourceFromBackupList(ctx, c, cluster, backupList)
 		Expect(source).To(BeNil())
 	})
+
+	Context("while a major version upgrade is requested and not done yet", func() {
+		clusterUpgradingTo18 := func() *apiv1.Cluster {
+			return &apiv1.Cluster{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace:         storageSourceTestNamespace,
+					CreationTimestamp: metav1.NewTime(time.Now().Add(-1 * time.Hour)),
+				},
+				Spec: apiv1.ClusterSpec{
+					ImageName: "postgres:18.1",
+					Backup: &apiv1.BackupConfiguration{
+						BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
+							DestinationPath: "s3://test",
+						},
+					},
+				},
+				Status: apiv1.ClusterStatus{
+					PGDataImageInfo: &apiv1.ImageInfo{Image: "postgres:17.6", MajorVersion: 17},
+				},
+			}
+		}
+
+		It("uses a backup of the major version of the data", func(ctx context.Context) {
+			c := fakeClientWithSnapshots("completed-backup")
+			backup := makeCompletedSnapshotBackup("data-major-version")
+			backup.Status.MajorVersion = 17
+			backupList := apiv1.BackupList{Items: []apiv1.Backup{backup}}
+
+			source := getCandidateSourceFromBackupList(ctx, c, clusterUpgradingTo18(), backupList)
+			Expect(source).ToNot(BeNil())
+		})
+
+		It("skips a backup of the requested major version", func(ctx context.Context) {
+			c := fakeClientWithSnapshots("completed-backup")
+			backup := makeCompletedSnapshotBackup("requested-major-version")
+			backup.Status.MajorVersion = 18
+			backupList := apiv1.BackupList{Items: []apiv1.Backup{backup}}
+
+			source := getCandidateSourceFromBackupList(ctx, c, clusterUpgradingTo18(), backupList)
+			Expect(source).To(BeNil())
+		})
+	})
 })

@@ -590,3 +590,75 @@ func buildFailedUpgradeJob() *batchv1.Job {
 		},
 	}
 }
+
+var _ = Describe("Major upgrade waiting for its image", func() {
+	const (
+		oldImage = "postgres:15"
+		newImage = "postgres:16"
+	)
+
+	buildCluster := func(specImage, statusImage string) *apiv1.Cluster {
+		return &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "cluster-example",
+				Namespace: "default",
+			},
+			Spec: apiv1.ClusterSpec{
+				ImageName: specImage,
+			},
+			Status: apiv1.ClusterStatus{
+				Phase: apiv1.PhaseHealthy,
+				Image: statusImage,
+				PGDataImageInfo: &apiv1.ImageInfo{
+					Image:        oldImage,
+					MajorVersion: 15,
+				},
+			},
+		}
+	}
+
+	DescribeTable("IsWaitingForImage",
+		func(cluster *apiv1.Cluster, expected bool) {
+			Expect(IsWaitingForImage(cluster)).To(Equal(expected))
+		},
+		Entry("when the upgrade is requested and the status has the current image",
+			buildCluster(newImage, oldImage), true),
+		Entry("not when the status already has the new image",
+			buildCluster(newImage, newImage), false),
+		Entry("not when no upgrade is requested",
+			buildCluster(oldImage, oldImage), false),
+		Entry("not when the status has no image information yet",
+			&apiv1.Cluster{Spec: apiv1.ClusterSpec{ImageName: newImage}}, false),
+	)
+
+	It("does not start the upgrade while the status has the current image", func(ctx SpecContext) {
+		cluster := buildCluster(newImage, oldImage)
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "cluster-example-1",
+				Namespace: "default",
+			},
+		}
+
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+			WithRuntimeObjects(cluster, pod).
+			WithStatusSubresource(cluster).
+			Build()
+
+		result, err := Reconcile(
+			ctx, fakeClient, record.NewFakeRecorder(10),
+			cluster, []corev1.Pod{*pod}, nil, nil,
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result).To(BeNil())
+
+		// the instance is still there, and the cluster did not change
+		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{})).To(Succeed())
+		var updated apiv1.Cluster
+		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(cluster), &updated)).To(Succeed())
+		Expect(updated.Status.Phase).To(Equal(apiv1.PhaseHealthy))
+		Expect(updated.Status.TargetPGDataImageInfo).To(BeNil())
+		Expect(updated.Status.Image).To(Equal(oldImage))
+	})
+})

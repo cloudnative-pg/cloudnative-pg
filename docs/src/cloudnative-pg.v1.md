@@ -668,6 +668,7 @@ _Appears in:_
 | `primaryUpdateMethod` _[PrimaryUpdateMethod](#primaryupdatemethod)_ | Method to follow to upgrade the primary server during a rolling<br />update procedure, after all replicas have been successfully updated:<br />it can be with a switchover (`switchover`) or in-place (`restart` - default).<br />Note: when using `switchover`, the operator will reject updates that change both<br />the image name and PostgreSQL configuration parameters simultaneously to avoid<br />configuration mismatches during the switchover process. |  | restart | Enum: [switchover restart] <br /> |
 | `backup` _[BackupConfiguration](#backupconfiguration)_ | The configuration to be used for backups |  |  |  |
 | `nodeMaintenanceWindow` _[NodeMaintenanceWindow](#nodemaintenancewindow)_ | Define a maintenance window for the Kubernetes nodes |  |  |  |
+| `maintenanceWindows` _[MaintenanceWindow](#maintenancewindow) array_ | The weekly windows in which the operator is allowed to update the<br />instances: the rollout of an instance, whatever requires it (a new<br />PostgreSQL image, a change in the definition of the Pods, a new<br />version of the operator, a restart), and a major version upgrade.<br />An update starts in the first part of a window: the last three hours<br />are left to a cluster that has started one in that window, to<br />complete it. Outside of the windows the instances keep running as<br />they are, and the `UpdatePostponed` condition is set. Without<br />windows, an update starts immediately.<br />They require the `unsupervised` primary update strategy with the<br />`restart` method. |  |  |  |
 | `monitoring` _[MonitoringConfiguration](#monitoringconfiguration)_ | The configuration of the monitoring infrastructure of this cluster |  |  |  |
 | `externalClusters` _[ExternalCluster](#externalcluster) array_ | The list of external clusters which are used in the configuration |  |  |  |
 | `logLevel` _string_ | The instances' log level, one of the following values: error, warning, info (default), debug, trace |  | info | Enum: [error warning info debug trace] <br /> |
@@ -738,6 +739,7 @@ _Appears in:_
 | `currentPrimaryFailingSinceTimestamp` _string_ | The timestamp when the primary was detected to be unhealthy<br />This field is reported when `.spec.failoverDelay` is populated or during online upgrades |  |  |  |
 | `divergedInstances` _object (keys:[PodName](#podname), values:[DivergedInstanceStatus](#divergedinstancestatus))_ | DivergedInstances reports the non-primary instances that replayed WAL<br />past the point where the current primary's timeline forked away from<br />theirs, so they can never follow it again. Each instance detects this<br />from its own pg_wal. The operator fences it and drops its replication<br />slot on the primary. The entry is removed when the instance stops<br />reporting a divergence or, once parked, when its PGDATA PVC is replaced<br />or removed. |  |  |  |
 | `targetPrimaryTimestamp` _string_ | The timestamp when the last request for a new primary has occurred |  |  |  |
+| `lastUpdateTimestamp` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#time-v1-meta)_ | The moment the operator has last started the rollout of an instance,<br />or a major version upgrade. It is empty when the cluster has never<br />been updated. |  |  |  |
 | `poolerIntegrations` _[PoolerIntegrations](#poolerintegrations)_ | The integration needed by poolers referencing the cluster |  |  |  |
 | `cloudNativePGOperatorHash` _string_ | The hash of the binary of the operator |  |  |  |
 | `operatorCertificateFingerprint` _string_ | OperatorCertificateFingerprint is the SHA256 fingerprint of the operator's<br />in-memory client certificate public key. The instance manager pins this<br />fingerprint to authenticate requests from the operator. |  |  |  |
@@ -1725,6 +1727,27 @@ _Appears in:_
 | `isolationCheck` _[IsolationCheckConfiguration](#isolationcheckconfiguration)_ | Configure the primary isolation check, which stops a primary whose<br />primary lease has gone past its renew deadline without a successful<br />renewal, when at least one other instance is unreachable or names a<br />different target primary, so that it stops accepting writes it can no<br />longer safely serve. Its reaction time is set by the `primaryLease`<br />timings and by `requestTimeout`, not by the liveness probe settings this<br />stanza lives under. Enabled by default. |  |  |  |
 
 
+
+
+#### MaintenanceWindow
+
+
+
+MaintenanceWindow is a weekly time window in which the operator is
+allowed to update the instances. Days, months and times are in UTC.
+
+
+
+_Appears in:_
+
+- [ClusterSpec](#clusterspec)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `daysOfWeek` _integer array_ | The days of the week in which the window starts, where 0 is Sunday<br />and 6 is Saturday | True |  | MinItems: 1 <br />items:Maximum: 6 <br />items:Minimum: 0 <br /> |
+| `months` _integer array_ | The months in which the window starts, where 1 is January and 12 is<br />December. When empty, the window starts in every month. |  |  | items:Maximum: 12 <br />items:Minimum: 1 <br /> |
+| `startAt` _string_ | The time of the day the window starts at, as `HH:MM` | True |  | Pattern: `^([01][0-9]\|2[0-3]):[0-5][0-9]$` <br /> |
+| `endAt` _string_ | The time of the day the window ends at, as `HH:MM`. When it is not<br />after `startAt`, the window ends on the following day. | True |  | Pattern: `^([01][0-9]\|2[0-3]):[0-5][0-9]$` <br /> |
 
 
 #### ManagedConfiguration

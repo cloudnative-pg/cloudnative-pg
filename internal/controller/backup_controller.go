@@ -770,7 +770,7 @@ func (r *BackupReconciler) startSnapshotBackup(
 		return fmt.Errorf("cannot get postgres container status: %w", err)
 	}
 
-	majorVersion, err := cluster.GetPostgresqlMajorVersion()
+	majorVersion, err := cluster.GetPGDataMajorVersion()
 	if err != nil {
 		return fmt.Errorf("cannot get major version from cluster: %w", err)
 	}
@@ -1003,7 +1003,7 @@ func (r *BackupReconciler) startInstanceManagerBackup(
 		return fmt.Errorf("cannot get postgres container status: %w", err)
 	}
 
-	majorVersion, err := cluster.GetPostgresqlMajorVersion()
+	majorVersion, err := cluster.GetPGDataMajorVersion()
 	if err != nil {
 		return fmt.Errorf("cannot get major version from cluster: %w", err)
 	}

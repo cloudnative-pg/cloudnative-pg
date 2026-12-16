@@ -484,6 +484,20 @@ type ClusterSpec struct {
 	// +optional
 	NodeMaintenanceWindow *NodeMaintenanceWindow `json:"nodeMaintenanceWindow,omitempty"`
 
+	// The weekly windows in which the operator is allowed to update the
+	// instances: the rollout of an instance, whatever requires it (a new
+	// PostgreSQL image, a change in the definition of the Pods, a new
+	// version of the operator, a restart), and a major version upgrade.
+	// An update starts in the first part of a window: the last three hours
+	// are left to a cluster that has started one in that window, to
+	// complete it. Outside of the windows the instances keep running as
+	// they are, and the `UpdatePostponed` condition is set. Without
+	// windows, an update starts immediately.
+	// They require the `unsupervised` primary update strategy with the
+	// `restart` method.
+	// +optional
+	MaintenanceWindows []MaintenanceWindow `json:"maintenanceWindows,omitempty"`
+
 	// The configuration of the monitoring infrastructure of this cluster
 	// +optional
 	Monitoring *MonitoringConfiguration `json:"monitoring,omitempty"`
@@ -1121,6 +1135,12 @@ type ClusterStatus struct {
 	// +optional
 	TargetPrimaryTimestamp string `json:"targetPrimaryTimestamp,omitempty"`
 
+	// The moment the operator has last started the rollout of an instance,
+	// or a major version upgrade. It is empty when the cluster has never
+	// been updated.
+	// +optional
+	LastUpdateTimestamp *metav1.Time `json:"lastUpdateTimestamp,omitempty"`
+
 	// The integration needed by poolers referencing the cluster
 	// +optional
 	PoolerIntegrations *PoolerIntegrations `json:"poolerIntegrations,omitempty"`
@@ -1292,6 +1312,10 @@ const (
 	// in ClusterStatus.DivergedInstances: a diverged instance is never
 	// promoted, so no instance can replace the primary.
 	ConditionNoPromotableInstance ClusterConditionType = "NoPromotableInstance"
+
+	// ConditionUpdatePostponed is True while an update of the instances
+	// waits for a maintenance window. It is removed when no update waits.
+	ConditionUpdatePostponed ClusterConditionType = "UpdatePostponed"
 )
 
 // ConditionStatus defines conditions of resources
@@ -1315,6 +1339,10 @@ const (
 	// ConditionBackupStarted means that the condition changed because the debug
 	// started
 	ConditionBackupStarted ConditionReason = "BackupStarted"
+
+	// ConditionReasonWaitingForMaintenanceWindow means that an update of
+	// the instances starts with the next maintenance window
+	ConditionReasonWaitingForMaintenanceWindow ConditionReason = "WaitingForMaintenanceWindow"
 
 	// ConditionReasonLastBackupSucceeded means that the condition changed because the last backup
 	// has been taken successfully
@@ -1546,6 +1574,35 @@ type NodeMaintenanceWindow struct {
 	// +optional
 	// +kubebuilder:default:=false
 	InProgress bool `json:"inProgress,omitempty"`
+}
+
+// MaintenanceWindow is a weekly time window in which the operator is
+// allowed to update the instances. Days, months and times are in UTC.
+type MaintenanceWindow struct {
+	// The days of the week in which the window starts, where 0 is Sunday
+	// and 6 is Saturday
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:items:Minimum=0
+	// +kubebuilder:validation:items:Maximum=6
+	// +listType=set
+	DaysOfWeek []int `json:"daysOfWeek"`
+
+	// The months in which the window starts, where 1 is January and 12 is
+	// December. When empty, the window starts in every month.
+	// +kubebuilder:validation:items:Minimum=1
+	// +kubebuilder:validation:items:Maximum=12
+	// +listType=set
+	// +optional
+	Months []int `json:"months,omitempty"`
+
+	// The time of the day the window starts at, as `HH:MM`
+	// +kubebuilder:validation:Pattern=`^([01][0-9]|2[0-3]):[0-5][0-9]$`
+	StartAt string `json:"startAt"`
+
+	// The time of the day the window ends at, as `HH:MM`. When it is not
+	// after `startAt`, the window ends on the following day.
+	// +kubebuilder:validation:Pattern=`^([01][0-9]|2[0-3]):[0-5][0-9]$`
+	EndAt string `json:"endAt"`
 }
 
 // PrimaryUpdateStrategy contains the strategy to follow when upgrading

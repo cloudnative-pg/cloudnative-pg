@@ -20,6 +20,9 @@ SPDX-License-Identifier: Apache-2.0
 package status
 
 import (
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -189,6 +192,62 @@ var _ = Describe("Status transactions", func() {
 
 			SetTimelineID(10)(cluster)
 			Expect(cluster.Status.TimelineID).To(Equal(10))
+		})
+	})
+
+	Describe("SetUpdatePostponedCondition", func() {
+		windowStart := time.Date(2026, 12, 19, 2, 0, 0, 0, time.UTC)
+
+		It("reports the start of the window the update waits for", func() {
+			cluster := &apiv1.Cluster{}
+
+			SetUpdatePostponedCondition(true, windowStart)(cluster)
+
+			condition := meta.FindStatusCondition(
+				cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed))
+			Expect(condition).ToNot(BeNil())
+			Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+			Expect(condition.Reason).To(Equal(string(apiv1.ConditionReasonWaitingForMaintenanceWindow)))
+			Expect(condition.Message).To(ContainSubstring("2026-12-19T02:00:00Z"))
+		})
+
+		It("writes the start of the window in UTC", func() {
+			cluster := &apiv1.Cluster{}
+
+			SetUpdatePostponedCondition(true, windowStart.In(time.FixedZone("", 5*3600)))(cluster)
+
+			Expect(cluster.Status.Conditions).To(HaveLen(1))
+			Expect(cluster.Status.Conditions[0].Message).To(ContainSubstring("2026-12-19T02:00:00Z"))
+		})
+
+		It("removes the condition when no update waits, leaving the other ones", func() {
+			cluster := &apiv1.Cluster{Status: apiv1.ClusterStatus{Phase: apiv1.PhaseHealthy}}
+			SetClusterReadyCondition(cluster)
+			SetUpdatePostponedCondition(true, windowStart)(cluster)
+
+			SetUpdatePostponedCondition(false, time.Time{})(cluster)
+
+			Expect(cluster.Status.Conditions).To(HaveLen(1))
+			Expect(cluster.Status.Conditions[0].Type).To(Equal(string(apiv1.ConditionClusterReady)))
+		})
+
+		It("changes nothing when no update waits and the condition is not there", func() {
+			cluster := &apiv1.Cluster{}
+
+			SetUpdatePostponedCondition(false, time.Time{})(cluster)
+
+			Expect(cluster.Status.Conditions).To(BeEmpty())
+		})
+	})
+
+	Describe("SetLastUpdateTimestamp", func() {
+		It("records the current time", func() {
+			cluster := &apiv1.Cluster{}
+
+			SetLastUpdateTimestamp(cluster)
+
+			Expect(cluster.Status.LastUpdateTimestamp).ToNot(BeNil())
+			Expect(cluster.Status.LastUpdateTimestamp.Time).To(BeTemporally("~", time.Now(), time.Minute))
 		})
 	})
 })
