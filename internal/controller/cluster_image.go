@@ -83,6 +83,13 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 		return nil, nil
 	}
 
+	// A major version upgrade that has its image already goes on: this is
+	// not the moment it starts
+	if imageChanged && currentMajorVersion < requestedMajorVersion &&
+		cluster.Status.Image == requestedImageInfo.Image {
+		return nil, nil
+	}
+
 	// An image waiting for a maintenance window is reported in the status
 	// here, as a hibernated cluster has no rolling update to report it
 	now := time.Now()

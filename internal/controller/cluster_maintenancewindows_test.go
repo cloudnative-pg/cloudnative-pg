@@ -556,6 +556,26 @@ var _ = Describe("reconcileImage with maintenance windows", func() {
 		Entry("at once without windows", nil, apiv1.PhaseHealthy),
 	)
 
+	DescribeTable("leaves a major version upgrade that has its image as it is",
+		func(ctx SpecContext, windows []apiv1.MaintenanceWindow) {
+			cluster := newCluster("postgres:17.2", windows, apiv1.PhaseMajorUpgrade)
+			cluster.Status.Image = "postgres:17.2"
+			started := metav1.NewTime(time.Now().Add(-time.Hour))
+			cluster.Status.LastUpdateTimestamp = &started
+			r := newFakeReconcilerFor(cluster, nil)
+
+			_, err := r.reconcileImage(ctx, cluster)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cluster.Status.Image).To(Equal("postgres:17.2"))
+			Expect(cluster.Status.LastUpdateTimestamp.Time).To(BeTemporally("~", started.Time, time.Second))
+			Expect(meta.FindStatusCondition(
+				cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed))).To(BeNil())
+		},
+		Entry("without windows, keeping the moment it started", nil),
+		Entry("in the reserved time of a window, without reporting it as waiting", endingMaintenanceWindow()),
+	)
+
 	It("takes an image of the same major version on a hibernated cluster without starting an update",
 		func(ctx SpecContext) {
 			cluster := newCluster("postgres:16.4", openMaintenanceWindow(), apiv1.PhaseHealthy)
