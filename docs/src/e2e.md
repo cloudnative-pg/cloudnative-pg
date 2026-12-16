@@ -116,6 +116,7 @@ and the following suite of E2E tests are performed on that cluster:
 * **Maintenance:**
      * Node Drain with maintenance window
      * Node Drain with single-instance cluster with/without Pod Disruption Budgets
+     * Update of the image postponed to the next maintenance window
 
 * **Hibernation**
      * Declarative hibernation / rehydration
