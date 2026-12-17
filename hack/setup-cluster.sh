@@ -104,6 +104,7 @@ Commands:
     deploy                Generate the manifest (if OPERATOR=local) and deploy the operator
     load-helper-images    Load the catalog of helper images in the local registry
     plugin-barman-cloud   Install the plugin-barman-cloud operator and cert-manager
+    image-catalogs        Install the official ClusterImageCatalogs used by the e2e tests
     print-image           Print the CONTROLLER_IMG name to be used inside the cluster
     export-logs           Export the logs from the cluster
     teardown              Tear down the cluster
@@ -256,7 +257,7 @@ main() {
       fi
       "${CLUSTER_MGR_SCRIPT}" "${command}"
       ;;
-    create | load-helper-images | plugin-barman-cloud | print-image | export-logs | teardown | pyroscope)
+    create | load-helper-images | plugin-barman-cloud | image-catalogs | print-image | export-logs | teardown | pyroscope)
       "${CLUSTER_MGR_SCRIPT}" "${command}"
       ;;
     *)
