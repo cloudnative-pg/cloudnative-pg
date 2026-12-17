@@ -728,7 +728,9 @@ EOF
 # Configuration of install_official_image_catalogs, through environment
 # variables:
 #   - IMAGE_CATALOGS_BASE_URL:       root of the artifacts repository the
-#                                    default URLs below are built from
+#                                    default URLs below are built from. The
+#                                    repository has no releases: its main
+#                                    branch is always the one to use.
 #   - IMAGE_CATALOGS_OS:             Debian release of the catalogs
 #   - IMAGE_CATALOGS_FAMILY:         family of the catalogs
 #   - IMAGE_CATALOGS_PUBLISHER:      publisher of the catalogs
@@ -736,9 +738,8 @@ EOF
 #   - IMAGE_CATALOGS_STANDARD_URL:   where to download the standard catalog
 # The two URLs don't need to share a base URL: set them directly to download
 # the catalogs from different places.
-# The e2e tests, which read the OS, the family and the publisher too, look the
-# installed catalogs up by their images.cnpg.io/{family,os,type,publisher}
-# labels, so the names of the catalogs don't matter.
+# The OS, the family and the publisher are exported for the e2e tests. The
+# catalogs are applied as published, with their upstream names.
 IMAGE_CATALOGS_BASE_URL="${IMAGE_CATALOGS_BASE_URL:-https://raw.githubusercontent.com/cloudnative-pg/artifacts/refs/heads/main}"
 export IMAGE_CATALOGS_OS="${IMAGE_CATALOGS_OS:-trixie}"
 export IMAGE_CATALOGS_FAMILY="${IMAGE_CATALOGS_FAMILY:-postgresql}"
@@ -748,14 +749,14 @@ IMAGE_CATALOGS_STANDARD_URL="${IMAGE_CATALOGS_STANDARD_URL:-${IMAGE_CATALOGS_BAS
 
 # install_official_image_catalogs: installs the official ClusterImageCatalogs
 # published in cloudnative-pg/artifacts (the minimal one with the image volume
-# extensions, and the standard one), which the e2e tests consume, exactly as
-# they are published. See above for how to configure it.
+# extensions, and the standard one), exactly as they are published. See above
+# for how to configure it.
 # Requires the operator to be installed first, as it provides the CRD. Any
 # download or apply failure aborts the run.
 function install_official_image_catalogs() {
     local url catalog_file
     for url in "${IMAGE_CATALOGS_MINIMAL_URL}" "${IMAGE_CATALOGS_STANDARD_URL}"; do
-        echo -e "${bright}Installing the official ClusterImageCatalog from ${url}${reset}"
+        printf '%bInstalling the official ClusterImageCatalog from %s%b\n' "${bright}" "${url}" "${reset}"
         catalog_file="$(mktemp)"
         if ! _curl_github -fsSL -o "${catalog_file}" "${url}"; then
             printf '%bError: catalog not found at %s%b\n' "${bright}" "${url}" "${reset}" >&2

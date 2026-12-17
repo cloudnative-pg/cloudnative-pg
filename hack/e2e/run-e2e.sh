@@ -174,8 +174,7 @@ if [[ "${TEST_CLOUD_VENDOR}" != "ocp" ]]; then
   install_barman_cloud_plugin
 fi
 
-# Install the official ClusterImageCatalogs used by the e2e tests, on every
-# vendor. The operator, which provides the CRD, is installed at this point.
+# Needs the operator, which provides the CRD.
 install_official_image_catalogs
 
 # Run the main (non-upgrade) test suite via run-e2e-suite.sh,
