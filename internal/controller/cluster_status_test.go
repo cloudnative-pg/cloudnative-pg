@@ -266,6 +266,16 @@ var _ = Describe("cluster_status unit tests", func() {
 		Expect(meta.FindStatusCondition(remoteCluster.Status.Conditions, string(apiv1.ConditionClusterReady))).To(BeNil())
 	})
 
+	It("clears the resource version of the Barman endpoint CA, which is no longer used", func() {
+		ctx := context.Background()
+		namespace := newFakeNamespace(env.client)
+		cluster := newFakeCNPGCluster(env.client, namespace)
+		cluster.Status.SecretsResourceVersion.BarmanEndpointCA = "12345"
+
+		Expect(env.clusterReconciler.refreshSecretResourceVersions(ctx, cluster)).To(Succeed())
+		Expect(cluster.Status.SecretsResourceVersion.BarmanEndpointCA).To(BeEmpty())
+	})
+
 	It("makes sure that getManagedResources works correctly", func() {
 		ctx := context.Background()
 		crReconciler := &ClusterReconciler{
