@@ -632,6 +632,40 @@ spec:
                   - name
                   type: object
                 type: array
+              settings:
+                description: |-
+                  The default values of the run-time configuration parameters for the
+                  sessions of this database. Maps to the `SET` and `RESET` commands of
+                  `ALTER DATABASE`. A parameter that is not listed is left untouched,
+                  and removing an entry from the list does not reset the parameter:
+                  set `ensure` to `absent` to do that.
+                items:
+                  description: |-
+                    SettingSpec configures the default value of a PostgreSQL run-time
+                    configuration parameter
+                  properties:
+                    ensure:
+                      default: present
+                      description: |-
+                        Specifies whether the default value should be present or absent. If
+                        set to `present`, the default value of the parameter is set. If set
+                        to `absent`, it is reset.
+                      enum:
+                      - present
+                      - absent
+                      type: string
+                    name:
+                      description: Name of the configuration parameter
+                      type: string
+                    value:
+                      description: |-
+                        Value of the configuration parameter, written as in `postgresql.conf`.
+                        It is ignored when `ensure` is `absent`.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
               tablespace:
                 description: |-
                   Maps to the `TABLESPACE` parameter of `CREATE DATABASE`.
@@ -781,6 +815,28 @@ spec:
                 type: array
               servers:
                 description: Servers is the status of the managed servers
+                items:
+                  description: DatabaseObjectStatus is the status of the managed database
+                    objects
+                  properties:
+                    applied:
+                      description: |-
+                        True of the object has been installed successfully in
+                        the database
+                      type: boolean
+                    message:
+                      description: Message is the object reconciliation message
+                      type: string
+                    name:
+                      description: The name of the object
+                      type: string
+                  required:
+                  - applied
+                  - name
+                  type: object
+                type: array
+              settings:
+                description: Settings is the status of the managed settings
                 items:
                   description: DatabaseObjectStatus is the status of the managed database
                     objects

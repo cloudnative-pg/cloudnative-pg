@@ -23,6 +23,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -238,6 +239,56 @@ var _ = Describe("Managed Database status", func() {
 				},
 			))
 			Expect(database.Status.Applied).Should(HaveValue(BeFalse()))
+		})
+	})
+
+	Context("with database settings", func() {
+		BeforeEach(func(ctx SpecContext) {
+			database.Spec.Settings = []apiv1.SettingSpec{
+				{Name: "max_connections", Value: "10"},
+				{Name: "statement_timeout", Value: "30s"},
+			}
+			Expect(fakeClient.Update(ctx, database)).To(Succeed())
+
+			dbMock.ExpectQuery(databaseDetectionQuery).WithArgs(database.Spec.Name).
+				WillReturnRows(sqlmock.NewRows([]string{""}).AddRow("1"))
+			dbMock.ExpectExec(fmt.Sprintf("ALTER DATABASE %s OWNER TO %s",
+				pgx.Identifier{database.Spec.Name}.Sanitize(),
+				pgx.Identifier{database.Spec.Owner}.Sanitize(),
+			)).WillReturnResult(sqlmock.NewResult(0, 0))
+			dbMock.ExpectQuery(expectedSettingsQuery).WithArgs(database.Spec.Name).
+				WillReturnRows(sqlmock.NewRows([]string{"unnest"}))
+		})
+
+		It("applies them and is not ready until every entry is applied", func(ctx SpecContext) {
+			rejected := errors.New(`parameter "max_connections" cannot be changed without restarting the server`)
+			dbMock.ExpectExec(`ALTER DATABASE "db-one" SET "max_connections" TO '10'`).
+				WillReturnError(rejected)
+			dbMock.ExpectExec(`ALTER DATABASE "db-one" SET "statement_timeout" TO '30s'`).
+				WillReturnResult(sqlmock.NewResult(0, 0))
+
+			Expect(reconcileDatabase(ctx, fakeClient, r, database)).To(Succeed())
+
+			Expect(database.Status.Settings).To(Equal([]apiv1.DatabaseObjectStatus{
+				{Name: "max_connections", Applied: false, Message: rejected.Error()},
+				{Name: "statement_timeout", Applied: true},
+			}))
+			Expect(database.Status.Applied).Should(HaveValue(BeFalse()))
+		})
+
+		It("is ready when every entry is applied", func(ctx SpecContext) {
+			dbMock.ExpectExec(`ALTER DATABASE "db-one" SET "max_connections" TO '10'`).
+				WillReturnResult(sqlmock.NewResult(0, 0))
+			dbMock.ExpectExec(`ALTER DATABASE "db-one" SET "statement_timeout" TO '30s'`).
+				WillReturnResult(sqlmock.NewResult(0, 0))
+
+			Expect(reconcileDatabase(ctx, fakeClient, r, database)).To(Succeed())
+
+			Expect(database.Status.Settings).To(Equal([]apiv1.DatabaseObjectStatus{
+				{Name: "max_connections", Applied: true},
+				{Name: "statement_timeout", Applied: true},
+			}))
+			Expect(database.Status.Applied).Should(HaveValue(BeTrue()))
 		})
 	})
 

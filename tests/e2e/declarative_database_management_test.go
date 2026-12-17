@@ -122,6 +122,18 @@ var _ = Describe("Declarative database management", Label(tests.LabelSmoke, test
 			}
 		}
 
+		// assertDatabaseSetting checks the value that a parameter takes in a new
+		// session of the database
+		assertDatabaseSetting := func(databaseName, parameter, expectedValue string) {
+			primaryPodInfo, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
+			Expect(err).ToNot(HaveOccurred())
+
+			Eventually(pgasserts.QueryMatchExpectationPredicate(env, primaryPodInfo, exec.DatabaseName(databaseName),
+				fmt.Sprintf("SELECT pg_catalog.current_setting('%s')", parameter),
+				expectedValue),
+				30).Should(Succeed())
+		}
+
 		// assertDefaultConnectPrivileges checks that the operator revoked CONNECT
 		// from PUBLIC on the database, and granted it to the metrics exporter
 		assertDefaultConnectPrivileges := func(databaseName string) {
@@ -276,6 +288,52 @@ var _ = Describe("Declarative database management", Label(tests.LabelSmoke, test
 				}, 300).WithPolling(10 * time.Second).Should(Succeed())
 
 				assertDatabasePermissions(database)
+			})
+
+			By("verifying the database settings have been applied", func() {
+				// only the manifest of the retained database has settings
+				if !retainOnDeletion {
+					return
+				}
+				Expect(database.Spec.Settings).ToNot(BeEmpty())
+
+				Expect(database.Status.Settings).To(HaveLen(len(database.Spec.Settings)))
+				for _, status := range database.Status.Settings {
+					Expect(status.Applied).To(BeTrue(), status.Message)
+				}
+
+				// a new session in the database gets the settings as its defaults
+				assertDatabaseSetting(database.Spec.Name, "search_path", `test_schema, "$user", public`)
+				assertDatabaseSetting(database.Spec.Name, "statement_timeout", "30s")
+			})
+
+			By("changing and resetting the database settings", func() {
+				if !retainOnDeletion {
+					return
+				}
+
+				databaseNamespacedName := types.NamespacedName{
+					Namespace: namespace,
+					Name:      databaseObjectName,
+				}
+				Eventually(func(g Gomega) {
+					g.Expect(env.Client.Get(env.Ctx, databaseNamespacedName, &database)).To(Succeed())
+					database.Spec.Settings = []apiv1.SettingSpec{
+						{Name: "search_path", Value: "public"},
+						{Name: "statement_timeout", Ensure: apiv1.EnsureAbsent},
+					}
+					g.Expect(env.Client.Update(env.Ctx, &database)).To(Succeed())
+				}, 30).Should(Succeed())
+
+				Eventually(func(g Gomega) {
+					g.Expect(env.Client.Get(env.Ctx, databaseNamespacedName, &database)).To(Succeed())
+					g.Expect(database.Status.ObservedGeneration).To(Equal(database.Generation))
+					g.Expect(database.Status.Applied).Should(HaveValue(BeTrue()))
+				}, 300).WithPolling(10 * time.Second).Should(Succeed())
+
+				assertDatabaseSetting(database.Spec.Name, "search_path", "public")
+				// the value of the instance, as the one of the database is gone
+				assertDatabaseSetting(database.Spec.Name, "statement_timeout", "0")
 			})
 
 			By("verifying the fdw presence in the target database", func() {
