@@ -53,6 +53,16 @@ const PgTablespaceVolumePath = "/var/lib/postgresql/tablespaces"
 // pgdataVolumeName is the name of the PGDATA volume
 const pgdataVolumeName = "pgdata"
 
+// bundleFileMode is the permission of the files of the bundles
+const bundleFileMode int32 = 0o440
+
+// secretsBundleVolumeName is the name of the volume mounting the secrets bundle
+const secretsBundleVolumeName = "secrets-bundle"
+
+// monitoringBundleVolumeName is the name of the volume mounting the
+// monitoring bundle
+const monitoringBundleVolumeName = "monitoring-bundle"
+
 // MountForTablespace returns the normalized tablespace volume name for a given
 // tablespace, on a cluster pod
 func MountForTablespace(tablespaceName string) string {
@@ -167,9 +177,46 @@ func createPostgresVolumes(
 
 	result = append(result, createKubeAPIAccessVolume())
 
+	result = append(result,
+		createBundleVolume(secretsBundleVolumeName, GetSecretsBundleName(cluster.Name)),
+		createBundleVolume(monitoringBundleVolumeName, GetMonitoringBundleName(cluster.Name)),
+	)
+
 	result = append(result, CreateExtensionVolumes(extensions)...)
 
 	return result
+}
+
+// MountsBundles returns whether the given Pod mounts the bundles with the
+// Secrets and the ConfigMaps the instance manager needs. The Pods created by
+// previous versions of the operator don't.
+func MountsBundles(pod *corev1.Pod) bool {
+	for _, volume := range pod.Spec.Volumes {
+		if volume.Name == monitoringBundleVolumeName {
+			return true
+		}
+	}
+
+	return false
+}
+
+// createBundleVolume creates the volume mounting a Secret that bundles the
+// objects the instance manager needs. It is mounted
+// with no Items filter: kubelet then projects whatever keys currently exist
+// in the bundle, so the Pod spec never needs to change again when the set
+// of bundled objects changes. The files are readable by the owner and the
+// group only: kubelet gives the group to the fsGroup of the Pod, which is the
+// user running the instance manager.
+func createBundleVolume(volumeName, secretName string) corev1.Volume {
+	return corev1.Volume{
+		Name: volumeName,
+		VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{
+				SecretName:  secretName,
+				DefaultMode: ptr.To(bundleFileMode),
+			},
+		},
+	}
 }
 
 func createVolumesAndVolumeMountsForSQLRefs(
@@ -309,6 +356,19 @@ func CreatePostgresVolumeMounts(cfg VolumeMountsConfig) []corev1.VolumeMount {
 			},
 		)
 	}
+
+	volumeMounts = append(volumeMounts,
+		corev1.VolumeMount{
+			Name:      secretsBundleVolumeName,
+			MountPath: SecretsBundleDirectory,
+			ReadOnly:  true,
+		},
+		corev1.VolumeMount{
+			Name:      monitoringBundleVolumeName,
+			MountPath: MonitoringBundleDirectory,
+			ReadOnly:  true,
+		},
+	)
 
 	// we should create volumeMounts in fixed sequence as podSpec will store it in annotation and
 	// later it will be  retrieved to do deepEquals

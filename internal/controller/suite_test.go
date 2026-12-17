@@ -508,37 +508,3 @@ func (f fakeClientWithIndexAdapter) List(ctx context.Context, list client.Object
 
 	return err
 }
-
-func clusterDefaultQueriesFalsePathIndexAdapter(list client.ObjectList, opts ...client.ListOption) client.ObjectList {
-	var matchesFilter bool
-	for _, opt := range opts {
-		res, ok := opt.(client.MatchingFields)
-		if !ok {
-			continue
-		}
-		if res[disableDefaultQueriesSpecPath] == "false" {
-			matchesFilter = true
-		}
-	}
-
-	if !matchesFilter {
-		return list
-	}
-
-	clusterList, ok := list.(*apiv1.ClusterList)
-	if !ok {
-		return list
-	}
-
-	var filteredClusters []apiv1.Cluster
-	for _, cluster := range clusterList.Items {
-		if cluster.Spec.Monitoring != nil && cluster.Spec.Monitoring.DisableDefaultQueries != nil {
-			if !*cluster.Spec.Monitoring.DisableDefaultQueries {
-				filteredClusters = append(filteredClusters, cluster)
-			}
-		}
-	}
-
-	clusterList.Items = filteredClusters
-	return clusterList
-}

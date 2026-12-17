@@ -65,6 +65,22 @@ func AssertConnection(
 	password string,
 ) {
 	GinkgoHelper()
+	AssertConnectionWithin(env, namespace, service, dbname, user, password, environment.RetryTimeout)
+}
+
+// AssertConnectionWithin is like AssertConnection, with a custom timeout (in
+// seconds). Use it to wait for a Secret change to propagate to the Pod's
+// mounted secrets bundle, which can take much longer than RetryTimeout.
+func AssertConnectionWithin(
+	env *environment.TestingEnvironment,
+	namespace string,
+	service string,
+	dbname string,
+	user string,
+	password string,
+	timeout int,
+) {
+	GinkgoHelper()
 	By(fmt.Sprintf("connecting to the %v service as %v", service, user), func() {
 		Eventually(func(g Gomega) {
 			forwardConn, conn, err := pgutils.ForwardPSQLServiceConnection(
@@ -82,7 +98,7 @@ func AssertConnection(
 			err = row.Scan(&rawValue)
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(strings.TrimSpace(rawValue)).To(BeEquivalentTo("1"))
-		}, environment.RetryTimeout).Should(Succeed())
+		}, timeout).Should(Succeed())
 	})
 }
 
@@ -417,6 +433,23 @@ func AssertApplicationDatabaseConnection(
 	appSecretName string,
 ) {
 	GinkgoHelper()
+	AssertApplicationDatabaseConnectionWithin(
+		env, namespace, clusterName, appUser, appDB, appPassword, appSecretName, environment.RetryTimeout)
+}
+
+// AssertApplicationDatabaseConnectionWithin is like
+// AssertApplicationDatabaseConnection, with a custom timeout (in seconds).
+func AssertApplicationDatabaseConnectionWithin(
+	env *environment.TestingEnvironment,
+	namespace,
+	clusterName,
+	appUser,
+	appDB,
+	appPassword,
+	appSecretName string,
+	timeout int,
+) {
+	GinkgoHelper()
 	By("checking cluster can connect with application database user and password", func() {
 		// Get the app user password from the auto generated -app secret if appPassword is not provided
 		if appPassword == "" {
@@ -434,6 +467,6 @@ func AssertApplicationDatabaseConnection(
 		}
 		rwService := services.GetReadWriteServiceName(clusterName)
 
-		AssertConnection(env, namespace, rwService, appDB, appUser, appPassword)
+		AssertConnectionWithin(env, namespace, rwService, appDB, appUser, appPassword, timeout)
 	})
 }

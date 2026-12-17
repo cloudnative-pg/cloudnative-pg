@@ -49,7 +49,6 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/servicespec"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
-	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
 )
 
 // createPostgresClusterObjects ensures that we have the required global objects
@@ -60,6 +59,16 @@ func (r *ClusterReconciler) createPostgresClusterObjects(ctx context.Context, cl
 	}
 
 	err = r.reconcilePostgresSecrets(ctx, cluster)
+	if err != nil {
+		return err
+	}
+
+	err = r.reconcileBundle(ctx, cluster)
+	if err != nil {
+		return err
+	}
+
+	err = r.reconcileMonitoringBundle(ctx, cluster)
 	if err != nil {
 		return err
 	}
@@ -87,13 +96,6 @@ func (r *ClusterReconciler) createPostgresClusterObjects(ctx context.Context, cl
 	err = r.createRoleBinding(ctx, cluster)
 	if err != nil {
 		return err
-	}
-
-	if !cluster.Spec.Monitoring.AreDefaultQueriesDisabled() {
-		err = r.createOrPatchDefaultMetrics(ctx, cluster)
-		if err != nil {
-			return nil
-		}
 	}
 
 	err = createOrPatchPodMonitor(ctx, r.Client, r.DiscoveryClient, specs.NewClusterPodMonitorManager(cluster))
@@ -747,12 +749,15 @@ func (r *ClusterReconciler) copyPullSecretFromOperator(ctx context.Context, clus
 	return clusterSecretName, nil
 }
 
-// createOrPatchRole ensures that the required role for the instance manager exists and
-// contains the right rules
-func (r *ClusterReconciler) createOrPatchRole(ctx context.Context, cluster *apiv1.Cluster) error {
+// buildRoleOptions gathers the backup origin and the CRD roles associated
+// with the Cluster, needed both to compute the instance manager Role and to
+// build the secrets bundle (they share the same "which secrets are involved"
+// enumeration, see specs.GetInvolvedSecretNames) — kept as a single helper so
+// the two stay in sync by construction rather than by convention.
+func (r *ClusterReconciler) buildRoleOptions(ctx context.Context, cluster *apiv1.Cluster) (specs.RoleOptions, error) {
 	originBackup, err := r.getOriginBackup(ctx, cluster)
 	if err != nil {
-		return err
+		return specs.RoleOptions{}, err
 	}
 
 	// List all the PG roles that will be reconciled by the primary
@@ -769,7 +774,53 @@ func (r *ClusterReconciler) createOrPatchRole(ctx context.Context, cluster *apiv
 			databaseRoleClusterKey: cluster.Name,
 		},
 	); err != nil {
-		return fmt.Errorf("while listing database roles: %w", err)
+		return specs.RoleOptions{}, fmt.Errorf("while listing database roles: %w", err)
+	}
+
+	return specs.RoleOptions{
+		Cluster:      cluster,
+		BackupOrigin: originBackup,
+		Roles:        roleList.Items,
+	}, nil
+}
+
+// hasPodsWithoutBundles checks if any instance Pod of the cluster was created
+// before the Secrets and the ConfigMaps were bundled. Those Pods read them from
+// the API server, so the Role can't revoke the access until they are replaced.
+func (r *ClusterReconciler) hasPodsWithoutBundles(ctx context.Context, cluster *apiv1.Cluster) (bool, error) {
+	var pods corev1.PodList
+	if err := r.List(
+		ctx,
+		&pods,
+		client.InNamespace(cluster.Namespace),
+		client.MatchingLabels{
+			utils.ClusterLabelName: cluster.Name,
+			utils.PodRoleLabelName: string(utils.PodRoleInstance),
+		},
+	); err != nil {
+		return false, fmt.Errorf("while listing the instance pods: %w", err)
+	}
+
+	for i := range pods.Items {
+		if !specs.MountsBundles(&pods.Items[i]) {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// createOrPatchRole ensures that the required role for the instance manager exists and
+// contains the right rules
+func (r *ClusterReconciler) createOrPatchRole(ctx context.Context, cluster *apiv1.Cluster) error {
+	roleOptions, err := r.buildRoleOptions(ctx, cluster)
+	if err != nil {
+		return err
+	}
+
+	roleOptions.ReadAccessToSecretsAndConfigMaps, err = r.hasPodsWithoutBundles(ctx, cluster)
+	if err != nil {
+		return err
 	}
 
 	var role rbacv1.Role
@@ -779,16 +830,10 @@ func (r *ClusterReconciler) createOrPatchRole(ctx context.Context, cluster *apiv
 		}
 
 		r.Recorder.Event(cluster, "Normal", "CreatingRole", "Creating Cluster Role")
-		return r.createRole(ctx, cluster, originBackup, roleList.Items)
+		return r.createRole(ctx, cluster, roleOptions.BackupOrigin, roleOptions.Roles)
 	}
 
-	generatedRole := specs.CreateRole(
-		specs.RoleOptions{
-			Cluster:      cluster,
-			BackupOrigin: originBackup,
-			Roles:        roleList.Items,
-		},
-	)
+	generatedRole := specs.CreateRole(roleOptions)
 	if equality.Semantic.DeepEqual(generatedRole.Rules, role.Rules) {
 		// Everything fine, the two rules have the same content
 		return nil
@@ -804,198 +849,6 @@ func (r *ClusterReconciler) createOrPatchRole(ctx context.Context, cluster *apiv
 		return fmt.Errorf("while patching role: %w", err)
 	}
 
-	return nil
-}
-
-// createOrPatchDefaultMetricsConfigmap ensures that the required configmap containing
-// default monitoring queries exists and contains the latest queries
-func (r *ClusterReconciler) createOrPatchDefaultMetricsConfigmap(ctx context.Context, cluster *apiv1.Cluster) error {
-	contextLogger := log.FromContext(ctx)
-
-	// we extract the operator configMap that needs to be cloned in the namespace where the cluster lives
-	var sourceConfigmap corev1.ConfigMap
-	if err := r.Get(ctx,
-		client.ObjectKey{
-			Name:      configuration.Current.MonitoringQueriesConfigmap,
-			Namespace: configuration.Current.OperatorNamespace,
-		}, &sourceConfigmap); err != nil {
-		if apierrs.IsNotFound(err) {
-			contextLogger.Error(err, "while trying to get default metrics configMap")
-			return nil
-		}
-		return err
-	}
-
-	if _, ok := sourceConfigmap.Data[apiv1.DefaultMonitoringKey]; !ok {
-		contextLogger.Warning("key not found while checking default metrics configMap", "key",
-			apiv1.DefaultMonitoringKey, "configmap_name", sourceConfigmap.Name)
-		return nil
-	}
-
-	if cluster.Namespace == configuration.Current.OperatorNamespace &&
-		configuration.Current.MonitoringQueriesConfigmap == apiv1.DefaultMonitoringConfigMapName {
-		contextLogger.Debug(
-			"skipping default metrics synchronization. The cluster resides in the same namespace of the operator",
-			"clusterNamespace", cluster.Namespace,
-			"clusterName", cluster.Name,
-		)
-		return nil
-	}
-
-	// we clone the configmap in the cluster namespace
-	var targetConfigMap corev1.ConfigMap
-	if err := r.Get(ctx,
-		client.ObjectKey{
-			Name:      apiv1.DefaultMonitoringConfigMapName,
-			Namespace: cluster.Namespace,
-		}, &targetConfigMap); err != nil {
-		if !apierrs.IsNotFound(err) {
-			return err
-		}
-		// if the configMap does not exist we create it
-		newConfigMap := corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      apiv1.DefaultMonitoringConfigMapName,
-				Namespace: cluster.Namespace,
-				Labels: map[string]string{
-					utils.WatchedLabelName:                "true",
-					utils.KubernetesAppManagedByLabelName: utils.ManagerName,
-				},
-			},
-			Data: map[string]string{
-				apiv1.DefaultMonitoringKey: sourceConfigmap.Data[apiv1.DefaultMonitoringKey],
-			},
-		}
-		utils.SetOperatorVersion(&newConfigMap.ObjectMeta, versions.Version)
-		return r.Create(ctx, &newConfigMap)
-	}
-
-	// we check that we own the existing configmap
-	if _, ok := targetConfigMap.Annotations[utils.OperatorVersionAnnotationName]; !ok {
-		contextLogger.Warning("A configmap with the same name as the one the operator would have created for "+
-			"default metrics already exists, without the required annotation",
-			"configmap", targetConfigMap.Name, "annotation", utils.OperatorVersionAnnotationName)
-		return nil
-	}
-
-	if reflect.DeepEqual(sourceConfigmap.Data, targetConfigMap.Data) {
-		// Everything fine, the two secrets are exactly the same
-		return nil
-	}
-
-	// The configuration changed, and we need the patch the configMap we have
-	patchedConfigMap := targetConfigMap.DeepCopy()
-	utils.SetOperatorVersion(&patchedConfigMap.ObjectMeta, versions.Version)
-	patchedConfigMap.Data = sourceConfigmap.Data
-
-	if err := r.Patch(ctx, patchedConfigMap, client.MergeFrom(&targetConfigMap)); err != nil {
-		return fmt.Errorf("while patching default monitoring queries configmap: %w", err)
-	}
-
-	return nil
-}
-
-// createOrPatchDefaultMetricsConfigmap ensures that the required secret containing default
-// monitoring queries exists and contains the latest queries
-func (r *ClusterReconciler) createOrPatchDefaultMetricsSecret(ctx context.Context, cluster *apiv1.Cluster) error {
-	contextLogger := log.FromContext(ctx)
-
-	// We extract the operator configMap that needs to be cloned in the namespace where the cluster lives
-	var sourceSecret corev1.Secret
-	if err := r.Get(ctx,
-		client.ObjectKey{
-			Name:      configuration.Current.MonitoringQueriesSecret,
-			Namespace: configuration.Current.OperatorNamespace,
-		}, &sourceSecret); err != nil {
-		if apierrs.IsNotFound(err) {
-			contextLogger.Error(err, "while trying to get default metrics secret")
-			return nil
-		}
-		return err
-	}
-
-	if _, ok := sourceSecret.Data[apiv1.DefaultMonitoringKey]; !ok {
-		contextLogger.Warning("key not found while checking default metrics secret", "key",
-			apiv1.DefaultMonitoringKey, "secret_name", sourceSecret.Name)
-		return nil
-	}
-
-	if cluster.Namespace == configuration.Current.OperatorNamespace &&
-		configuration.Current.MonitoringQueriesSecret == apiv1.DefaultMonitoringSecretName {
-		contextLogger.Debug(
-			"skipping default metrics synchronization. The cluster resides in the same namespace of the operator",
-			"clusterNamespace", cluster.Namespace,
-			"clusterName", cluster.Name,
-		)
-		return nil
-	}
-
-	// We clone the secret in the cluster namespace
-	var targetSecret corev1.Secret
-	if err := r.Get(ctx,
-		client.ObjectKey{
-			Name:      apiv1.DefaultMonitoringSecretName,
-			Namespace: cluster.Namespace,
-		}, &targetSecret); err != nil {
-		if !apierrs.IsNotFound(err) {
-			return err
-		}
-		// If the secret does not exist we create it
-		newSecret := corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      apiv1.DefaultMonitoringSecretName,
-				Namespace: cluster.Namespace,
-				Labels: map[string]string{
-					utils.WatchedLabelName:                "true",
-					utils.KubernetesAppManagedByLabelName: utils.ManagerName,
-				},
-			},
-			Data: map[string][]byte{
-				apiv1.DefaultMonitoringKey: sourceSecret.Data[apiv1.DefaultMonitoringKey],
-			},
-		}
-		utils.SetOperatorVersion(&newSecret.ObjectMeta, versions.Version)
-		return r.Create(ctx, &newSecret)
-	}
-
-	// We check that we own the existing configmap
-	if _, ok := targetSecret.Annotations[utils.OperatorVersionAnnotationName]; !ok {
-		contextLogger.Warning("A secret with the same name as the one the operator would have created for "+
-			"default metrics already exists, without the required annotation",
-			"secret", targetSecret.Name, "annotation", utils.OperatorVersionAnnotationName)
-		return nil
-	}
-
-	if reflect.DeepEqual(sourceSecret.Data, targetSecret.Data) {
-		// Everything fine, the two secrets are exactly the same
-		return nil
-	}
-
-	// The configuration changed, and we need the patch the secret we have
-	patchedSecret := targetSecret.DeepCopy()
-	utils.SetOperatorVersion(&patchedSecret.ObjectMeta, versions.Version)
-	patchedSecret.Data = sourceSecret.Data
-
-	if err := r.Patch(ctx, patchedSecret, client.MergeFrom(&targetSecret)); err != nil {
-		return fmt.Errorf("while patching default monitoring queries secret: %w", err)
-	}
-
-	return nil
-}
-
-func (r *ClusterReconciler) createOrPatchDefaultMetrics(ctx context.Context, cluster *apiv1.Cluster) (err error) {
-	if configuration.Current.MonitoringQueriesConfigmap != "" {
-		err = r.createOrPatchDefaultMetricsConfigmap(ctx, cluster)
-		if err != nil {
-			return err
-		}
-	}
-	if configuration.Current.MonitoringQueriesSecret != "" {
-		err = r.createOrPatchDefaultMetricsSecret(ctx, cluster)
-		if err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

@@ -787,3 +787,17 @@ var _ = Describe("kube-api-access volume", func() {
 		Expect(volumes).To(ContainElement(createProjectedVolume(&cluster)))
 	})
 })
+
+var _ = Describe("Pods mounting the bundles", func() {
+	It("recognizes the Pods created with the bundle volumes", func() {
+		cluster := &apiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"}}
+
+		pod := &corev1.Pod{Spec: corev1.PodSpec{Volumes: createPostgresVolumes(cluster, "pod-1", nil)}}
+		Expect(MountsBundles(pod)).To(BeTrue())
+	})
+
+	It("recognizes the Pods created before the bundles existed", func() {
+		pod := &corev1.Pod{Spec: corev1.PodSpec{Volumes: []corev1.Volume{{Name: "pgdata"}}}}
+		Expect(MountsBundles(pod)).To(BeFalse())
+	})
+})

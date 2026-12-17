@@ -187,16 +187,15 @@ var _ = Describe("Metrics", Label(tests.LabelObservability), func() {
 
 		clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, metricsClusterName, clusterWithDefaultMetricsFile)
 
-		By("verify default monitoring configMap in cluster namespace", func() {
-			// verify that, configMap should be created in cluster
-			Eventually(func() error {
-				configMap := &corev1.ConfigMap{}
-				err = env.Client.Get(
+		By("verify the default monitoring queries are in the monitoring bundle", func() {
+			Eventually(func(g Gomega) {
+				bundle := &corev1.Secret{}
+				g.Expect(env.Client.Get(
 					env.Ctx,
-					ctrlclient.ObjectKey{Namespace: namespace, Name: defaultMonitoringConfigMapName},
-					configMap)
-				return err
-			}, 10).ShouldNot(HaveOccurred())
+					ctrlclient.ObjectKey{Namespace: namespace, Name: specs.GetMonitoringBundleName(metricsClusterName)},
+					bundle)).To(Succeed())
+				g.Expect(bundle.Data).To(HaveKey(specs.ConfigMapsBundlePrefix + defaultMonitoringConfigMapName))
+			}, 10).Should(Succeed())
 		})
 		cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, metricsClusterName)
 		Expect(err).ToNot(HaveOccurred())

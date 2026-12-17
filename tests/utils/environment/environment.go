@@ -59,6 +59,16 @@ const (
 	// RetryTimeout retry timeout (in seconds) when a client api call or kubectl cli request get failed
 	RetryTimeout = 60
 
+	// SecretMountSyncTimeout is the timeout (in seconds) to use when asserting
+	// something that depends on a Secret change reaching the instance
+	// manager: the operator picks up the source Secret change near-instantly,
+	// but the instance manager only reads it from the secrets bundle mounted
+	// in the Pod, and kubelet's own resync of that mount is not push-based -
+	// it can take well over RetryTimeout, especially on a busy cluster. A
+	// prior run observed the mount still stale after 3 minutes, so this
+	// carries extra headroom past that.
+	SecretMountSyncTimeout = 300
+
 	// StandardSuffix is the suffix for standard images
 	StandardSuffix = "standard-trixie"
 

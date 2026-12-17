@@ -24,8 +24,8 @@ more `ConfigMap` or `Secret` resources (see the
 ["User defined metrics" section](#user-defined-metrics) below for details).
 
 :::info[Important]
-    CloudNativePG, by default, installs a set of [predefined metrics](#default-set-of-metrics)
-    in a `ConfigMap` named `cnpg-default-monitoring`.
+    CloudNativePG, by default, makes a set of [predefined metrics](#default-set-of-metrics)
+    available to every Cluster, under the name `cnpg-default-monitoring`.
 :::
 
 :::info
@@ -847,8 +847,10 @@ You have to set the `MONITORING_QUERIES_CONFIGMAP` or
 respectively to the name of the ConfigMap or the Secret;
 the operator will then use the content of the `queries` key.
 
-Any change to the `queries` content will be immediately reflected on all the
-deployed Clusters using it.
+Any change to the `queries` content will be reflected on all the deployed
+Clusters using it, after the operator has updated their monitoring bundle and
+the kubelet has refreshed it in the Pods (see
+[Secrets bundle](security.md#secrets-bundle)).
 
 The operator installation manifests come with a predefined ConfigMap,
 called `cnpg-default-monitoring`, to be used by all Clusters.
@@ -862,8 +864,10 @@ If you want to disable the default set of metrics, you can:
 
 :::info[Important]
     The ConfigMap or Secret specified via `MONITORING_QUERIES_CONFIGMAP`/`MONITORING_QUERIES_SECRET`
-    will always be copied to the Cluster's namespace with a fixed name: `cnpg-default-monitoring`.
-    So that, if you intend to have default metrics, you should not create a ConfigMap with this name in the cluster's namespace.
+    is always referenced by the Cluster with a fixed name: `cnpg-default-monitoring`.
+    The operator reads it from its own namespace and adds it to the Cluster's
+    monitoring bundle, so a ConfigMap or Secret with that name in the Cluster's
+    namespace is ignored.
 :::
 
 ### Differences with the Prometheus Postgres exporter

@@ -454,13 +454,14 @@ func AssertClusterRestoreWithApplicationDB(
 		const newPassword = "eeh2Zahohx"
 		secretsasserts.AssertUpdateSecret(env, namespace, restoredClusterName, secretName, "password", newPassword, 30)
 
-		pgasserts.AssertApplicationDatabaseConnection(env,
+		pgasserts.AssertApplicationDatabaseConnectionWithin(env,
 			namespace,
 			restoredClusterName,
 			appUser,
 			pgutils.AppDBName,
 			newPassword,
-			secretName)
+			secretName,
+			environment.SecretMountSyncTimeout)
 	})
 }
 
@@ -533,13 +534,14 @@ func AssertClusterWasRestoredWithPITRAndApplicationDB(
 	By("update user application password for restored cluster and verify connectivity", func() {
 		const newPassword = "eeh2Zahohx"
 		secretsasserts.AssertUpdateSecret(env, namespace, clusterName, secretName, "password", newPassword, 30)
-		pgasserts.AssertApplicationDatabaseConnection(env,
+		pgasserts.AssertApplicationDatabaseConnectionWithin(env,
 			namespace,
 			clusterName,
 			appUser,
 			pgutils.AppDBName,
 			newPassword,
-			secretName)
+			secretName,
+			environment.SecretMountSyncTimeout)
 	})
 }
 

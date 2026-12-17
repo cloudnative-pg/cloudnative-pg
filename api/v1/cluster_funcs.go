@@ -1224,7 +1224,51 @@ func (cluster *Cluster) UsesSecret(secret string) bool {
 	}
 
 	// watch the secrets defined in external clusters
-	return cluster.GetExternalClusterSecrets().Has(secret)
+	if cluster.GetExternalClusterSecrets().Has(secret) {
+		return true
+	}
+
+	// The instance manager reads the secrets below from the secrets bundle,
+	// which is only rebuilt when the cluster is reconciled
+	return cluster.usesSecretInBundle(secret)
+}
+
+// usesSecretInBundle checks whether the given secret is one of those the
+// operator copies into the secrets bundle, beyond the ones already tracked
+// by UsesSecret: object store credentials (including the SSE-C key),
+// the LDAP bind password and the endpoint CAs.
+func (cluster *Cluster) usesSecretInBundle(secret string) bool {
+	if secret == "" {
+		return false
+	}
+
+	if secret == cluster.GetLDAPSecretName() {
+		return true
+	}
+
+	if cluster.Spec.Backup != nil && cluster.Spec.Backup.BarmanObjectStore != nil &&
+		slices.Contains(cluster.Spec.Backup.BarmanObjectStore.SecretNames(), secret) {
+		return true
+	}
+
+	if bootstrap := cluster.Spec.Bootstrap; bootstrap != nil && bootstrap.Recovery != nil &&
+		bootstrap.Recovery.Backup != nil && bootstrap.Recovery.Backup.EndpointCA != nil &&
+		bootstrap.Recovery.Backup.EndpointCA.Name == secret {
+		return true
+	}
+
+	for _, externalCluster := range cluster.Spec.ExternalClusters {
+		store := externalCluster.BarmanObjectStore
+		if store == nil {
+			continue
+		}
+		if slices.Contains(store.SecretNames(), secret) ||
+			(store.EndpointCA != nil && store.EndpointCA.Name == secret) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // UsesConfigMap checks whether a given secret is used by a Cluster

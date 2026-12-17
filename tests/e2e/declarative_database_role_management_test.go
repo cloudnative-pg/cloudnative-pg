@@ -566,7 +566,8 @@ var _ = Describe("Declarative role management", Label(tests.LabelSmoke, tests.La
 
 				By("checking if we can connect to PostgreSQL using the new password", func() {
 					rwService := services.GetReadWriteServiceName(clusterName)
-					pgasserts.AssertConnection(env, namespace, rwService, postgres.PostgresDBName, pgRoleName, newPassword)
+					pgasserts.AssertConnectionWithin(env, namespace, rwService, postgres.PostgresDBName, pgRoleName, newPassword,
+						SecretMountSyncTimeout)
 				})
 			})
 		})
@@ -638,8 +639,8 @@ var _ = Describe("Declarative role management", Label(tests.LabelSmoke, tests.La
 
 				By("checking if we can connect to PostgreSQL using the generated password", func() {
 					rwService := services.GetReadWriteServiceName(clusterName)
-					pgasserts.AssertConnection(env, namespace, rwService, postgres.PostgresDBName,
-						pgRoleName, generatedPassword)
+					pgasserts.AssertConnectionWithin(env, namespace, rwService, postgres.PostgresDBName,
+						pgRoleName, generatedPassword, SecretMountSyncTimeout)
 				})
 
 				By("requesting a lifetime for the generated password", func() {
@@ -709,8 +710,8 @@ var _ = Describe("Declarative role management", Label(tests.LabelSmoke, tests.La
 
 				By("checking if we can connect to PostgreSQL using the rotated password", func() {
 					rwService := services.GetReadWriteServiceName(clusterName)
-					pgasserts.AssertConnection(env, namespace, rwService, postgres.PostgresDBName,
-						pgRoleName, rotatedPassword)
+					pgasserts.AssertConnectionWithin(env, namespace, rwService, postgres.PostgresDBName,
+						pgRoleName, rotatedPassword, SecretMountSyncTimeout)
 				})
 
 				By("rotating the password on request, with no lifetime configured", func() {
@@ -758,8 +759,8 @@ var _ = Describe("Declarative role management", Label(tests.LabelSmoke, tests.La
 
 				By("checking if we can connect to PostgreSQL using the password rotated on request", func() {
 					rwService := services.GetReadWriteServiceName(clusterName)
-					pgasserts.AssertConnection(env, namespace, rwService, postgres.PostgresDBName,
-						pgRoleName, rotatedPassword)
+					pgasserts.AssertConnectionWithin(env, namespace, rwService, postgres.PostgresDBName,
+						pgRoleName, rotatedPassword, SecretMountSyncTimeout)
 				})
 
 				By("regenerating the password into a renamed Secret", func() {
@@ -799,8 +800,8 @@ var _ = Describe("Declarative role management", Label(tests.LabelSmoke, tests.La
 
 				By("checking if we can connect to PostgreSQL using the renamed Secret", func() {
 					rwService := services.GetReadWriteServiceName(clusterName)
-					pgasserts.AssertConnection(env, namespace, rwService, postgres.PostgresDBName,
-						pgRoleName, renamedPassword)
+					pgasserts.AssertConnectionWithin(env, namespace, rwService, postgres.PostgresDBName,
+						pgRoleName, renamedPassword, SecretMountSyncTimeout)
 				})
 
 				// The name the password was generated into is only recorded in

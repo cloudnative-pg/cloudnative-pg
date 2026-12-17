@@ -2250,3 +2250,61 @@ var _ = Describe("requireWALArchivingPluginOrDelete", func() {
 		Expect(podExists(ctx, replica.Pod.Name)).To(BeTrue())
 	})
 })
+
+var _ = Describe("Filtering clusters by the password secret of a DatabaseRole", func() {
+	newRole := func(clusterName string, mutate func(role *apiv1.DatabaseRole)) apiv1.DatabaseRole {
+		role := apiv1.DatabaseRole{
+			Spec: apiv1.DatabaseRoleSpec{
+				RoleConfiguration: apiv1.RoleConfiguration{
+					Name:           "app",
+					PasswordSecret: &apiv1.LocalObjectReference{Name: "role-password"},
+				},
+				ClusterRef: corev1.LocalObjectReference{Name: clusterName},
+			},
+		}
+		if mutate != nil {
+			mutate(&role)
+		}
+		return role
+	}
+
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "role-password", Namespace: "default"}}
+
+	It("returns the cluster of every role using the secret", func() {
+		requests := filterClustersWithDatabaseRoleUsingSecret(secret, []apiv1.DatabaseRole{
+			newRole("cluster-a", nil),
+			newRole("cluster-b", nil),
+		})
+
+		Expect(requests).To(ConsistOf(
+			reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "cluster-a"}},
+			reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "cluster-b"}},
+		))
+	})
+
+	It("ignores the roles using another secret", func() {
+		requests := filterClustersWithDatabaseRoleUsingSecret(secret, []apiv1.DatabaseRole{
+			newRole("cluster-a", func(role *apiv1.DatabaseRole) {
+				role.Spec.PasswordSecret.Name = "another-secret"
+			}),
+		})
+
+		Expect(requests).To(BeEmpty())
+	})
+
+	It("ignores the roles without a password secret", func() {
+		requests := filterClustersWithDatabaseRoleUsingSecret(secret, []apiv1.DatabaseRole{
+			newRole("cluster-a", func(role *apiv1.DatabaseRole) { role.Spec.PasswordSecret = nil }),
+		})
+
+		Expect(requests).To(BeEmpty())
+	})
+
+	It("ignores the roles with the password disabled", func() {
+		requests := filterClustersWithDatabaseRoleUsingSecret(secret, []apiv1.DatabaseRole{
+			newRole("cluster-a", func(role *apiv1.DatabaseRole) { role.Spec.DisablePassword = true }),
+		})
+
+		Expect(requests).To(BeEmpty())
+	})
+})

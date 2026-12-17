@@ -182,15 +182,6 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	if cluster == nil || cluster.GetDeletionTimestamp() != nil {
-		if err := r.deleteDanglingMonitoringQueries(ctx, req.Namespace); err != nil {
-			contextLogger.Error(
-				err,
-				"error while deleting dangling monitoring configMap",
-				"configMapName", apiv1.DefaultMonitoringConfigMapName,
-				"namespace", req.Namespace,
-			)
-			return ctrl.Result{}, err
-		}
 		if err := r.notifyDeletionToOwnedResources(ctx, req.NamespacedName); err != nil {
 			// Optimistic locking conflict is transient - requeue to retry
 			if apierrs.IsConflict(err) {
@@ -1673,9 +1664,46 @@ func (r *ClusterReconciler) mapSecretsToClusters() handler.MapFunc {
 			log.FromContext(ctx).Error(err, "while getting cluster list", "namespace", secret.Namespace)
 			return nil
 		}
-		// build requests for cluster referring the secret
-		return filterClustersUsingSecret(clusters, secret)
+
+		// build requests for clusters referring the secret directly
+		requests := filterClustersUsingSecret(clusters, secret)
+
+		// DatabaseRole password secrets aren't reflected in Cluster.Spec/Status,
+		// so filterClustersUsingSecret alone can't see them: list the
+		// DatabaseRoles in this namespace and match those separately. Any
+		// duplicate request is deduplicated by the controller's workqueue.
+		var databaseRoles apiv1.DatabaseRoleList
+		if err := r.List(ctx, &databaseRoles, client.InNamespace(secret.Namespace)); err != nil {
+			log.FromContext(ctx).Error(err, "while getting DatabaseRole list", "namespace", secret.Namespace)
+			return requests
+		}
+
+		return append(requests, filterClustersWithDatabaseRoleUsingSecret(secret, databaseRoles.Items)...)
 	}
+}
+
+// filterClustersWithDatabaseRoleUsingSecret returns a reconcile.Request for the
+// cluster of every DatabaseRole whose password secret is the given secret.
+func filterClustersWithDatabaseRoleUsingSecret(
+	secret *corev1.Secret,
+	databaseRoles []apiv1.DatabaseRole,
+) (requests []reconcile.Request) {
+	for i := range databaseRoles {
+		role := &databaseRoles[i]
+		if role.Spec.DisablePassword || role.Spec.PasswordSecret == nil {
+			continue
+		}
+		if role.Spec.GetRoleSecretName() != secret.Name {
+			continue
+		}
+		requests = append(requests, reconcile.Request{
+			NamespacedName: types.NamespacedName{
+				Name:      role.Spec.ClusterRef.Name,
+				Namespace: secret.Namespace,
+			},
+		})
+	}
+	return requests
 }
 
 func (r *ClusterReconciler) getClustersForSecretsOrConfigMapsToClustersMapper(
@@ -1693,10 +1721,9 @@ func (r *ClusterReconciler) getClustersForSecretsOrConfigMapsToClustersMapper(
 	if object.GetNamespace() == configuration.Current.OperatorNamespace &&
 		((isConfigMap && object.GetName() == configuration.Current.MonitoringQueriesConfigmap) ||
 			(isSecret && object.GetName() == configuration.Current.MonitoringQueriesSecret)) {
-		// The events in MonitoringQueriesSecrets impacts all the clusters.
-		// We proceed to fetch all the clusters and create a reconciliation request for them.
-		// This works as long as the replicated MonitoringQueriesConfigmap in the different namespaces
-		// have the same name.
+		// The events in MonitoringQueriesSecrets impacts all the clusters using
+		// the default queries, which are read from the operator namespace.
+		// We proceed to fetch them and create a reconciliation request for them.
 		//
 		// See cluster.UsesSecret method
 		err = r.List(
