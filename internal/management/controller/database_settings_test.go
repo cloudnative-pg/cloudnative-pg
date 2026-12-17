@@ -227,6 +227,8 @@ var _ = Describe("Database settings", func() {
 		}
 
 		It("does not touch the database without settings", func(ctx SpecContext) {
+			// without a connection, any statement would panic
+			db = nil
 			Expect(reconcile(ctx)).To(BeEmpty())
 		})
 
