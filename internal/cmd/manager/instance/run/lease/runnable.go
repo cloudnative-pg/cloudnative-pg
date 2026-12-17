@@ -36,6 +36,7 @@ import (
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/management/watchdog"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
 
 const (
@@ -159,6 +160,16 @@ type Runnable struct {
 	// monitorLeaseAge can be unit-tested without real network calls.
 	checkStepDown func(cluster *apiv1.Cluster, ourIdentity string) (bool, error)
 
+	// finalPosition is the position read from pg_control once PostgreSQL
+	// stopped cleanly, set by PublishFinalPosition. Every later write of the
+	// lease publishes it, the renewals and the release alike.
+	finalPosition atomic.Pointer[utils.LeasePosition]
+
+	// finalPublished is closed once the API server returned the lease with
+	// the final position and this pod as the holder
+	finalPublished     chan struct{}
+	finalPublishedOnce sync.Once
+
 	// readControldata returns the output of pg_controldata. It is a field
 	// (defaulting to the one of the instance) so that the position published at
 	// release can be unit-tested without a PGDATA.
@@ -206,6 +217,8 @@ func New(
 		activateCh:    make(chan struct{}),
 		heldCh:        make(chan struct{}),
 		checkStepDown: shouldStepDown,
+
+		finalPublished: make(chan struct{}),
 	}
 	result.readControldata = instance.GetPgControldata
 	result.queryLivePosition = result.queryInstanceLivePosition
@@ -224,6 +237,7 @@ func New(
 			Client: &annotatingLeasesGetter{
 				LeasesGetter: kubeClient.CoordinationV1(),
 				source:       result.positionSource,
+				written:      result.leaseWritten,
 			},
 			LockConfig: resourcelock.ResourceLockConfig{
 				// Identity is the pod name alone. The operator creates Pods
