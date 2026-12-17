@@ -678,7 +678,14 @@ func (r *ClusterReconciler) evaluatePodReadinessGuards(
 		hasHTTPStatus := firstInstance.HasHTTPStatus()
 		isPodReady := firstInstance.IsPodReady
 
-		if hasHTTPStatus && !isPodReady && !firstInstance.IsFenced {
+		// A primary whose plugin sidecar did not come back after its image was
+		// replaced in place is not ready until the sidecar is: waiting here
+		// would keep reconcilePluginImages from replacing a broken image. It
+		// is the target primary already, so no instance is elected.
+		sidecarNotSettled := firstInstance.Pod.Name == cluster.Status.TargetPrimary &&
+			isPluginImagesRestartPending(firstInstance.Pod, time.Now())
+
+		if hasHTTPStatus && !isPodReady && !firstInstance.IsFenced && !sidecarNotSettled {
 			// The readiness probe status from the kubelet has not been refreshed
 			// yet, so we wait rather than electing a primary that Kubernetes will
 			// refuse to route traffic to.

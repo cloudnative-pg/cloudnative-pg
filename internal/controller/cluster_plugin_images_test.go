@@ -42,6 +42,7 @@ import (
 	rolloutManager "github.com/cloudnative-pg/cloudnative-pg/internal/controller/rollout"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/persistentvolumeclaim"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
@@ -585,6 +586,76 @@ var _ = Describe("In-place replacement of the plugin images", func() {
 
 			_, err := reconcile(ctx)
 			Expect(err).To(Equal(ErrNextLoop))
+		})
+
+		// The kubelet kills the sidecar before it pulls the new image: when the
+		// image cannot start, the pod is not ready while PostgreSQL keeps running
+		// and reporting its status.
+		It("replaces a broken image on a primary that is not ready, through the reconciliation steps",
+			func(ctx SpecContext) {
+				pluginCtx := pluginClient.SetPluginClientInContext(ctx, plugins)
+				statuses.Items = statuses.Items[:1]
+				statuses.Items[0].IsPrimary = true
+				cluster.Spec.Instances = 1
+				cluster.Status.Instances = 1
+				cluster.Status.ReadyInstances = 1
+
+				Expect(reconcile(ctx)).To(BeTrue())
+				Expect(patchedPod).To(Equal("cluster-images-1"))
+
+				// the sidecar did not come back: its status keeps the killed container
+				pod := statuses.Items[0].Pod
+				sidecar := &pod.Status.InitContainerStatuses[0]
+				sidecar.Ready = false
+				sidecar.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed"}}
+				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}}
+				statuses.Items[0].IsPodReady = false
+
+				// the image is fixed
+				plugins.image = "plugin:3"
+
+				cluster.Spec.StorageConfiguration = apiv1.StorageConfiguration{Size: "1G"}
+				resources := &managedResources{
+					instances: corev1.PodList{Items: []corev1.Pod{*pod}},
+					pvcs: corev1.PersistentVolumeClaimList{
+						Items: newFakePVC(r.Client, cluster, 1, persistentvolumeclaim.StatusReady),
+					},
+				}
+
+				// the steps of the reconciliation, in their order
+				Expect(r.evaluatePodReadinessGuards(pluginCtx, cluster, *statuses)).To(BeZero())
+				switchover, err := r.handleSwitchover(pluginCtx, cluster, resources, *statuses)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(switchover).To(BeNil())
+				_, err = r.reconcileResources(pluginCtx, cluster, resources, *statuses)
+				Expect(err).To(Equal(ErrNextLoop))
+
+				live, recorded := sidecarOf(ctx, "cluster-images-1")
+				Expect(live.Image).To(Equal("plugin:3"))
+				Expect(recorded.Image).To(Equal("plugin:3"))
+				Expect(cluster.Status.TargetPrimary).To(Equal("cluster-images-1"))
+			})
+
+		// Electing an instance whose pod is not ready gives a primary that the
+		// read-write Service does not route to
+		It("keeps the readiness guard on a replica whose sidecar did not come back", func(ctx SpecContext) {
+			Expect(reconcile(ctx)).To(BeTrue())
+			Expect(patchedPod).To(Equal("cluster-images-3"))
+
+			replica := statuses.Items[2]
+			sidecar := &replica.Pod.Status.InitContainerStatuses[0]
+			sidecar.Ready = false
+			sidecar.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed"}}
+			replica.IsPodReady = false
+
+			// the primary is down: it does not report its status, and sorts last
+			primaryStatus := statuses.Items[0]
+			primaryStatus.Error = errors.New("unreachable")
+			primaryStatus.IsPodReady = false
+			statuses.Items = []postgres.PostgresqlStatus{replica, primaryStatus}
+
+			pluginCtx := pluginClient.SetPluginClientInContext(ctx, plugins)
+			Expect(r.evaluatePodReadinessGuards(pluginCtx, cluster, *statuses).RequeueAfter).To(Equal(10 * time.Second))
 		})
 
 		It("does not replace the image when something else changed", func(ctx SpecContext) {
