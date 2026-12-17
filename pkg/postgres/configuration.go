@@ -208,10 +208,6 @@ cnpg_metrics_exporter {{.Username}} cnpg_metrics_exporter
 	// server certificates
 	ServerCACertificateLocation = CertificatesDir + "server-ca.crt"
 
-	// BackupTemporaryDirectory provides a path to backup temporary files
-	// needed in the recovery process
-	BackupTemporaryDirectory = ScratchDataDirectory + "/backup"
-
 	// RecoveryTemporaryDirectory provides a path to store temporary files
 	// needed in the recovery process
 	RecoveryTemporaryDirectory = ScratchDataDirectory + "/recovery"

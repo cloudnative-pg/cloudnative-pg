@@ -896,7 +896,6 @@ var _ = Describe("configuration change validation", func() {
 				},
 			},
 		}
-		Expect(cluster.Spec.Backup.IsBarmanBackupConfigured()).To(BeTrue())
 		Expect(v.validateConfiguration(cluster)).To(HaveLen(1))
 	})
 
@@ -917,7 +916,6 @@ var _ = Describe("configuration change validation", func() {
 				},
 			},
 		}
-		Expect(cluster.Spec.Backup.IsBarmanBackupConfigured()).To(BeTrue())
 		Expect(v.validateConfiguration(cluster)).To(BeEmpty())
 	})
 
@@ -938,7 +936,6 @@ var _ = Describe("configuration change validation", func() {
 				},
 			},
 		}
-		Expect(cluster.Spec.Backup.IsBarmanBackupConfigured()).To(BeTrue())
 		Expect(v.validateConfiguration(cluster)).To(BeEmpty())
 	})
 
