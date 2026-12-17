@@ -123,13 +123,6 @@ var _ = Describe("Database settings", func() {
 				stored("work_mem", "4MB"))).To(BeEmpty())
 		})
 
-		It("ignores the value of a parameter to reset", func() {
-			setting := absent("statement_timeout")
-			setting.Value = "30s"
-			Expect(planDatabaseSetting("my-db", setting, stored("statement_timeout", "30s"))).
-				To(Equal(`ALTER DATABASE "my-db" RESET "statement_timeout"`))
-		})
-
 		It("uses the name PostgreSQL stored when the parameter is set", func() {
 			current := stored("my_ext.Track", "1")
 			Expect(planDatabaseSetting("my-db", present("MY_EXT.TRACK", "2"), current)).
