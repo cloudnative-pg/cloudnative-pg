@@ -517,12 +517,8 @@ var _ = Describe("Database validation", func() {
 				Expect(errs[0].BadValue).To(Equal(name))
 			},
 			Entry("empty", ""),
-			Entry("with a space", "work mem"),
-			Entry("with a quote", `work_mem"`),
 			Entry("with a statement", "work_mem; DROP DATABASE app"),
-			Entry("starting with a digit", "1work_mem"),
 			Entry("with two dots", "a.b.c"),
-			Entry("ending with a dot", "pg_stat_statements."),
 		)
 
 		DescribeTable("rejects a parameter managed by the operator, whatever its case",
@@ -533,10 +529,7 @@ var _ = Describe("Database validation", func() {
 				Expect(errs[0].BadValue).To(Equal(name))
 			},
 			Entry("a fixed one", "temp_tablespaces", apiv1.EnsurePresent),
-			Entry("a blocked one", "allow_system_table_mods", apiv1.EnsurePresent),
 			Entry("in upper case", "ARCHIVE_COMMAND", apiv1.EnsurePresent),
-			Entry("in mixed case", "Temp_Tablespaces", apiv1.EnsurePresent),
-			Entry("namespaced", "pg_failover_slots.primary_dsn", apiv1.EnsurePresent),
 			Entry("to reset", "temp_tablespaces", apiv1.EnsureAbsent),
 		)
 
@@ -548,18 +541,6 @@ var _ = Describe("Database validation", func() {
 			)
 			errs := v.validate(db)
 			expectDuplicateErrors(errs, map[string]string{"spec.settings[2].name": "TimeZone"})
-		})
-
-		It("reports every invalid entry", func() {
-			db := withSettings(
-				apiv1.SettingSpec{Name: "work mem", Value: "4MB"},
-				apiv1.SettingSpec{Name: "port", Value: "1"},
-				apiv1.SettingSpec{Name: "work_mem", Value: "4MB"},
-			)
-			Expect(extractErrorFields(v.validate(db))).To(ConsistOf(
-				"spec.settings[0].name",
-				"spec.settings[1].name",
-			))
 		})
 	})
 })

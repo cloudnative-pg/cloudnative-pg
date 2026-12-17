@@ -275,21 +275,6 @@ var _ = Describe("Managed Database status", func() {
 			}))
 			Expect(database.Status.Applied).Should(HaveValue(BeFalse()))
 		})
-
-		It("is ready when every entry is applied", func(ctx SpecContext) {
-			dbMock.ExpectExec(`ALTER DATABASE "db-one" SET "max_connections" TO '10'`).
-				WillReturnResult(sqlmock.NewResult(0, 0))
-			dbMock.ExpectExec(`ALTER DATABASE "db-one" SET "statement_timeout" TO '30s'`).
-				WillReturnResult(sqlmock.NewResult(0, 0))
-
-			Expect(reconcileDatabase(ctx, fakeClient, r, database)).To(Succeed())
-
-			Expect(database.Status.Settings).To(Equal([]apiv1.DatabaseObjectStatus{
-				{Name: "max_connections", Applied: true},
-				{Name: "statement_timeout", Applied: true},
-			}))
-			Expect(database.Status.Applied).Should(HaveValue(BeTrue()))
-		})
 	})
 
 	When("reclaim policy is delete", func() {

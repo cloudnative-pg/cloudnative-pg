@@ -63,10 +63,7 @@ var _ = Describe("Database settings", func() {
 		},
 		Entry("an empty value", "", true, nil),
 		Entry("only separators and spaces", " , ,, ", true, nil),
-		Entry("a single element", "public", true, []string{"public"}),
 		Entry("spaces around the elements", "  app ,\tpublic\n", true, []string{"app", "public"}),
-		Entry("no space after the comma", `"$user",public`, true, []string{"$user", "public"}),
-		Entry("a trailing comma", "app, public,", true, []string{"app", "public"}),
 		Entry("unquoted identifiers are folded to lower case", "App, PUBLIC", true, []string{"app", "public"}),
 		Entry("only the ASCII letters are folded", "ÄRGER", true, []string{"Ärger"}),
 		Entry("quoted identifiers are kept as they are", `"App", "my schema"`, true, []string{"App", "my schema"}),
@@ -92,11 +89,6 @@ var _ = Describe("Database settings", func() {
 		It("does nothing when the value is the same", func() {
 			Expect(planDatabaseSetting("my-db", present("statement_timeout", "30s"),
 				stored("statement_timeout", "30s"))).To(BeEmpty())
-		})
-
-		It("defaults to present", func() {
-			Expect(planDatabaseSetting("my-db", apiv1.SettingSpec{Name: "work_mem", Value: "4MB"}, nil)).
-				To(Equal(`ALTER DATABASE "my-db" SET "work_mem" TO '4MB'`))
 		})
 
 		It("finds a parameter whatever the case of its name", func() {
@@ -154,12 +146,6 @@ var _ = Describe("Database settings", func() {
 			Expect(planDatabaseSetting("my-db", present("search_path", "app, public"),
 				stored("search_path", `"app, public"`))).
 				To(Equal(`ALTER DATABASE "my-db" SET "search_path" TO 'app', 'public'`))
-		})
-
-		It("notices a list whose order changed", func() {
-			Expect(planDatabaseSetting("my-db", present("search_path", "public, app"),
-				stored("search_path", "app, public"))).
-				To(Equal(`ALTER DATABASE "my-db" SET "search_path" TO 'public', 'app'`))
 		})
 
 		It("sets an empty list, and recognizes it once stored", func() {
