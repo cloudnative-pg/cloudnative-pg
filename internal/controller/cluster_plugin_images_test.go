@@ -180,19 +180,33 @@ var _ = Describe("In-place replacement of the plugin images", func() {
 		}
 	})
 
-	// reconcile runs the step with the plugin as it is now
+	// reconcile runs the step with the plugin as it is now, and tells whether
+	// it replaced the images of a pod
 	reconcile := func(ctx context.Context) (bool, error) {
-		replaced, _, err := r.reconcilePluginImages(
+		patches := podPatches
+		res, err := r.reconcilePluginImages(
 			pluginClient.SetPluginClientInContext(ctx, plugins), cluster, statuses)
-		return replaced, err
+		if errors.Is(err, ErrNextLoop) && res.IsZero() && patchErr == nil && podPatches > patches {
+			return true, nil
+		}
+		return false, err
 	}
 
 	// reconcileWithWait is reconcile, telling how long to wait before looking again
 	reconcileWithWait := func(ctx context.Context) (bool, time.Duration) {
-		replaced, wait, err := r.reconcilePluginImages(
+		patches := podPatches
+		res, err := r.reconcilePluginImages(
 			pluginClient.SetPluginClientInContext(ctx, plugins), cluster, statuses)
+		if res.RequeueAfter > 0 {
+			Expect(err).To(Equal(ErrNextLoop))
+			return false, res.RequeueAfter
+		}
+		if podPatches > patches {
+			Expect(err).To(Equal(ErrNextLoop))
+			return true, 0
+		}
 		Expect(err).ToNot(HaveOccurred())
-		return replaced, wait
+		return false, 0
 	}
 
 	// sidecarOf returns the sidecar of a pod, as the pod has it and as the

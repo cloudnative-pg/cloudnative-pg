@@ -1241,14 +1241,8 @@ func (r *ClusterReconciler) reconcilePods(
 	// Replace the images of the plugin sidecars in place, if the cluster asks
 	// for it. This must happen before waiting for the Pods to be ready, as a
 	// Pod with a broken sidecar is not ready and has to be fixed.
-	replaced, wait, err := r.reconcilePluginImages(ctx, cluster, &instancesStatus)
-	switch {
-	case err != nil:
-		return ctrl.Result{}, err
-	case replaced:
-		return ctrl.Result{}, ErrNextLoop
-	case wait > 0:
-		return ctrl.Result{RequeueAfter: wait}, ErrNextLoop
+	if res, err := r.reconcilePluginImages(ctx, cluster, &instancesStatus); err != nil {
+		return res, err
 	}
 
 	// Stop acting here if there are non-ready Pods unless in maintenance reusing PVCs.

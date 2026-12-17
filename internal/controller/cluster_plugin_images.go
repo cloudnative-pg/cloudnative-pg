@@ -28,6 +28,7 @@ import (
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	corev1 "k8s.io/api/core/v1"
 	apierrs "k8s.io/apimachinery/pkg/api/errors"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -129,8 +130,10 @@ func (r *ClusterReconciler) isPluginImagesReplacementRejected(pod *corev1.Pod) b
 }
 
 // reconcilePluginImages replaces the images of the plugin sidecars on the
-// instances that need it, one pod at a time, and reports whether it did. It
-// does nothing unless the cluster asks for in-place updates of plugins.
+// instances that need it, one pod at a time. It does nothing unless the
+// cluster asks for in-place updates of plugins. It returns ErrNextLoop when
+// the reconciliation has to stop here: after it replaced the images of a pod,
+// and, with the time to look again, while a restarted sidecar is settling.
 //
 // This runs before the reconciliation waits for all the instances to be
 // ready, because a pod with a broken sidecar is not ready, and it must be
@@ -156,9 +159,18 @@ func (r *ClusterReconciler) reconcilePluginImages(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
 	instancesStatus *postgres.PostgresqlStatusList,
-) (replaced bool, wait time.Duration, err error) {
+) (ctrl.Result, error) {
 	if cluster.Spec.PluginsUpdateStrategy != apiv1.PluginsUpdateStrategyInPlace {
-		return false, 0, nil
+		return ctrl.Result{}, nil
+	}
+
+	// The reconciliation that follows a replacement sees the sidecar restart
+	replace := func(pod, replacedPod *corev1.Pod) (ctrl.Result, error) {
+		replaced, err := r.replacePluginImagesInPlace(ctx, cluster, pod, replacedPod)
+		if replaced {
+			err = ErrNextLoop
+		}
+		return ctrl.Result{}, err
 	}
 
 	now := time.Now()
@@ -197,8 +209,7 @@ func (r *ClusterReconciler) reconcilePluginImages(
 		needing = append(needing, pod.Name)
 
 		if !isInstanceSettled(status, now) {
-			replaced, err = r.replacePluginImagesInPlace(ctx, cluster, pod, replacedPod)
-			return replaced, 0, err
+			return replace(pod, replacedPod)
 		}
 
 		switch {
@@ -213,20 +224,22 @@ func (r *ClusterReconciler) reconcilePluginImages(
 		nextReplica = primary
 	}
 	if nextReplica == nil {
-		return false, 0, nil
+		return ctrl.Result{}, nil
 	}
 
 	if !allSettled {
 		// A change of an instance wakes the operator up, but time that passes
 		// does not
-		wait = settleWait(instancesStatus, now)
+		wait := settleWait(instancesStatus, now)
 		log.FromContext(ctx).Debug("Not replacing the plugin images yet, waiting for the instances to settle",
 			"needingReplacement", needing, "notSettled", unsettled, "recheckAfter", wait)
-		return false, wait, nil
+		if wait > 0 {
+			return ctrl.Result{RequeueAfter: wait}, ErrNextLoop
+		}
+		return ctrl.Result{}, nil
 	}
 
-	replaced, err = r.replacePluginImagesInPlace(ctx, cluster, nextReplica.pod, nextReplica.replacedPod)
-	return replaced, 0, err
+	return replace(nextReplica.pod, nextReplica.replacedPod)
 }
 
 // isInstanceSettled tells whether an instance is ready, and the kubelet has
