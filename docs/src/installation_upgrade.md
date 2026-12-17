@@ -300,9 +300,12 @@ be used:
   only `barmanObjectStore` is rejected on creation. A recovery taken from a
   `Backup` with the `barmanObjectStore` method is not rejected: it fails.
 
-A `Cluster` that still defines `.spec.backup.barmanObjectStore` when the
-operator is upgraded is flagged as invalid: its phase becomes
-`Invalid cluster definition` and the operator stops reconciling it.
+A `Cluster` that still depends on the native support when the operator is
+upgraded is flagged as invalid. This applies to a cluster that defines
+`.spec.backup.barmanObjectStore`, to a replica cluster that follows its source
+only through an object store, and to a cluster that has not completed a
+recovery from an object store. Its phase becomes `Invalid cluster definition`
+and the operator stops reconciling it.
 
 - The instance Pods are left as they are. They keep running the instance
   manager of the previous version, which continues to archive the WAL files.
@@ -313,9 +316,27 @@ operator is upgraded is flagged as invalid: its phase becomes
   scheduling backups and report the error in their status. The `Backup`
   resources that already completed are left untouched.
 
-The cluster can still be updated. Once it is migrated to the plugin, and
-`.spec.backup.barmanObjectStore` is no longer part of its definition, the
-operator starts reconciling it again and rolls out the new instance manager.
+The cluster can still be updated. Once it no longer depends on the native
+support, the operator starts reconciling it again and rolls out the new
+instance manager.
+
+To migrate the cluster, remove `.spec.backup.barmanObjectStore` and add the
+plugin in a single update. A WAL archiver plugin is rejected while
+`.spec.backup.barmanObjectStore` is set, so the two changes cannot be applied
+one after the other:
+
+```yaml
+spec:
+  plugins:
+  - name: barman-cloud.cloudnative-pg.io
+    isWALArchiver: true
+    parameters:
+      barmanObjectName: <OBJECT-STORE-NAME>
+```
+
+To fix a replica cluster, add `connectionParameters` or a `plugin` to the
+source external cluster, as described in the
+["Replica clusters"](replica_cluster.md) section.
 
 :::info[Important]
 An object store left in `.spec.externalClusters` by a past recovery does not
