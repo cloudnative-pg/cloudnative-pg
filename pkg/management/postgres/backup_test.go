@@ -23,13 +23,16 @@ import (
 	"context"
 	"os"
 	"strings"
+	"time"
 
 	barmanBackup "github.com/cloudnative-pg/barman-cloud/pkg/backup"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -132,6 +135,10 @@ var _ = Describe("testing backup command", func() {
 			Log:      log.FromContext(context.Background()),
 			Instance: &Instance{},
 		}
+
+		origBackoff := retryUntilWalArchiveWorking
+		retryUntilWalArchiveWorking = wait.Backoff{Steps: 1}
+		DeferCleanup(func() { retryUntilWalArchiveWorking = origBackoff })
 	})
 
 	It("should fail and update cluster and backup resource", func() {
@@ -144,6 +151,46 @@ var _ = Describe("testing backup command", func() {
 		Expect(clusterCond.Reason).To(Equal(string(apiv1.ConditionReasonLastBackupFailed)))
 
 		Expect(backup.Status.Error).To(Equal(clusterCond.Message))
+	})
+
+	It("should not wait for WAL archiving before returning from Start", func(ctx SpecContext) {
+		// With this backoff a WAL archiving check inside Start would keep it
+		// from returning for one hour
+		retryUntilWalArchiveWorking = wait.Backoff{Duration: time.Hour, Steps: 2}
+
+		// The credentials of this cluster do not exist, so Start stops there,
+		// after the point where it used to wait for WAL archiving
+		result := make(chan error, 1)
+		go func() { result <- backupCommand.Start(ctx) }()
+		Eventually(result).WithTimeout(10 * time.Second).Should(
+			Receive(MatchError(ContainSubstring("cannot recover backup credentials"))))
+	})
+
+	It("should fail the backup when WAL archiving is not working", func(ctx SpecContext) {
+		// No PostgreSQL is running here, so the WAL archiving check fails
+		// while connecting, before it can query pg_stat_archiver
+		// The check can last minutes, so the cluster held by the command is
+		// stale by the time the failure is recorded
+		var liveCluster apiv1.Cluster
+		Expect(backupCommand.Client.Get(ctx, client.ObjectKeyFromObject(cluster), &liveCluster)).To(Succeed())
+		liveCluster.Status.CurrentPrimary = "test-cluster-1"
+		Expect(backupCommand.Client.Status().Update(ctx, &liveCluster)).To(Succeed())
+
+		backupCommand.run(ctx)
+
+		var storedBackup apiv1.Backup
+		Expect(backupCommand.Client.Get(ctx, client.ObjectKeyFromObject(backup), &storedBackup)).To(Succeed())
+		Expect(storedBackup.Status.Phase).To(BeEquivalentTo(apiv1.BackupPhaseFailed))
+		Expect(storedBackup.Status.Error).To(HavePrefix("WAL archiving is not working: "))
+
+		var storedCluster apiv1.Cluster
+		Expect(backupCommand.Client.Get(ctx, client.ObjectKeyFromObject(cluster), &storedCluster)).To(Succeed())
+		Expect(storedCluster.Status.CurrentPrimary).To(Equal("test-cluster-1"))
+		clusterCond := meta.FindStatusCondition(storedCluster.Status.Conditions, string(apiv1.ConditionBackup))
+		Expect(clusterCond).ToNot(BeNil())
+		Expect(clusterCond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(clusterCond.Reason).To(Equal(string(apiv1.ConditionReasonLastBackupFailed)))
+		Expect(clusterCond.Message).To(Equal(storedBackup.Status.Error))
 	})
 })
 

@@ -103,12 +103,6 @@ func (b *BackupCommand) Start(ctx context.Context) error {
 		return fmt.Errorf("can't set backup as running: %v", err)
 	}
 
-	if err := ensureWalArchiveIsWorking(b.Instance); err != nil {
-		contextLogger.Warning("WAL archiving is not working", "err", err)
-		b.Backup.GetStatus().Phase = apiv1.BackupPhaseWalArchivingFailing
-		return PatchBackupStatusAndRetry(ctx, b.Client, b.Backup)
-	}
-
 	if b.Backup.GetStatus().Phase != apiv1.BackupPhaseRunning {
 		b.Backup.GetStatus().Phase = apiv1.BackupPhaseRunning
 		err := PatchBackupStatusAndRetry(ctx, b.Client, b.Backup)
@@ -166,6 +160,12 @@ func (b *BackupCommand) run(ctx context.Context) {
 
 func (b *BackupCommand) takeBackup(ctx context.Context) error {
 	backupStatus := b.Backup.GetStatus()
+
+	// This can wait for minutes, so it runs here and not in Start, which the
+	// operator waits for
+	if err := ensureWalArchiveIsWorking(b.Instance); err != nil {
+		return fmt.Errorf("WAL archiving is not working: %w", err)
+	}
 
 	b.Recorder.Event(b.Backup, "Normal", "Starting", "Backup started")
 
