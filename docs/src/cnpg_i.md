@@ -310,6 +310,10 @@ the `cnpg.io/pluginImagesRestart` annotation of the Pod.
   removed from the read-write Service: the clients cannot write in the
   meantime. A sidecar with no probes does not make the Pod unready, so the
   primary stays available.
+- **A supervised primary is not held back.** With
+  `primaryUpdateStrategy: supervised` the operator still replaces the image on
+  the primary once the replicas are done, without waiting for you, as
+  PostgreSQL is not restarted.
 - **The operator infers that the update is done.** Kubernetes does not tell
   when the kubelet has applied an image change in place. The operator relies on
   the container IDs and on the status of the sidecar, and the first status that
