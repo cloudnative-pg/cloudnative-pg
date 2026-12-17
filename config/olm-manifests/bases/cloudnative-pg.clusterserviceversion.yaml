@@ -546,7 +546,7 @@ spec:
           - 'urn:alm:descriptor:com.tectonic.ui:advanced'
       - path: pluginsUpdateStrategy
         displayName: Plugins Update Strategy
-        description: How a change to the image of a plugin sidecar reaches running instances. `recreate` (the default) rolls the Pods, `inPlace` replaces the image on the existing Pods when it is the only change and the sidecar is a native one, and rolls them otherwise. `inPlace` is experimental
+        description: How a change to the image of a plugin sidecar reaches running instances. `recreate` (the default) rolls the Pods, `inPlace` replaces the image on the existing Pods when it is the only change and the sidecar is a native one, and rolls them otherwise. `inPlace` requires Kubernetes 1.32 or later and is experimental
         x-descriptors:
           - 'urn:alm:descriptor:com.tectonic.ui:select:recreate'
           - 'urn:alm:descriptor:com.tectonic.ui:select:inPlace'

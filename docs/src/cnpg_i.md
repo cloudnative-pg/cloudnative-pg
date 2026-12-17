@@ -258,6 +258,10 @@ spec:
 The kubelet restarts only the sidecar container. The `postgres` container is
 not restarted, and there is no switchover.
 
+`inPlace` requires Kubernetes 1.32 or later. An earlier kubelet does not
+restart a native sidecar when its image changes, and the update stops at the
+first instance.
+
 ### When it applies
 
 The image is replaced in place only when all of these hold:

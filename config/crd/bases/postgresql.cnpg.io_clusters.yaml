@@ -4303,8 +4303,8 @@ spec:
                   image on the existing Pods, restarting only the sidecar container, when
                   the image is the only change and the sidecar is a native one (an init
                   container with `restartPolicy: Always`). Any other change rolls the Pods.
-                  `inPlace` is experimental: it can change in incompatible ways, or be
-                  removed, in any release.
+                  `inPlace` requires Kubernetes 1.32 or later. It is experimental: it can
+                  change in incompatible ways, or be removed, in any release.
                 enum:
                 - recreate
                 - inPlace
