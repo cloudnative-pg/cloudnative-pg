@@ -6926,6 +6926,19 @@ var _ = Describe("native Barman Cloud support removal on clusters", func() {
 		Entry("admits a cluster that stops using it", true, false, false),
 	)
 
+	It("rejects an update that adds a new use of it to a cluster already using it", func(ctx SpecContext) {
+		old := newCluster(true, true)
+		updated := newCluster(true, true, func(cluster *apiv1.Cluster) {
+			cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{
+				Enabled: ptr.To(true),
+				Source:  "origin",
+			}
+		})
+
+		_, err := v.ValidateUpdate(ctx, old, updated)
+		Expect(forbiddenFields(err)).To(ConsistOf("spec.externalClusters[0].barmanObjectStore"))
+	})
+
 	DescribeTable("on a cluster stored before the upgrade",
 		func(ctx SpecContext, inBackup, inExternalClusters, validationDisabled bool, expectedPhase string) {
 			cluster := newCluster(inBackup, inExternalClusters)

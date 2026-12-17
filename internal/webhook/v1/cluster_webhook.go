@@ -3008,13 +3008,22 @@ func (v *ClusterCustomValidator) validateInTreeBarman(r *apiv1.Cluster) field.Er
 }
 
 // validateInTreeBarmanChange rejects an update that starts depending on the
-// native Barman Cloud support. A cluster that was depending on it before the
-// removal still accepts updates, so that it can be migrated or deleted.
+// native Barman Cloud support in a new place. A cluster that was depending on
+// it before the removal still accepts updates that keep what it had, so that
+// it can be migrated or deleted.
 func (v *ClusterCustomValidator) validateInTreeBarmanChange(r, old *apiv1.Cluster) field.ErrorList {
-	if len(v.validateInTreeBarman(old)) > 0 {
-		return nil
+	existing := make(map[string]struct{})
+	for _, err := range v.validateInTreeBarman(old) {
+		existing[err.Field] = struct{}{}
 	}
-	return v.validateInTreeBarman(r)
+
+	var result field.ErrorList
+	for _, err := range v.validateInTreeBarman(r) {
+		if _, found := existing[err.Field]; !found {
+			result = append(result, err)
+		}
+	}
+	return result
 }
 
 func getInTreeBarmanWarnings(r *apiv1.Cluster) admission.Warnings {
