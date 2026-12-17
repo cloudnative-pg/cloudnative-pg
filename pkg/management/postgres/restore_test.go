@@ -300,8 +300,10 @@ var _ = Describe("recovery through the native Barman Cloud support", func() {
 			To(MatchError(ErrNativeBarmanCloudRemoved))
 	})
 
-	It("doesn't fail for it when the source has a plugin", func(ctx SpecContext) {
+	It("hands the recovery to the plugin when the source has one", func(ctx SpecContext) {
 		plugin := &apiv1.PluginConfiguration{Name: "barman-cloud.cloudnative-pg.io"}
-		Expect(newInitInfo().Restore(ctx, newClient(plugin))).ToNot(MatchError(ErrNativeBarmanCloudRemoved))
+		err := newInitInfo().Restore(ctx, newClient(plugin))
+		Expect(err).To(MatchError(ContainSubstring("restore job hooks")))
+		Expect(err).ToNot(MatchError(ErrNativeBarmanCloudRemoved))
 	})
 })

@@ -21,8 +21,13 @@ package v1
 
 import (
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/webhook/guard"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -174,5 +179,26 @@ var _ = Describe("native Barman Cloud support removal on scheduled backups", fun
 			newScheduledBackup(apiv1.BackupMethodBarmanObjectStore),
 		)
 		Expect(forbiddenFields(err)).To(ConsistOf("spec.method"))
+	})
+
+	It("flags as invalid a stored scheduled backup using it", func(ctx SpecContext) {
+		sb := newScheduledBackup(apiv1.BackupMethodBarmanObjectStore)
+		sb.Name, sb.Namespace = "scheduled-backup-example", "default"
+		sb.Spec.Cluster.Name = "cluster-example"
+		cli := fake.NewClientBuilder().
+			WithScheme(scheme.BuildWithAllKnownScheme()).
+			WithObjects(sb).
+			WithStatusSubresource(&apiv1.ScheduledBackup{}).
+			Build()
+
+		_, err := NewScheduledBackupAdmissionGuard().EnsureResourceIsAdmitted(
+			ctx,
+			guard.AdmissionParams[*apiv1.ScheduledBackup]{Object: sb, Client: cli, ApplyChanges: true},
+		)
+		Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+
+		var stored apiv1.ScheduledBackup
+		Expect(cli.Get(ctx, client.ObjectKeyFromObject(sb), &stored)).To(Succeed())
+		Expect(stored.GetAdmissionError()).To(ContainSubstring("spec.method"))
 	})
 })

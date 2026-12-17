@@ -6971,6 +6971,30 @@ var _ = Describe("native Barman Cloud support removal on clusters", func() {
 		Entry("admits the one carrying it only in the external clusters", false, true, false, ""),
 		Entry("admits the one using it for backups with the validation disabled", true, false, true, ""),
 	)
+
+	It("flags as invalid a stored replica cluster following its source only through it", func(ctx SpecContext) {
+		cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
+			cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{
+				Enabled: ptr.To(true),
+				Source:  "origin",
+			}
+		})
+		cli := fake.NewClientBuilder().
+			WithScheme(scheme.BuildWithAllKnownScheme()).
+			WithObjects(cluster).
+			WithStatusSubresource(&apiv1.Cluster{}).
+			Build()
+
+		_, err := NewClusterAdmissionGuard().EnsureResourceIsAdmitted(
+			ctx,
+			guard.AdmissionParams[*apiv1.Cluster]{Object: cluster, Client: cli, ApplyChanges: true},
+		)
+		Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+
+		var stored apiv1.Cluster
+		Expect(cli.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
+		Expect(stored.Status.Phase).To(Equal(apiv1.PhaseDefinitionInvalid))
+	})
 })
 
 var _ = Describe("getRetentionPolicyWarnings", func() {
