@@ -377,6 +377,19 @@ func isInstanceNeedingRollout(
 	}
 
 	if podRollout := isPodNeedingRollout(ctx, status.Pod, cluster); podRollout.required {
+		// The rollout is logged here, where it is carried out, and not in
+		// isPodNeedingRollout: reconcilePluginImages calls that for every
+		// pod at every reconciliation.
+		contextLogger := log.FromContext(ctx)
+		switch {
+		case podRollout.resizedPod != nil:
+			contextLogger.Info("Pod in-place resize required", "podName", status.Pod.Name, "reason", podRollout.reason)
+		case podRollout.replacedImagesPod != nil:
+			// reconcilePluginImages logs when it replaces the images, and
+			// when it does not
+		default:
+			contextLogger.Info("Pod rollout required", "podName", status.Pod.Name, "reason", podRollout.reason)
+		}
 		return podRollout
 	}
 
@@ -462,16 +475,6 @@ func isPodNeedingRollout(
 			if podRollout.required {
 				if podRollout.reason == "" {
 					podRollout.reason = message
-				}
-				switch {
-				case podRollout.resizedPod != nil:
-					contextLogger.Info("Pod in-place resize required", "podName", pod.Name, "reason", podRollout.reason)
-				case podRollout.replacedImagesPod != nil:
-					// reconcilePluginImages logs when it replaces the images, and
-					// when it does not. This is checked for every pod at every
-					// reconciliation while the pods are replaced one at a time.
-				default:
-					contextLogger.Info("Pod rollout required", "podName", pod.Name, "reason", podRollout.reason)
 				}
 				return podRollout
 			}
