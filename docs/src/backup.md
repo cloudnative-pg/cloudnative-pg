@@ -16,15 +16,6 @@ title: Backup
     for guidance.
 :::
 
-:::info[Important]
-    Starting with version 1.26, native backup and recovery capabilities are
-    being **progressively phased out** of the core operator and moved to official
-    CNPG-I plugins. This transition aligns with CloudNativePG's shift towards a
-    **backup-agnostic architecture**, enabled by its extensible
-    interface—**CNPG-I**—which standardizes the management of **WAL archiving**,
-    **physical base backups**, and corresponding **recovery processes**.
-:::
-
 CloudNativePG currently supports **physical backups of PostgreSQL clusters** in
 two main ways:
 

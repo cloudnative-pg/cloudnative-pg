@@ -458,7 +458,8 @@ enhancements in:
 
 The operator supports PostgreSQL continuous archiving of WAL files
 to an object store (AWS S3 and S3-compatible, Azure Blob Storage, Google Cloud
-Storage, and gateways like MinIO).
+Storage, and gateways like MinIO) through a CNPG-I plugin, such as the Barman
+Cloud Plugin.
 
 WAL archiving is defined at the cluster level, declaratively, by enabling a
 CNPG-I plugin as WAL archiver in the `plugins` section of the cluster
@@ -513,8 +514,10 @@ operations.
 ### Full restore from a backup
 
 The operator enables you to bootstrap a new cluster (with its settings)
-starting from an existing and accessible backup, either on a volume snapshot,
-or in an object store, or via a plugin.
+starting from an existing and accessible backup, either on a volume snapshot
+or via a plugin (for example, from an object store through the
+[Barman Cloud Plugin](https://cloudnative-pg.io/plugin-barman-cloud/) or
+[Klio](https://cloudnative-pg.io/klio/)).
 
 Once the bootstrap process is completed, the operator initiates the instance in
 recovery mode. It replays all available WAL files from the specified archive,

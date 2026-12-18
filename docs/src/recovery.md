@@ -56,8 +56,8 @@ using the recommended Barman Cloud Plugin.
 
 :::info[Important]
     The object store must contain backup data produced by a CloudNativePG
-    `Cluster`—either using the **Barman Cloud Plugin** or the native Barman
-    Cloud integration of CloudNativePG 1.31 and earlier.
+    `Cluster`, either with the **Barman Cloud Plugin** or with CloudNativePG
+    1.31 and earlier. The data format is the same.
 :::
 
 :::info
