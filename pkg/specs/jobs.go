@@ -513,6 +513,10 @@ func CreatePrimaryJob(
 	}
 
 	cluster.SetInheritedDataAndOwnership(&job.ObjectMeta)
+	// The Job owns its Pod template, so the inherited labels and annotations
+	// must reach the Pod template as well. Without this, tools that select
+	// the resulting Pod by an inherited label miss it.
+	cluster.SetInheritedDataAndOwnership(&job.Spec.Template.ObjectMeta)
 	if utils.IsAnnotationAppArmorPresent(&job.Spec.Template.Spec, cluster.Annotations) {
 		utils.AnnotateAppArmor(&job.ObjectMeta, &job.Spec.Template.Spec, cluster.Annotations)
 	}
