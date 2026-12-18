@@ -597,8 +597,7 @@ func (fullStatus *PostgresqlStatus) printBackupStatus() {
 
 	status := tabby.New()
 	// If backup is managed by Barman Cloud plugin, fetch and display the ObjectStore CRD
-	// Note: The webhook ensures barmanObjectStore and plugin WAL archiver are mutually exclusive,
-	// so we don't need to check both conditions
+	// Note: Barman Cloud is only available through the plugin
 	if isBarmanPluginEnabled {
 		barmanObjectName := pluginParams["barmanObjectName"]
 		if barmanObjectName == "" {
@@ -618,9 +617,8 @@ func (fullStatus *PostgresqlStatus) printBackupStatus() {
 
 		fullStatus.printBarmanObjectStoreStatus(status, objectStore, pluginParams)
 	} else if cluster.Spec.Backup != nil {
-		// FirstRecoverabilityPoint is deprecated and will be removed together
-		// with native Barman Cloud support. It is only shown when the backup
-		// section is not empty.
+		// FirstRecoverabilityPoint is deprecated and kept for backward
+		// compatibility. It is only shown when the backup section is not empty.
 		FPoR := cluster.Status.FirstRecoverabilityPoint //nolint:staticcheck
 		if FPoR == "" {
 			FPoR = "Not Available"

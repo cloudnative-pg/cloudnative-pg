@@ -66,7 +66,7 @@ var (
 )
 
 // ErrNativeBarmanCloudRemoved is raised when a recovery needs the native
-// Barman Cloud support, which has been removed.
+// Barman Cloud support, which is not supported.
 var ErrNativeBarmanCloudRemoved = errors.New(
 	"native Barman Cloud support has been removed in CloudNativePG 1.32.0: " +
 		"the recovery source must use the Barman Cloud Plugin")

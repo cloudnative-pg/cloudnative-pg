@@ -44,7 +44,7 @@ import (
 var errSwitchoverInProgress = fmt.Errorf("switchover in progress, refusing archiving")
 
 // ErrNativeBarmanCloudRemoved is raised when the cluster asks to archive WAL
-// files with the native Barman Cloud support, which has been removed.
+// files with the native Barman Cloud support, which is not supported.
 var ErrNativeBarmanCloudRemoved = errors.New(
 	"native Barman Cloud support has been removed in CloudNativePG 1.32.0: " +
 		"WAL files are not archived until the cluster is migrated to the Barman Cloud Plugin")
@@ -173,7 +173,7 @@ func internalRun(
 		return nil
 	}
 
-	// The native Barman Cloud support has been removed. The archiving must
+	// The native Barman Cloud support is not available. The archiving must
 	// fail for a cluster still asking for it, otherwise PostgreSQL would
 	// recycle WAL files that have never been archived.
 	if cluster.Spec.Backup != nil && cluster.Spec.Backup.BarmanObjectStore != nil {

@@ -49,8 +49,8 @@ var (
 	ErrNoBackupConfigured = errors.New("backup not configured")
 
 	// ErrNativeBarmanCloudRemoved is returned when the cluster asks to restore
-	// the WAL files with the native Barman Cloud support, which has been
-	// removed
+	// the WAL files with the native Barman Cloud support, which is not
+	// supported
 	ErrNativeBarmanCloudRemoved = errors.New(
 		"native Barman Cloud support has been removed in CloudNativePG 1.32.0: " +
 			"WAL files are not restored until the cluster is migrated to the Barman Cloud Plugin")
@@ -124,7 +124,7 @@ func run(ctx context.Context, pgData string, podName string, rewindMode bool, ar
 		return fmt.Errorf("failed to get cluster: %w", err)
 	}
 
-	// Validate timeline history files before any restore attempt (plugin or in-tree)
+	// Validate timeline history files before any restore attempt
 	// to ensure replicas don't download future timeline history files
 	if err := validateTimelineHistoryFile(ctx, walName, cluster, podName); err != nil {
 		return err
@@ -153,7 +153,7 @@ func run(ctx context.Context, pgData string, podName string, rewindMode bool, ar
 		return nil
 	}
 
-	// The native Barman Cloud support has been removed: when no plugin
+	// The native Barman Cloud support is not available: when no plugin
 	// restored it, the WAL file is not available.
 	if isNativeBarmanCloudRequested(cluster, podName) {
 		return ErrNativeBarmanCloudRemoved

@@ -2970,7 +2970,7 @@ const inTreeBarmanRemovedMessage = "native Barman Cloud support has been removed
 	"use the Barman Cloud Plugin instead"
 
 // validateInTreeBarman rejects a cluster that depends on the native Barman
-// Cloud support, which has been removed: one using it to archive WAL files
+// Cloud support, which is not supported: one using it to archive WAL files
 // and take backups, a replica cluster whose only way to follow its source
 // is the object store, and a cluster not yet initialized that recovers
 // from it. The reconcilers run the creation checks on the stored
@@ -3008,8 +3008,8 @@ func (v *ClusterCustomValidator) validateInTreeBarman(r *apiv1.Cluster) field.Er
 }
 
 // validateInTreeBarmanChange rejects an update that starts depending on the
-// native Barman Cloud support in a new place. A cluster that was depending on
-// it before the removal still accepts updates that keep what it had, so that
+// native Barman Cloud support in a new place. A cluster that already depends
+// on it still accepts updates that keep what it had, so that
 // it can be migrated or deleted.
 func (v *ClusterCustomValidator) validateInTreeBarmanChange(r, old *apiv1.Cluster) field.ErrorList {
 	existing := make(map[string]struct{})

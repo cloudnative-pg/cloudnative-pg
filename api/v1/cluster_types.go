@@ -2629,13 +2629,14 @@ type BackupConfiguration struct {
 	VolumeSnapshot *VolumeSnapshotConfiguration `json:"volumeSnapshot,omitempty"`
 
 	// The configuration for the barman-cloud tool suite.
-	// The native Barman Cloud support has been removed in 1.32.0: a cluster
-	// using this field is rejected, use a CNPG-I plugin instead.
+	// Unsupported, only kept for API compatibility: a cluster using this
+	// field is rejected. Use a CNPG-I plugin, such as the Barman Cloud
+	// Plugin, instead.
 	// +optional
 	BarmanObjectStore *BarmanObjectStoreConfiguration `json:"barmanObjectStore,omitempty"`
 
-	// RetentionPolicy was only enforced by the native Barman Cloud support,
-	// removed in 1.32.0, and it no longer has any effect.
+	// RetentionPolicy has no effect: the retention of backups and WALs is
+	// handled by the backup plugin in use.
 	//
 	// Deprecated: use the retention features of the backup plugin in use.
 	// This field will be removed in a future release.
@@ -2753,9 +2754,8 @@ type ExternalCluster struct {
 	Password *corev1.SecretKeySelector `json:"password,omitempty"`
 
 	// The configuration for the barman-cloud tool suite.
-	// The native Barman Cloud support has been removed in 1.32.0: this
-	// field cannot be used for a recovery or by a replica cluster, use
-	// `plugin` instead.
+	// Unsupported, only kept for API compatibility: it cannot be used for a
+	// recovery or by a replica cluster. Use `plugin` instead.
 	// +optional
 	BarmanObjectStore *BarmanObjectStoreConfiguration `json:"barmanObjectStore,omitempty"`
 

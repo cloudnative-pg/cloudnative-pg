@@ -125,8 +125,8 @@ func (v *BackupCustomValidator) ValidateDelete(_ context.Context, backup *apiv1.
 }
 
 // validateInTreeBarmanMethod rejects a Backup or ScheduledBackup using the
-// barmanObjectStore method, as the native Barman Cloud support has been
-// removed. The CRD defaults the method to barmanObjectStore, so an unset
+// barmanObjectStore method, which relies on the unsupported native Barman
+// Cloud support. The CRD defaults the method to barmanObjectStore, so an unset
 // method is rejected too. It is checked on creation only: the reconcilers run
 // the creation checks on the stored objects, and flag as invalid the ones
 // that were waiting to run before the upgrade.
@@ -141,7 +141,7 @@ func validateInTreeBarmanMethod(method apiv1.BackupMethod) field.ErrorList {
 }
 
 // getInTreeBarmanMethodWarnings warns when a Backup or ScheduledBackup relies on the
-// in-tree Barman Cloud support, which has been removed. The CRD defaults the method to
+// in-tree Barman Cloud support, which is unsupported. The CRD defaults the method to
 // barmanObjectStore, so an unset method reaches the webhook already set.
 func getInTreeBarmanMethodWarnings(method apiv1.BackupMethod) admission.Warnings {
 	if method != apiv1.BackupMethodBarmanObjectStore {
