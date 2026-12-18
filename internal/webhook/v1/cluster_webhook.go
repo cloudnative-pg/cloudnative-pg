@@ -2534,7 +2534,7 @@ func (v *ClusterCustomValidator) validateRetentionPolicy(r *apiv1.Cluster) field
 		return nil
 	}
 	return barmanWebhooks.ValidateRetentionPolicy(
-		r.Spec.Backup.RetentionPolicy,
+		r.Spec.Backup.RetentionPolicy, //nolint:staticcheck // deprecated, still validated until removal
 		field.NewPath("spec", "backup", "retentionPolicy"),
 	)
 }
@@ -3058,7 +3058,9 @@ func getInTreeBarmanWarnings(r *apiv1.Cluster) admission.Warnings {
 func getRetentionPolicyWarnings(r *apiv1.Cluster) admission.Warnings {
 	var result admission.Warnings
 
-	if r.Spec.Backup != nil && r.Spec.Backup.RetentionPolicy != "" && r.Spec.Backup.BarmanObjectStore == nil {
+	if r.Spec.Backup != nil &&
+		r.Spec.Backup.RetentionPolicy != "" && //nolint:staticcheck // deprecated, still validated until removal
+		r.Spec.Backup.BarmanObjectStore == nil {
 		result = append(
 			result,
 			"Retention policies specified in .spec.backup.retentionPolicy are only used by the "+

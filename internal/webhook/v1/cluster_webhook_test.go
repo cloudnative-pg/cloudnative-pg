@@ -3655,7 +3655,7 @@ var _ = Describe("Backup retention policy validation", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy: "90d",
+					RetentionPolicy: "90d", //nolint:staticcheck // deprecated, still validated until removal
 				},
 			},
 		}
@@ -3667,7 +3667,7 @@ var _ = Describe("Backup retention policy validation", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy: "09",
+					RetentionPolicy: "09", //nolint:staticcheck // deprecated, still validated until removal
 				},
 			},
 		}
@@ -7002,7 +7002,7 @@ var _ = Describe("getRetentionPolicyWarnings", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy:   "this retention policy",
+					RetentionPolicy:   "this retention policy", //nolint:staticcheck // deprecated, still validated until removal
 					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{},
 				},
 			},
@@ -7016,7 +7016,7 @@ var _ = Describe("getRetentionPolicyWarnings", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy: "this retention policy",
+					RetentionPolicy: "this retention policy", //nolint:staticcheck // deprecated, still validated until removal
 				},
 			},
 		}
