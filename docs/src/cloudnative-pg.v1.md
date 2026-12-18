@@ -114,7 +114,7 @@ _Appears in:_
 | --- | --- | --- | --- | --- |
 | `volumeSnapshot` _[VolumeSnapshotConfiguration](#volumesnapshotconfiguration)_ | VolumeSnapshot provides the configuration for the execution of volume snapshot backups. |  |  |  |
 | `barmanObjectStore` _[BarmanObjectStoreConfiguration](https://pkg.go.dev/github.com/cloudnative-pg/barman-cloud/pkg/api#BarmanObjectStoreConfiguration)_ | The configuration for the barman-cloud tool suite.<br />The native Barman Cloud support has been removed in 1.32.0: a cluster<br />using this field is rejected, use a CNPG-I plugin instead. |  |  |  |
-| `retentionPolicy` _string_ | RetentionPolicy is the retention policy to be used for backups<br />and WALs (i.e. '60d'). The retention policy is expressed in the form<br />of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -<br />days, weeks, months.<br />It's currently only applicable when using the BarmanObjectStore method. |  |  | Pattern: `^[1-9][0-9]*[dwm]$` <br /> |
+| `retentionPolicy` _string_ | RetentionPolicy was only enforced by the native Barman Cloud support,<br />removed in 1.32.0, and it no longer has any effect.<br />Deprecated: use the retention features of the backup plugin in use.<br />This field will be removed in a future release. |  |  | Pattern: `^[1-9][0-9]*[dwm]$` <br /> |
 | `target` _[BackupTarget](#backuptarget)_ | The policy to decide which instance should perform backups. Available<br />options are empty string, which will default to `prefer-standby` policy,<br />`primary` to have backups run always on primary instances, `prefer-standby`<br />to have backups run preferably on the most updated standby, if available. |  | prefer-standby | Enum: [primary prefer-standby] <br /> |
 
 

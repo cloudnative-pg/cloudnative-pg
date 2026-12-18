@@ -2634,11 +2634,11 @@ type BackupConfiguration struct {
 	// +optional
 	BarmanObjectStore *BarmanObjectStoreConfiguration `json:"barmanObjectStore,omitempty"`
 
-	// RetentionPolicy is the retention policy to be used for backups
-	// and WALs (i.e. '60d'). The retention policy is expressed in the form
-	// of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -
-	// days, weeks, months.
-	// It's currently only applicable when using the BarmanObjectStore method.
+	// RetentionPolicy was only enforced by the native Barman Cloud support,
+	// removed in 1.32.0, and it no longer has any effect.
+	//
+	// Deprecated: use the retention features of the backup plugin in use.
+	// This field will be removed in a future release.
 	// +kubebuilder:validation:Pattern=^[1-9][0-9]*[dwm]$
 	// +optional
 	RetentionPolicy string `json:"retentionPolicy,omitempty"`
