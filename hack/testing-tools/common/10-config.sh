@@ -31,10 +31,9 @@ fi
 # Defines the default cluster name based on the Kubernetes version.
 export CLUSTER_NAME=${CLUSTER_NAME:-pg-operator-e2e-${K8S_VERSION//./-}}
 
-# Postgres Image
-# Uses awk and tr to ensure clean string extraction, avoiding whitespace/CR issues.
-export POSTGRES_IMG=${POSTGRES_IMG:-$(grep 'DefaultImageName.*=' "${ROOT_DIR}/pkg/versions/versions.go" | awk -F '"' '{print $2}' | tr -d '[:space:]')}
-export E2E_PRE_ROLLING_UPDATE_IMG=${E2E_PRE_ROLLING_UPDATE_IMG:-${POSTGRES_IMG%.*}}
+# Postgres images
+# shellcheck source=hack/testing-tools/common/05-postgres-images.sh
+source "${ROOT_DIR}/hack/testing-tools/common/05-postgres-images.sh"
 
 # PGBouncer Image
 export PGBOUNCER_IMG=${PGBOUNCER_IMG:-$(grep 'DefaultPgbouncerImage.*=' "${ROOT_DIR}/pkg/versions/versions.go" | awk -F '"' '{print $2}' | tr -d '[:space:]')}
