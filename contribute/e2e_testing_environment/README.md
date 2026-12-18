@@ -231,14 +231,14 @@ The script can be configured through the following environment variables:
   the publisher (default `cnpg.io`) of the official `ClusterImageCatalog`s the
   tests create clusters from. `hack/e2e/run-e2e.sh` installs them in the test
   cluster (`hack/setup-cluster.sh image-catalogs` does the same on a cluster
-  created by hand), and the tests find them by their `images.cnpg.io` labels
+  created by hand), and the tests find them by their `images.cnpg.io` labels.
 - `IMAGE_CATALOGS_BASE_URL`: the root of the `cloudnative-pg/artifacts`
   repository the catalogs are downloaded from, which can be a mirror or a
-  local `file://` path to try a catalog change before it is merged
+  local `file://` path to try a catalog change before it is merged.
 - `IMAGE_CATALOGS_MINIMAL_URL` and `IMAGE_CATALOGS_STANDARD_URL`: the full
   URL each catalog is downloaded from, when they don't share a base URL.
   Default to the catalogs matching `IMAGE_CATALOGS_OS` under
-  `IMAGE_CATALOGS_BASE_URL`
+  `IMAGE_CATALOGS_BASE_URL`.
 - `BARMAN_PLUGIN_VERSION_RESOLVED`: the `plugin-barman-cloud` version that was
   actually installed once `BARMAN_PLUGIN_VERSION` has been resolved to a
   concrete tag (e.g. `release`/`main`/`pr-<number>` resolve to a version

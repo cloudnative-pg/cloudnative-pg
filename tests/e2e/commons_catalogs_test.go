@@ -61,13 +61,12 @@ func catalogExtensionsSupported() bool {
 }
 
 // selectOfficialCatalog picks the official catalog to create a cluster from,
-// for a test that needs the given extension, for the PostgreSQL major under
-// test. When the minimal catalog ships the extension for that major, the
-// operator supports catalog extensions, and the Kubernetes cluster supports
-// image volumes, it returns the minimal catalog and useExtensionImage is
-// true: the cluster must then list the extension by name, and its image comes
-// from the catalog. Otherwise it returns the standard catalog, which bundles the
-// extension. The spec is skipped when the catalogs have no entry for the major.
+// for the PostgreSQL major under test. It returns the minimal catalog, with
+// useExtensionImage true, when it ships the extension for that major, the
+// operator reads extensions from the catalog, and image volumes work. The
+// cluster must then list the extension by name. Otherwise it returns the
+// standard catalog, which bundles the extension. It skips the spec when the
+// catalogs have no entry for the major.
 func selectOfficialCatalog(extension string) (catalogName string, useExtensionImage bool) {
 	major := int(env.PostgresVersion) //nolint:gosec // a PostgreSQL major version is a small number
 

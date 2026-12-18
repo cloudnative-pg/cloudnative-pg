@@ -130,7 +130,7 @@ var _ = Describe("PGAudit", Label(tests.LabelPostgresConfiguration), func() {
 					}
 				}
 				return false
-			}, 60).WithPolling(2 * time.Second).Should(BeTrue())
+			}, RetryTimeout).WithPolling(2 * time.Second).Should(BeTrue())
 		})
 	})
 })
