@@ -25,8 +25,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudnative-pg/machinery/pkg/image/reference"
-	"github.com/cloudnative-pg/machinery/pkg/postgres/version"
 	cnpgTypes "github.com/cloudnative-pg/machinery/pkg/types"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,7 +37,6 @@ import (
 	clusterstatus "github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
-	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
 	"github.com/cloudnative-pg/cloudnative-pg/tests"
 	clusterasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/cluster"
 	pgasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/postgres"
@@ -214,19 +211,10 @@ var _ = Describe("Configuration update", Label(tests.LabelClusterMetadata), func
 	}
 
 	assertChangeImageAndGucs := func(namespace string, primaryUpdateMethod apiv1.PrimaryUpdateMethod) {
-		currentVersion, err := version.FromTag(env.PostgresImageTag)
-		Expect(err).NotTo(HaveOccurred())
-		defaultVersion, err := version.FromTag(reference.New(versions.DefaultImageName).Tag)
-		Expect(err).NotTo(HaveOccurred())
-		// Skip this test for development PostgreSQL versions (newer than default)
-		// See https://github.com/cloudnative-pg/cloudnative-pg/issues/9331
-		if currentVersion.Major() > defaultVersion.Major() {
-			Skip("Running on a version newer than the default image, skipping this test")
-		}
-
 		// A parameter that requires a restart, which the operator doesn't manage
 		const parameter, value = "track_commit_timestamp", "on"
 
+		var err error
 		cluster := &apiv1.Cluster{}
 		err = retry.OnError(retry.DefaultBackoff, objects.IsRetryableConflictOrTransientError, func() error {
 			cluster, err = clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
