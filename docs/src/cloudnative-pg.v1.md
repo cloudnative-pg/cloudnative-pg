@@ -137,7 +137,7 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `volumeSnapshot` | BackupMethodVolumeSnapshot means using the volume snapshot<br />Kubernetes feature<br /> |
-| `barmanObjectStore` | BackupMethodBarmanObjectStore means using barman to backup the<br />PostgreSQL cluster<br /> |
+| `barmanObjectStore` | BackupMethodBarmanObjectStore means using the native Barman Cloud<br />support to backup the PostgreSQL cluster. It has been removed in 1.32.0<br />and is only kept for API compatibility: it is rejected on creation.<br /> |
 | `plugin` | BackupMethodPlugin means that this backup should be handled by<br />a plugin<br /> |
 
 

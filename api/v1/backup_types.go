@@ -76,7 +76,9 @@ type BarmanCredentials = barmanApi.BarmanCredentials
 type AzureCredentials = barmanApi.AzureCredentials
 
 // BarmanObjectStoreConfiguration contains the backup configuration
-// using Barman against an S3-compatible object storage
+// using Barman against an S3-compatible object storage.
+// The native Barman Cloud support has been removed in 1.32.0: this type is
+// only kept for API compatibility.
 // +kubebuilder:object:generate:=false
 type BarmanObjectStoreConfiguration = barmanApi.BarmanObjectStoreConfiguration
 
@@ -113,8 +115,9 @@ const (
 	// Kubernetes feature
 	BackupMethodVolumeSnapshot BackupMethod = "volumeSnapshot"
 
-	// BackupMethodBarmanObjectStore means using barman to backup the
-	// PostgreSQL cluster
+	// BackupMethodBarmanObjectStore means using the native Barman Cloud
+	// support to backup the PostgreSQL cluster. It has been removed in 1.32.0
+	// and is only kept for API compatibility: it is rejected on creation.
 	BackupMethodBarmanObjectStore BackupMethod = "barmanObjectStore"
 
 	// BackupMethodPlugin means that this backup should be handled by
