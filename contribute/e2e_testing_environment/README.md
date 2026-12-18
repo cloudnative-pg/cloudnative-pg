@@ -175,9 +175,11 @@ The script can be configured through the following environment variables:
 
 - `CONTROLLER_IMG`: the controller image to deploy on K8s
 - `POSTGRES_IMG`: the PostgreSQL image used by default in the clusters, i.e.
-  the image actually under test
+  the image actually under test. Defaults to the minimal flavor of the
+  operator's default image (e.g. `19.0-minimal-trixie`)
 - `E2E_PRE_ROLLING_UPDATE_IMG`: test a rolling upgrade from this version to the
-  latest minor
+  latest minor. Defaults to the same major and flavor as `POSTGRES_IMG`
+  (e.g. `19-minimal-trixie`)
 - `POSTGRES_IMG_REPOSITORY`: repository used to build the PostgreSQL images
   the suite needs but is not testing — currently only the major upgrade
   tests' starting-version images (see `env.OfficialStandardImageName` and

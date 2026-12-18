@@ -25,6 +25,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 
 	"sigs.k8s.io/yaml"
@@ -237,9 +238,16 @@ func NewDefault() *Config {
 	return cfg
 }
 
+// DefaultPostgresImage returns the PostgreSQL image the tests run on by
+// default. The operator's default image is a system one: this is its minimal
+// counterpart (e.g. 19.0-minimal-trixie).
+func DefaultPostgresImage() string {
+	return strings.Replace(versions.DefaultImageName, "-system-", "-minimal-", 1)
+}
+
 func (c *Config) setDefaults() {
 	if c.Postgres.Image == "" {
-		c.Postgres.Image = versions.DefaultImageName
+		c.Postgres.Image = DefaultPostgresImage()
 	}
 	if c.Postgres.ImageRepository == "" {
 		c.Postgres.ImageRepository = "ghcr.io/cloudnative-pg/postgresql"

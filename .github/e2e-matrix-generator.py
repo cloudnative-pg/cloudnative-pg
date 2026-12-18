@@ -182,6 +182,16 @@ except:
     exit(1)
 
 
+def to_minimal(tag):
+    """Turn a system image tag from PG_VERSIONS_FILE into the matching
+    minimal one (e.g. 19.0-system-trixie into 19.0-minimal-trixie), which the
+    e2e tests run on by default.
+
+    TODO: remove this function once the operator's default image is a
+    minimal one, and PG_VERSIONS_FILE lists minimal tags."""
+    return tag.replace("-system-", "-minimal-")
+
+
 class E2EJob(dict):
     """Build a single job of the matrix"""
 
@@ -201,8 +211,8 @@ class E2EJob(dict):
                 "k8s_version": k8s_version,
                 "postgres_version": postgres_version,
                 "postgres_kind": kind,
-                "postgres_img": f"{repo}:{postgres_version}",
-                "postgres_pre_img": f"{repo}:{postgres_version_pre}",
+                "postgres_img": f"{repo}:{to_minimal(postgres_version)}",
+                "postgres_pre_img": f"{repo}:{to_minimal(postgres_version_pre)}",
             }
         )
 
