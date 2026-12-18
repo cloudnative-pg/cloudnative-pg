@@ -156,7 +156,7 @@ func (cmd *pgBenchRun) buildJob(cluster *apiv1.Cluster) *batchv1.Job {
 							Name:            "pgbench",
 							Image:           cluster.Status.Image,
 							ImagePullPolicy: corev1.PullAlways,
-							Env:             cmd.buildEnvVariables(),
+							Env:             cmd.buildEnvVariables(cluster),
 							Command:         []string{pgBenchKeyWord},
 							Args:            cmd.pgBenchCommandArgs,
 						},
@@ -187,10 +187,9 @@ func buildImagePullSecrets(cluster *apiv1.Cluster) []corev1.LocalObjectReference
 	return secrets
 }
 
-func (cmd *pgBenchRun) buildEnvVariables() []corev1.EnvVar {
-	clusterName := cmd.clusterName
-	pgHost := fmt.Sprintf("%v%v", clusterName, apiv1.ServiceReadWriteSuffix)
-	appSecreteName := fmt.Sprintf("%v-%v", clusterName, "app")
+func (cmd *pgBenchRun) buildEnvVariables(cluster *apiv1.Cluster) []corev1.EnvVar {
+	pgHost := cluster.GetServiceReadWriteName()
+	appSecreteName := cluster.GetApplicationSecretName()
 
 	envVar := []corev1.EnvVar{
 		{
