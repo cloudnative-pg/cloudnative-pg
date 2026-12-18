@@ -530,8 +530,7 @@ $ kubectl get cluster/<cluster-name> -o yaml
 .
   status:
     conditions:
-    - message: 'unexpected failure invoking barman-cloud-wal-archive: exit status
-        2'
+    - message: 'wal archive plugin is not available: barman-cloud.cloudnative-pg.io'
       reason: ContinuousArchivingFailing
       status: "False"
       type: ContinuousArchiving

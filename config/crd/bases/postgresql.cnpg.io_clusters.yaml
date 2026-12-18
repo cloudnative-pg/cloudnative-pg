@@ -1053,7 +1053,11 @@ spec:
                 description: The configuration to be used for backups
                 properties:
                   barmanObjectStore:
-                    description: The configuration for the barman-cloud tool suite
+                    description: |-
+                      The configuration for the barman-cloud tool suite.
+                      Unsupported, only kept for API compatibility: a cluster using this
+                      field is rejected. Use a CNPG-I plugin, such as the Barman Cloud
+                      Plugin, instead.
                     properties:
                       azureCredentials:
                         description: The credentials to use to upload data to Azure
@@ -1456,11 +1460,11 @@ spec:
                       rule: '!has(self.s3AddressingStyle) || has(self.s3Credentials)'
                   retentionPolicy:
                     description: |-
-                      RetentionPolicy is the retention policy to be used for backups
-                      and WALs (i.e. '60d'). The retention policy is expressed in the form
-                      of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -
-                      days, weeks, months.
-                      It's currently only applicable when using the BarmanObjectStore method.
+                      RetentionPolicy has no effect: the retention of backups and WALs is
+                      handled by the backup plugin in use.
+
+                      Deprecated: use the retention features of the backup plugin in use.
+                      This field will be removed in a future release.
                     pattern: ^[1-9][0-9]*[dwm]$
                     type: string
                   target:
@@ -2754,7 +2758,10 @@ spec:
                     external cluster which is used in the other sections of the configuration
                   properties:
                     barmanObjectStore:
-                      description: The configuration for the barman-cloud tool suite
+                      description: |-
+                        The configuration for the barman-cloud tool suite.
+                        Unsupported, only kept for API compatibility: it cannot be used for a
+                        recovery or by a replica cluster. Use `plugin` instead.
                       properties:
                         azureCredentials:
                           description: The credentials to use to upload data to Azure

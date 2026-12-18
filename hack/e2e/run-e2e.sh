@@ -120,7 +120,7 @@ if [[ "${TEST_UPGRADE_TO_V1}" != "false" ]] && [[ "${TEST_CLOUD_VENDOR}" != "ocp
   #
   # Here we build a manifest for the new controller, with the `-prime` suffix
   # added to the tag by convention, which assumes the image is in place.
-  # This manifest is used to upgrade into in the upgrade_test E2E.
+  # This manifest is used to upgrade into in the upgrade E2E.
   CONTROLLER_IMG="${CONTROLLER_IMG}-prime" \
     CONTROLLER_IMG_DIGEST="${CONTROLLER_IMG_PRIME_DIGEST}" \
     POSTGRES_IMG="${POSTGRES_IMG}" \
@@ -136,7 +136,6 @@ if [[ "${TEST_UPGRADE_TO_V1}" != "false" ]] && [[ "${TEST_CLOUD_VENDOR}" != "ocp
   cd "${ROOT_DIR}/tests"
   ginkgo --nodes=1 --timeout 2h --poll-progress-after=1200s --poll-progress-interval=150s \
    --github-output --force-newlines \
-   --focus-file "${ROOT_DIR}/tests/e2e/upgrade_test.go" \
    --focus-file "${ROOT_DIR}/tests/e2e/upgrade_plugin_barman_cloud_test.go" \
    --output-dir "${ROOT_DIR}/tests/e2e/out" \
    --json-report  "upgrade_report.json" -v ./e2e/... || RC_GINKGO1=$?

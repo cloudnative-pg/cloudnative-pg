@@ -115,54 +115,55 @@ var _ = Describe("Roles", func() {
 		},
 	}
 
-	backupOrigin := &apiv1.Backup{
-		Status: apiv1.BackupStatus{
-			BarmanCredentials: apiv1.BarmanCredentials{
-				Azure: &apiv1.AzureCredentials{
-					StorageAccount: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "testAzureStorageAccount",
-						},
-						Key: "storageAccount",
+	objectStore := &apiv1.BarmanObjectStoreConfiguration{
+		EndpointCA: &apiv1.SecretKeySelector{
+			LocalObjectReference: apiv1.LocalObjectReference{Name: "testEndpointCA"},
+		},
+		BarmanCredentials: apiv1.BarmanCredentials{
+			Azure: &apiv1.AzureCredentials{
+				StorageAccount: &apiv1.SecretKeySelector{
+					LocalObjectReference: apiv1.LocalObjectReference{
+						Name: "testAzureStorageAccount",
 					},
-					StorageKey: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "testAzureStorageKey",
-						},
-						Key: "storageKey",
+					Key: "storageAccount",
+				},
+				StorageKey: &apiv1.SecretKeySelector{
+					LocalObjectReference: apiv1.LocalObjectReference{
+						Name: "testAzureStorageKey",
 					},
-					StorageSasToken: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "testAzureStorageSasToken",
-						},
-						Key: "sasToken",
+					Key: "storageKey",
+				},
+				StorageSasToken: &apiv1.SecretKeySelector{
+					LocalObjectReference: apiv1.LocalObjectReference{
+						Name: "testAzureStorageSasToken",
+					},
+					Key: "sasToken",
+				},
+			},
+			AWS: &apiv1.S3Credentials{
+				SecretAccessKeyReference: &apiv1.SecretKeySelector{
+					LocalObjectReference: apiv1.LocalObjectReference{
+						Name: "testS3Secret",
 					},
 				},
-				AWS: &apiv1.S3Credentials{
-					SecretAccessKeyReference: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "testS3Secret",
-						},
+				AccessKeyIDReference: &apiv1.SecretKeySelector{
+					LocalObjectReference: apiv1.LocalObjectReference{
+						Name: "testS3Access",
 					},
-					AccessKeyIDReference: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "testS3Access",
-						},
+				},
+				RegionReference: &apiv1.SecretKeySelector{
+					LocalObjectReference: apiv1.LocalObjectReference{
+						Name: "testS3Region",
 					},
-					RegionReference: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "testS3Region",
-						},
+				},
+				SessionToken: &apiv1.SecretKeySelector{
+					LocalObjectReference: apiv1.LocalObjectReference{
+						Name: "testS3Session",
 					},
-					SessionToken: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "testS3Session",
-						},
-					},
-					SSECustomerKey: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "testS3SSECKey",
-						},
+				},
+				SSECustomerKey: &apiv1.SecretKeySelector{
+					LocalObjectReference: apiv1.LocalObjectReference{
+						Name: "testS3SSECKey",
 					},
 				},
 			},
@@ -176,8 +177,12 @@ var _ = Describe("Roles", func() {
 		Expect(serviceAccount.Rules).To(HaveLen(18))
 	})
 
-	It("should contain every secret of the origin backup and backup configuration of every external cluster", func() {
-		serviceAccount := CreateRole(RoleOptions{Cluster: cluster, BackupOrigin: backupOrigin})
+	It("should not contain the secrets of the object stores of the native Barman Cloud support", func() {
+		clusterWithObjectStores := cluster.DeepCopy()
+		clusterWithObjectStores.Spec.Backup = &apiv1.BackupConfiguration{BarmanObjectStore: objectStore}
+		clusterWithObjectStores.Spec.ExternalClusters[0].BarmanObjectStore = objectStore
+
+		serviceAccount := CreateRole(RoleOptions{Cluster: clusterWithObjectStores})
 		Expect(serviceAccount.Name).To(Equal(cluster.Name))
 		Expect(serviceAccount.Namespace).To(Equal(cluster.Namespace))
 		Expect(serviceAccount.Rules[0].ResourceNames).To(ConsistOf("thisTest", "testConfigMapKeySelector"))
@@ -190,14 +195,6 @@ var _ = Describe("Roles", func() {
 			"testSuperUserSecretName",
 			"testLDAPBindPasswordSecret",
 			"testSecretKeySelector",
-			"testS3Secret",
-			"testS3Access",
-			"testS3Region",
-			"testS3Session",
-			"testS3SSECKey",
-			"testAzureStorageAccount",
-			"testAzureStorageKey",
-			"testAzureStorageSasToken",
 			"testSSLCert",
 			"testSSLRootCert",
 			"testSSLKey",
@@ -207,107 +204,13 @@ var _ = Describe("Roles", func() {
 })
 
 var _ = Describe("Secrets", func() {
-	var (
-		cluster *apiv1.Cluster
-		backup  *apiv1.Backup
-	)
-
-	BeforeEach(func() {
-		cluster = &apiv1.Cluster{
+	It("should contain default secrets only", func() {
+		cluster := &apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "thisTest",
 				Namespace: "default",
 			},
 		}
-		backup = &apiv1.Backup{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "testBackup",
-				Namespace: "default",
-			},
-			Status: apiv1.BackupStatus{
-				BarmanCredentials: apiv1.BarmanCredentials{
-					AWS: &apiv1.S3Credentials{
-						AccessKeyIDReference: &apiv1.SecretKeySelector{
-							LocalObjectReference: apiv1.LocalObjectReference{
-								Name: "aws-status-secret-test",
-							},
-						},
-						SSECustomerKey: &apiv1.SecretKeySelector{
-							LocalObjectReference: apiv1.LocalObjectReference{
-								Name: "aws-status-sse-c-key-test",
-							},
-						},
-					},
-					Azure: &apiv1.AzureCredentials{
-						StorageKey: &apiv1.SecretKeySelector{
-							LocalObjectReference: apiv1.LocalObjectReference{
-								Name: "azure-storage-key-secret-test",
-							},
-						},
-					},
-					Google: &apiv1.GoogleCredentials{
-						ApplicationCredentials: &apiv1.SecretKeySelector{
-							LocalObjectReference: apiv1.LocalObjectReference{
-								Name: "google-application-secret-test",
-							},
-						},
-					},
-				},
-				EndpointCA: &apiv1.SecretKeySelector{
-					LocalObjectReference: apiv1.LocalObjectReference{
-						Name: "backup-origin-endpoint-ca-test",
-					},
-					Key: "ca.crt",
-				},
-			},
-		}
-	})
-
-	It("are properly backed up", func() {
-		secrets := backupSecrets(cluster, nil)
-		Expect(secrets).To(BeEmpty())
-
-		cluster.Spec = apiv1.ClusterSpec{
-			Backup: &apiv1.BackupConfiguration{
-				BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-					BarmanCredentials: apiv1.BarmanCredentials{
-						AWS: &apiv1.S3Credentials{
-							SecretAccessKeyReference: &apiv1.SecretKeySelector{
-								LocalObjectReference: apiv1.LocalObjectReference{Name: "test-secret"},
-							},
-							AccessKeyIDReference: &apiv1.SecretKeySelector{
-								LocalObjectReference: apiv1.LocalObjectReference{Name: "test-access"},
-							},
-							RegionReference: &apiv1.SecretKeySelector{
-								LocalObjectReference: apiv1.LocalObjectReference{Name: "test-region"},
-							},
-							SessionToken: &apiv1.SecretKeySelector{
-								LocalObjectReference: apiv1.LocalObjectReference{Name: "test-session"},
-							},
-							SSECustomerKey: &apiv1.SecretKeySelector{
-								LocalObjectReference: apiv1.LocalObjectReference{Name: "test-sse-c-key"},
-							},
-						},
-					},
-					EndpointCA: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{Name: "test-endpoint-ca-name"},
-						Key:                  "test-endpoint-ca-key",
-					},
-				},
-			},
-		}
-		secrets = backupSecrets(cluster, nil)
-		Expect(secrets).To(ConsistOf("test-secret", "test-access", "test-region", "test-session",
-			"test-sse-c-key", "test-endpoint-ca-name"))
-	})
-
-	It("includes the backup origin's endpoint CA secret", func() {
-		secrets := backupSecrets(cluster, backup)
-		Expect(secrets).To(ContainElement("backup-origin-endpoint-ca-test"))
-		Expect(secrets).To(ContainElement("aws-status-sse-c-key-test"))
-	})
-
-	It("should contain default secrets only", func() {
 		Expect(getInvolvedSecretNames(RoleOptions{Cluster: cluster})).To(Equal([]string{
 			"thisTest-app",
 			"thisTest-ca",
@@ -315,40 +218,6 @@ var _ = Describe("Secrets", func() {
 			"thisTest-server",
 			"thisTest-superuser",
 		}))
-	})
-
-	It("should created an ordered string list with the backup secrets", func() {
-		Expect(getInvolvedSecretNames(RoleOptions{Cluster: cluster, BackupOrigin: backup})).To(Equal([]string{
-			"aws-status-secret-test",
-			"aws-status-sse-c-key-test",
-			"azure-storage-key-secret-test",
-			"backup-origin-endpoint-ca-test",
-			"google-application-secret-test",
-			"thisTest-app",
-			"thisTest-ca",
-			"thisTest-replication",
-			"thisTest-server",
-			"thisTest-superuser",
-		}))
-	})
-
-	It("includes the recovery backup's direct endpoint CA secret", func() {
-		cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
-			Recovery: &apiv1.BootstrapRecovery{
-				Backup: &apiv1.BackupSource{
-					LocalObjectReference: apiv1.LocalObjectReference{Name: "some-backup"},
-					EndpointCA: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "recovery-backup-endpoint-ca-test",
-						},
-						Key: "ca.crt",
-					},
-				},
-			},
-		}
-
-		Expect(getInvolvedSecretNames(RoleOptions{Cluster: cluster})).To(
-			ContainElement("recovery-backup-endpoint-ca-test"))
 	})
 })
 

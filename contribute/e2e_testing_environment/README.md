@@ -264,8 +264,7 @@ anything in this repository's own CI:
 - `POSTGRES_MAJOR_UPGRADE_POSTGIS_SUFFIX`: tag suffix of the PostGIS image
   flavor. Default `-postgis-trixie`
 - `POSTGRES_MAJOR_UPGRADE_SKIP_ARCHIVE_SCENARIO`: when set to any non-empty
-  value, skips the "system" (barman-cloud-archive) scenario in the major
-  upgrade suite
+  value, skips the scenario using the system image in the major upgrade suite
 
 To run E2E testing you can also use `TEST_UPGRADE_TO_V1=false make e2e-test-kind`.
 Replace `-kind` with `-k3d` to run it on `k3d`.

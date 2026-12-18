@@ -23,7 +23,6 @@ SPDX-License-Identifier: Apache-2.0
 package objectstore
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -42,7 +41,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
-	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/config"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/deployments"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/environment"
@@ -709,81 +707,6 @@ func composeCleanFiles(path string) string {
 // composeFindCmd builds the command counting the objects matching a given path
 func composeFindCmd(path string) string {
 	return fmt.Sprintf("sh -c '%v | wc -l'", listFilesScript(path))
-}
-
-// GetFileTags will use the client pod to retrieve the tags in a specified path
-func GetFileTags(storeEnv *Env, path string) (TagSet, error) {
-	var output TagSet
-	// Make sure we have a registered backup to access
-	out, _, err := run.UncheckedRetry(fmt.Sprintf(
-		"kubectl exec -n %v %v -- sh -c '%v | head -n1'",
-		storeEnv.Namespace,
-		storeEnv.ClientPodRef(),
-		listFilesScript(path)))
-	if err != nil {
-		return output, err
-	}
-
-	walFile := strings.TrimSpace(out)
-	bucket, key, found := strings.Cut(walFile, "/")
-	if !found {
-		return output, fmt.Errorf("no file matching %q found in the object store", path)
-	}
-
-	stdout, _, err := run.UncheckedRetry(fmt.Sprintf(
-		"kubectl exec -n %v %v -- aws s3api get-object-tagging --bucket %v --key %v",
-		storeEnv.Namespace,
-		storeEnv.ClientPodRef(),
-		bucket,
-		key))
-	if err != nil {
-		return output, err
-	}
-
-	var tagging struct {
-		TagSet []struct {
-			Key   string `json:"Key"`
-			Value string `json:"Value"`
-		} `json:"TagSet"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &tagging); err != nil {
-		return output, err
-	}
-	output.Tags = make(map[string]string, len(tagging.TagSet))
-	for _, tag := range tagging.TagSet {
-		output.Tags[tag.Key] = tag.Value
-	}
-	return output, nil
-}
-
-// TestBarmanConnectivity validates the barman connectivity to the object storage endpoint
-func TestBarmanConnectivity(
-	namespace,
-	clusterName,
-	primaryPodName,
-	id,
-	key string,
-	svcName string,
-) (bool, error) {
-	env := fmt.Sprintf("export AWS_CA_BUNDLE=%s;export AWS_ACCESS_KEY_ID=%s;export AWS_SECRET_ACCESS_KEY=%s;",
-		postgres.BarmanBackupEndpointCACertificateLocation, id, key)
-
-	endpointURL := fmt.Sprintf("https://%s:9000", svcName)
-	destinationPath := fmt.Sprintf("s3://%s/", "not-evaluated")
-	cmd := fmt.Sprintf("barman-cloud-check-wal-archive --cloud-provider aws-s3 --endpoint-url %s %s %s --test",
-		endpointURL, destinationPath, clusterName)
-
-	stdout, stderr, err := run.Unchecked(fmt.Sprintf(
-		"kubectl exec -n %v %v -c postgres -- /bin/bash -c \"%s %s\"",
-		namespace,
-		primaryPodName,
-		env,
-		cmd,
-	))
-	if err != nil {
-		return false, fmt.Errorf("barman connectivity test failed: %w (stdout: %s, stderr: %s)", err, stdout, stderr)
-	}
-	return true, nil
 }
 
 // CleanFiles removes every object under the given `bucket[/prefix]` path

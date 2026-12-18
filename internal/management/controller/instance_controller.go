@@ -177,9 +177,6 @@ func (r *InstanceReconciler) Reconcile(
 		return reconcile.Result{}, err
 	}
 
-	// Refresh the cache
-	requeueOnMissingPermissions := r.updateCacheFromCluster(ctx, cluster)
-
 	// Reconcile monitoring section
 	r.reconcileMetrics(ctx, cluster)
 	r.reconcileMonitoringQueries(ctx, cluster)
@@ -414,7 +411,7 @@ func (r *InstanceReconciler) Reconcile(
 		return reconcile.Result{RequeueAfter: failoverQuorumRequeueDelay}, nil
 	}
 
-	if requeueOnMissingPermissions || r.shouldRequeueForMissingTopology(ctx, cluster) {
+	if r.shouldRequeueForMissingTopology(ctx, cluster) {
 		return reconcile.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 

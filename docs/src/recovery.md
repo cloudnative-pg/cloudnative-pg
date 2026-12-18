@@ -36,19 +36,17 @@ CloudNativePG supports recovery via:
   with external tools such as the [Barman Cloud Plugin](https://cloudnative-pg.io/plugin-barman-cloud/).
 - **Native recovery from volume snapshots**, where supported by the underlying
   Kubernetes storage infrastructure.
-- **Native recovery from object stores via Barman Cloud**, which is
-  **deprecated** as of version 1.26 in favor of the plugin-based approach
-  (1.31 is the last minor release with native support, which is removed
-  starting from 1.32.0).
 
-With the deprecation of native Barman Cloud support in version 1.26, this
-section now focuses on two supported recovery methods: using the **Barman Cloud
-Plugin** for recovery from object stores, and the **native interface** for
-recovery from volume snapshots.
+This section focuses on the two supported recovery methods: using the **Barman
+Cloud Plugin** for recovery from object stores, and the **native interface**
+for recovery from volume snapshots.
 
-:::info[Important]
-    For legacy documentation, see
-    [Appendix B – Recovery from an Object Store](appendixes/backup_barmanobjectstore.md#recovery-from-an-object-store).
+:::warning
+    The native recovery from object stores via Barman Cloud, deprecated since
+    version 1.26, has been removed in CloudNativePG 1.32.0. A recovery whose
+    source is an external cluster defining only `barmanObjectStore`, or a
+    `Backup` taken with the `barmanObjectStore` method, fails. See
+    ["Removal of the native Barman Cloud support"](installation_upgrade.md#removal-of-the-native-barman-cloud-support).
 :::
 
 ## Recovery from an Object Store with the Barman Cloud Plugin
@@ -58,8 +56,8 @@ using the recommended Barman Cloud Plugin.
 
 :::info[Important]
     The object store must contain backup data produced by a CloudNativePG
-    `Cluster`—either using the **deprecated native Barman Cloud integration** or
-    the **Barman Cloud Plugin**.
+    `Cluster`, either with the **Barman Cloud Plugin** or with CloudNativePG
+    1.31 and earlier. The data format is the same.
 :::
 
 :::info
@@ -279,9 +277,9 @@ target timeline (`latest`). You can optionally specify a `recoveryTarget` to
 perform a point-in-time recovery (see [Point in Time Recovery (PITR)](#point-in-time-recovery-pitr)).
 
 :::info[Important]
-    Consider using the `barmanObjectStore.wal.maxParallel` option to speed
-    up WAL fetching from the archive by concurrently downloading the transaction
-    logs from the recovery object store.
+    Consider configuring your backup plugin to fetch the WAL files from the
+    archive in parallel, to speed up the recovery by concurrently downloading
+    the transaction logs from the recovery object store.
 :::
 
 ## Point in time recovery (PITR)
@@ -584,10 +582,8 @@ completed**:
 <!-- Also, "under the hood" is an idiom and should be replaced with something more precise -->
 
 You can use the data uploaded to the object storage to *bootstrap* a new
-cluster from an existing backup. The operator orchestrates the recovery process
-using the `barman-cloud-restore` tool (for the base backup) and the
-`barman-cloud-wal-restore` tool (for WAL files, including parallel support, if
-requested).
+cluster from an existing backup. The operator orchestrates the recovery process,
+delegating to the plugin the restore of the base backup and of the WAL files.
 
 For details and instructions on the `recovery` bootstrap method, see
 [Bootstrap from a backup](bootstrap.md#bootstrap-from-a-backup-recovery).

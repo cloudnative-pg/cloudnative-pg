@@ -750,11 +750,6 @@ func (r *ClusterReconciler) copyPullSecretFromOperator(ctx context.Context, clus
 // createOrPatchRole ensures that the required role for the instance manager exists and
 // contains the right rules
 func (r *ClusterReconciler) createOrPatchRole(ctx context.Context, cluster *apiv1.Cluster) error {
-	originBackup, err := r.getOriginBackup(ctx, cluster)
-	if err != nil {
-		return err
-	}
-
 	// List all the PG roles that will be reconciled by the primary
 	// instance of the cluster. CreateRole will create a corev1.Role
 	// resource allowing access to all the secrets that are referred
@@ -779,14 +774,13 @@ func (r *ClusterReconciler) createOrPatchRole(ctx context.Context, cluster *apiv
 		}
 
 		r.Recorder.Event(cluster, "Normal", "CreatingRole", "Creating Cluster Role")
-		return r.createRole(ctx, cluster, originBackup, roleList.Items)
+		return r.createRole(ctx, cluster, roleList.Items)
 	}
 
 	generatedRole := specs.CreateRole(
 		specs.RoleOptions{
-			Cluster:      cluster,
-			BackupOrigin: originBackup,
-			Roles:        roleList.Items,
+			Cluster: cluster,
+			Roles:   roleList.Items,
 		},
 	)
 	if equality.Semantic.DeepEqual(generatedRole.Rules, role.Rules) {
@@ -1085,14 +1079,12 @@ func createOrPatchPodMonitor(
 func (r *ClusterReconciler) createRole(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
-	backupOrigin *apiv1.Backup,
 	roles []apiv1.DatabaseRole,
 ) error {
 	role := specs.CreateRole(
 		specs.RoleOptions{
-			Cluster:      cluster,
-			BackupOrigin: backupOrigin,
-			Roles:        roles,
+			Cluster: cluster,
+			Roles:   roles,
 		},
 	)
 	cluster.SetInheritedDataAndOwnership(&role.ObjectMeta)

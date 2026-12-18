@@ -42,13 +42,8 @@ and the following suite of E2E tests are performed on that cluster:
 
 * **Backup and Restore:**
      * Backup and restore from Volume Snapshots
-     * Backup and ScheduledBackups execution using Barman Cloud on S3
-     * Backup and ScheduledBackups execution using Barman Cloud on Azure
-    blob storage
-     * Restore from backup using Barman Cloud on S3
-     * Restore from backup using Barman Cloud on Azure blob storage
-     * Point-in-time recovery (PITR) on Azure, S3 storage
-     * Wal-Restore (sequential / parallel)
+     * Backup, ScheduledBackup and restore through the Barman Cloud Plugin
+     * Point-in-time recovery (PITR) through the Barman Cloud Plugin
 
 * **Operator:**
      * Operator Deployment

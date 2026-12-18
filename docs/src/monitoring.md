@@ -454,12 +454,11 @@ go_threads 18
     The metrics `cnpg_collector_last_failed_backup_timestamp`,
     `cnpg_collector_last_available_backup_timestamp`, and
     `cnpg_collector_first_recoverability_point` have been deprecated starting
-    from version 1.26. These metrics will continue to function with native backup
-    solutions such as in-core Barman Cloud (deprecated) and volume snapshots. Note
-    that for these cases, `cnpg_collector_first_recoverability_point` and
+    from version 1.26. These metrics will continue to function with the native
+    volume snapshots backup solution. Note that in this case
+    `cnpg_collector_first_recoverability_point` and
     `cnpg_collector_last_available_backup_timestamp` will remain zero until the
-    first backup is completed to the object store. This is separate from WAL
-    archiving.
+    first backup is completed. This is separate from WAL archiving.
 :::
 
 ### Synchronous replication metrics

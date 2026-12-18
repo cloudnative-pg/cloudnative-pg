@@ -32,12 +32,18 @@ import (
 	pgversion "github.com/cloudnative-pg/machinery/pkg/postgres/version"
 	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/webhook/guard"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
 
@@ -890,7 +896,6 @@ var _ = Describe("configuration change validation", func() {
 				},
 			},
 		}
-		Expect(cluster.Spec.Backup.IsBarmanBackupConfigured()).To(BeTrue())
 		Expect(v.validateConfiguration(cluster)).To(HaveLen(1))
 	})
 
@@ -911,7 +916,6 @@ var _ = Describe("configuration change validation", func() {
 				},
 			},
 		}
-		Expect(cluster.Spec.Backup.IsBarmanBackupConfigured()).To(BeTrue())
 		Expect(v.validateConfiguration(cluster)).To(BeEmpty())
 	})
 
@@ -932,7 +936,6 @@ var _ = Describe("configuration change validation", func() {
 				},
 			},
 		}
-		Expect(cluster.Spec.Backup.IsBarmanBackupConfigured()).To(BeTrue())
 		Expect(v.validateConfiguration(cluster)).To(BeEmpty())
 	})
 
@@ -3652,7 +3655,7 @@ var _ = Describe("Backup retention policy validation", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy: "90d",
+					RetentionPolicy: "90d", //nolint:staticcheck // deprecated, still validated until removal
 				},
 			},
 		}
@@ -3664,7 +3667,7 @@ var _ = Describe("Backup retention policy validation", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy: "09",
+					RetentionPolicy: "09", //nolint:staticcheck // deprecated, still validated until removal
 				},
 			},
 		}
@@ -6802,12 +6805,204 @@ var _ = Describe("getInTreeBarmanWarnings", func() {
 	})
 })
 
+var _ = Describe("native Barman Cloud support removal on clusters", func() {
+	const barmanPath = "spec.backup.barmanObjectStore"
+
+	v := &ClusterCustomValidator{}
+
+	newCluster := func(inBackup, inExternalClusters bool, mutators ...func(*apiv1.Cluster)) *apiv1.Cluster {
+		objectStore := &apiv1.BarmanObjectStoreConfiguration{
+			DestinationPath: "s3://bucket/path",
+			BarmanCredentials: apiv1.BarmanCredentials{
+				AWS: &apiv1.S3Credentials{InheritFromIAMRole: true},
+			},
+		}
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
+			Spec: apiv1.ClusterSpec{
+				Instances:            3,
+				StorageConfiguration: apiv1.StorageConfiguration{Size: "1Gi"},
+			},
+		}
+		if inBackup {
+			cluster.Spec.Backup = &apiv1.BackupConfiguration{BarmanObjectStore: objectStore}
+		}
+		if inExternalClusters {
+			cluster.Spec.ExternalClusters = []apiv1.ExternalCluster{
+				{Name: "origin", BarmanObjectStore: objectStore},
+			}
+		}
+		for _, mutate := range mutators {
+			mutate(cluster)
+		}
+		Expect((&ClusterCustomDefaulter{}).Default(context.Background(), cluster)).To(Succeed())
+		return cluster
+	}
+
+	It("rejects a new cluster using it for backups", func(ctx SpecContext) {
+		_, err := v.ValidateCreate(ctx, newCluster(true, false))
+		Expect(forbiddenFields(err)).To(ConsistOf(barmanPath))
+	})
+
+	It("admits a new cluster carrying it only in the external clusters", func(ctx SpecContext) {
+		_, err := v.ValidateCreate(ctx, newCluster(false, true))
+		Expect(err).ToNot(HaveOccurred())
+	})
+
+	DescribeTable("on a cluster recovering from an external cluster",
+		func(ctx SpecContext, usePlugin, initialized, rejected bool) {
+			cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
+				cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
+					Recovery: &apiv1.BootstrapRecovery{Source: "origin"},
+				}
+				if usePlugin {
+					cluster.Spec.ExternalClusters[0].PluginConfiguration = &apiv1.PluginConfiguration{
+						Name: "barman-cloud.cloudnative-pg.io",
+					}
+				}
+				if initialized {
+					meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{
+						Type:   string(apiv1.ConditionInitialized),
+						Status: metav1.ConditionTrue,
+						Reason: string(apiv1.BootstrapCompleted),
+					})
+				}
+			})
+
+			_, err := v.ValidateCreate(ctx, cluster)
+			if rejected {
+				Expect(forbiddenFields(err)).To(ConsistOf("spec.externalClusters[0].barmanObjectStore"))
+			} else {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		},
+		Entry("rejects a new one using only the object store", false, false, true),
+		Entry("admits a new one with a plugin in charge of the source", true, false, false),
+		Entry("admits an initialized one, that kept the object store", false, true, false),
+	)
+
+	DescribeTable("on a new replica cluster",
+		func(ctx SpecContext, canStream, rejected bool) {
+			cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
+				cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{
+					Enabled: ptr.To(true),
+					Source:  "origin",
+				}
+				cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
+					Recovery: &apiv1.BootstrapRecovery{Source: "origin"},
+				}
+				if canStream {
+					cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
+						PgBaseBackup: &apiv1.BootstrapPgBaseBackup{Source: "origin"},
+					}
+					cluster.Spec.ExternalClusters[0].ConnectionParameters = map[string]string{
+						"host": "origin-rw",
+					}
+				}
+			})
+
+			_, err := v.ValidateCreate(ctx, cluster)
+			if rejected {
+				Expect(forbiddenFields(err)).To(ConsistOf("spec.externalClusters[0].barmanObjectStore"))
+			} else {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		},
+		Entry("rejects the one following its source only through it", false, true),
+		Entry("admits the one that can also stream from its source", true, false),
+	)
+
+	DescribeTable("on update",
+		func(ctx SpecContext, oldUsesIt, newUsesIt, rejected bool) {
+			_, err := v.ValidateUpdate(ctx, newCluster(oldUsesIt, false), newCluster(newUsesIt, false))
+			if rejected {
+				Expect(forbiddenFields(err)).To(ConsistOf(barmanPath))
+			} else {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		},
+		Entry("rejects a cluster that starts using it", false, true, true),
+		Entry("admits a cluster that was already using it", true, true, false),
+		Entry("admits a cluster that stops using it", true, false, false),
+	)
+
+	It("rejects an update that adds a new use of it to a cluster already using it", func(ctx SpecContext) {
+		old := newCluster(true, true)
+		updated := newCluster(true, true, func(cluster *apiv1.Cluster) {
+			cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{
+				Enabled: ptr.To(true),
+				Source:  "origin",
+			}
+		})
+
+		_, err := v.ValidateUpdate(ctx, old, updated)
+		Expect(forbiddenFields(err)).To(ConsistOf("spec.externalClusters[0].barmanObjectStore"))
+	})
+
+	DescribeTable("on a cluster stored before the upgrade",
+		func(ctx SpecContext, inBackup, inExternalClusters, validationDisabled bool, expectedPhase string) {
+			cluster := newCluster(inBackup, inExternalClusters)
+			if validationDisabled {
+				cluster.Annotations = map[string]string{
+					utils.WebhookValidationAnnotationName: "disabled",
+				}
+			}
+			cli := fake.NewClientBuilder().
+				WithScheme(scheme.BuildWithAllKnownScheme()).
+				WithObjects(cluster).
+				WithStatusSubresource(&apiv1.Cluster{}).
+				Build()
+
+			_, err := NewClusterAdmissionGuard().EnsureResourceIsAdmitted(
+				ctx,
+				guard.AdmissionParams[*apiv1.Cluster]{Object: cluster, Client: cli, ApplyChanges: true},
+			)
+			if expectedPhase == "" {
+				Expect(err).ToNot(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+			}
+
+			var stored apiv1.Cluster
+			Expect(cli.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
+			Expect(stored.Status.Phase).To(Equal(expectedPhase))
+		},
+		Entry("flags as invalid the one using it for backups", true, false, false, apiv1.PhaseDefinitionInvalid),
+		Entry("admits the one carrying it only in the external clusters", false, true, false, ""),
+		Entry("admits the one using it for backups with the validation disabled", true, false, true, ""),
+	)
+
+	It("flags as invalid a stored replica cluster following its source only through it", func(ctx SpecContext) {
+		cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
+			cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{
+				Enabled: ptr.To(true),
+				Source:  "origin",
+			}
+		})
+		cli := fake.NewClientBuilder().
+			WithScheme(scheme.BuildWithAllKnownScheme()).
+			WithObjects(cluster).
+			WithStatusSubresource(&apiv1.Cluster{}).
+			Build()
+
+		_, err := NewClusterAdmissionGuard().EnsureResourceIsAdmitted(
+			ctx,
+			guard.AdmissionParams[*apiv1.Cluster]{Object: cluster, Client: cli, ApplyChanges: true},
+		)
+		Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+
+		var stored apiv1.Cluster
+		Expect(cli.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
+		Expect(stored.Status.Phase).To(Equal(apiv1.PhaseDefinitionInvalid))
+	})
+})
+
 var _ = Describe("getRetentionPolicyWarnings", func() {
 	It("returns no warnings if the retention policy is used with the in-tree backup support", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy:   "this retention policy",
+					RetentionPolicy:   "this retention policy", //nolint:staticcheck // deprecated, still validated until removal
 					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{},
 				},
 			},
@@ -6821,7 +7016,7 @@ var _ = Describe("getRetentionPolicyWarnings", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy: "this retention policy",
+					RetentionPolicy: "this retention policy", //nolint:staticcheck // deprecated, still validated until removal
 				},
 			},
 		}

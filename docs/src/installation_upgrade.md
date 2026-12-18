@@ -267,6 +267,83 @@ removed before installing the new one. This won't affect user data but
 only the operator itself.
 
 
+### Upgrading to 1.32.0
+
+:::warning
+CloudNativePG 1.32.0 removes the native support for Barman Cloud. Migrate
+every cluster that defines `.spec.backup.barmanObjectStore` to the Barman Cloud
+Plugin **before** upgrading the operator, following
+[Migrating from Built-in CloudNativePG Backup](https://cloudnative-pg.io/plugin-barman-cloud/docs/migration/).
+A cluster that is not migrated is no longer managed by the operator after the
+upgrade, as described below.
+:::
+
+#### Removal of the native Barman Cloud support
+
+Starting from version 1.32.0, CloudNativePG no longer archives WAL files, takes
+backups or recovers a cluster through Barman Cloud on its own: these tasks are
+delegated to CNPG-I plugins such as the
+[Barman Cloud Plugin](https://cloudnative-pg.io/plugin-barman-cloud/).
+The `.spec.backup.barmanObjectStore` and
+`.spec.externalClusters[*].barmanObjectStore` stanzas and the
+`barmanObjectStore` backup method are still part of the API, but can no longer
+be used:
+
+- A `Cluster` that defines `.spec.backup.barmanObjectStore` is rejected on
+  creation, and on an update that adds the stanza. The same applies to a
+  replica cluster whose source external cluster defines `barmanObjectStore`
+  without connection parameters or a plugin.
+- A `Backup` or a `ScheduledBackup` using the `barmanObjectStore` method is
+  rejected on creation. As this is still the default value of `.spec.method`,
+  the method must be set explicitly.
+- A new `Cluster` whose recovery source is an external cluster that defines
+  only `barmanObjectStore` is rejected on creation. A recovery taken from a
+  `Backup` with the `barmanObjectStore` method is not rejected: it fails.
+
+A `Cluster` that still depends on the native support when the operator is
+upgraded is flagged as invalid. This applies to a cluster that defines
+`.spec.backup.barmanObjectStore`, to a replica cluster that follows its source
+only through an object store, and to a cluster that has not completed a
+recovery from an object store. Its phase becomes `Invalid cluster definition`
+and the operator stops reconciling it.
+
+- The instance Pods are left as they are. They keep running the instance
+  manager of the previous version, which continues to archive the WAL files.
+- The operator no longer manages the cluster. In particular, it does not
+  perform a failover, it does not recreate a missing instance and it does not
+  apply any change of the cluster definition.
+- The `ScheduledBackup` resources using the `barmanObjectStore` method stop
+  scheduling backups and report the error in their status. The `Backup`
+  resources that already completed are left untouched.
+
+The cluster can still be updated. Once it no longer depends on the native
+support, the operator starts reconciling it again and rolls out the new
+instance manager.
+
+To migrate the cluster, remove `.spec.backup.barmanObjectStore` and add the
+plugin in a single update. A WAL archiver plugin is rejected while
+`.spec.backup.barmanObjectStore` is set, so the two changes cannot be applied
+one after the other:
+
+```yaml
+spec:
+  plugins:
+  - name: barman-cloud.cloudnative-pg.io
+    isWALArchiver: true
+    parameters:
+      barmanObjectName: <OBJECT-STORE-NAME>
+```
+
+To fix a replica cluster, add `connectionParameters` or a `plugin` to the
+source external cluster, as described in the
+["Replica clusters"](replica_cluster.md) section.
+
+:::info[Important]
+An object store left in `.spec.externalClusters` by a past recovery does not
+prevent the operator from reconciling the cluster. It is reported by a warning
+when the cluster is created or updated.
+:::
+
 ### Upgrading to 1.31.0
 
 :::warning

@@ -93,12 +93,12 @@ var _ = Describe("OpenTelemetry log export", Label(tests.LabelObservability), fu
 		})
 
 		By("forwarding the records of wal-archive", func() {
-			// An unreachable object store makes wal-archive log an error
+			// A WAL archiver plugin that is not available in the instance Pod
+			// makes wal-archive log an error
 			cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(objects.Patch(env.Ctx, env.Client, cluster, client.RawPatch(types.MergePatchType, []byte(
-				`{"spec":{"backup":{"barmanObjectStore":{"destinationPath":"s3://unreachable/",`+
-					`"endpointURL":"http://127.0.0.1:1","s3Credentials":{"inheritFromIAMRole":true}}}}}`,
+				`{"spec":{"plugins":[{"name":"missing.cnpg.io","isWALArchiver":true}]}}`,
 			)))).To(Succeed())
 
 			Eventually(func(g Gomega) {
@@ -113,7 +113,7 @@ var _ = Describe("OpenTelemetry log export", Label(tests.LabelObservability), fu
 			}, 120, 10).Should(Succeed())
 
 			Expect(objects.Patch(env.Ctx, env.Client, cluster, client.RawPatch(types.MergePatchType,
-				[]byte(`{"spec":{"backup":null}}`)))).To(Succeed())
+				[]byte(`{"spec":{"plugins":null}}`)))).To(Succeed())
 		})
 
 		By("exporting the PgBouncer records as structured attributes", func() {

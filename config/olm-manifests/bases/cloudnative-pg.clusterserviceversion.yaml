@@ -183,6 +183,14 @@ spec:
         description: The name of the cluster to backup
         x-descriptors:
           - 'urn:alm:descriptor:io.kubernetes:Clusters'
+      - path: method
+        displayName: Method
+        description: The backup method, use `plugin` or `volumeSnapshot`
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:text'
+      - path: pluginConfiguration
+        displayName: Plugin configuration
+        description: The configuration of the plugin taking the backup
       statusDescriptors:
       - displayName: Phase
         description: Current backup phase
@@ -562,59 +570,6 @@ spec:
       - path: backup
         displayName: Backup Configuration
         description: Configuration to be used for backups
-      - path: backup.barmanObjectStore.endpointURL
-        displayName: Object Storage Endpoint
-        description: S3-compatible object storage Endpoint. If empty the S3 default is used
-        x-descriptors:
-          - 'urn:alm:descriptor:com.tectonic.ui:text'
-      - path: backup.barmanObjectStore.s3Credentials.secretAccessKey.name
-        display: Secret Access Key name
-        description: Name of the Secret containing the Secret Access Key
-        x-descriptors:
-          - 'urn:alm:descriptor:io.kubernetes:Secret'
-      - path: backup.barmanObjectStore.s3Credentials.secretAccessKey.key
-        display: Secret Access Key key
-        description: Key inside the Secret containing the Secret Access Key
-        x-descriptors:
-          - 'urn:alm:descriptor:io.kubernetes:text'
-      - path: backup.barmanObjectStore.s3Credentials.accessKeyId.name
-        display: Access Key Id name
-        description: Name of the Secret containing the Access Key Id
-        x-descriptors:
-          - 'urn:alm:descriptor:io.kubernetes:Secret'
-      - path: backup.barmanObjectStore.s3Credentials.accessKeyId.key
-        display: Access Key Id key
-        description: Key inside the Secret containing the Access Key Id
-        x-descriptors:
-          - 'urn:alm:descriptor:io.kubernetes:text'
-      - path: backup.barmanObjectStore.wal.compression
-        displayName: WAL compression
-        description: WAL compression algorithm
-        x-descriptors:
-          - 'urn:alm:descriptor:io.kubernetes:text'
-      - path: backup.barmanObjectStore.wal.encryption
-        displayName: WAL encryption
-        description: WAL encryption algorithm
-        x-descriptors:
-          - 'urn:alm:descriptor:io.kubernetes:text'
-      - path: backup.barmanObjectStore.data.compression
-        displayName: Data compression
-        description: Data compression algorithm
-        x-descriptors:
-          - 'urn:alm:descriptor:io.kubernetes:text'
-      - path: backup.barmanObjectStore.data.encryption
-        displayName: Data encryption
-        description: Data encryption algorithm
-        x-descriptors:
-          - 'urn:alm:descriptor:io.kubernetes:text'
-      - path: backup.barmanObjectStore.data.immediateCheckpoint
-        displayName: Immediate Checkpoint
-        x-descriptors:
-          - 'urn:alm:descriptor:com.tectonic.ui:booleanSwitch'
-      - path: backup.barmanObjectStore.data.jobs
-        displayName: Jobs
-        x-descriptors:
-          - 'urn:alm:descriptor:com.tectonic.ui:number'
       # Maintenance Window section
       - path: nodeMaintenanceWindow
         displayName: Node Maintenance Window
@@ -818,6 +773,14 @@ spec:
         displayName: Cluster name
         x-descriptors:
           - 'urn:alm:descriptor:io.kubernetes:Clusters'
+      - path: method
+        displayName: Method
+        description: The backup method, use `plugin` or `volumeSnapshot`
+        x-descriptors:
+          - 'urn:alm:descriptor:com.tectonic.ui:text'
+      - path: pluginConfiguration
+        displayName: Plugin configuration
+        description: The configuration of the plugin taking the backup
       - path: immediate
         description: Whether the first backup needs to be taken immediately after this object is created
         x-descriptors:

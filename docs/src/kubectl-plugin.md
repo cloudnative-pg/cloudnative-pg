@@ -1057,10 +1057,11 @@ Refer to the [Benchmarking fio section](benchmarking.md#fio) for more details.
 The `kubectl cnpg backup` command requests a new physical backup for
 an existing Postgres cluster by creating a new `Backup` resource.
 
-The following example requests an on-demand backup for a given cluster:
+The `--method` (`-m`) option is required. The following example requests an
+on-demand backup through the Barman Cloud Plugin for a given cluster:
 
 ```sh
-kubectl cnpg backup CLUSTER
+kubectl cnpg backup CLUSTER -m plugin --plugin-name barman-cloud.cloudnative-pg.io
 ```
 
 or, if using volume snapshots:
@@ -1072,7 +1073,7 @@ kubectl cnpg backup CLUSTER -m volumeSnapshot
 The created backup will be named after the request time:
 
 ```console
-$ kubectl cnpg backup cluster-example
+$ kubectl cnpg backup cluster-example -m volumeSnapshot
 backup/cluster-example-20230121002300 created
 ```
 

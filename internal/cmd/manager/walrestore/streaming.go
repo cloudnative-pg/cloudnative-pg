@@ -176,7 +176,7 @@ func checkStreamingRetry(
 		return nil
 	}
 
-	// The in-tree restorer and the barman-cloud plugin share the spool. Failing a
+	// The WAL files prefetched by a restore are spooled there. Failing a
 	// WAL file in it would leave it there, as a streaming standby never requests
 	// it again. This comes before the state update, so that the failures start
 	// with the next WAL file

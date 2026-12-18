@@ -37,10 +37,6 @@ type RoleOptions struct {
 	// the permissions
 	Cluster *apiv1.Cluster
 
-	// BackupOrigin is the backup object that is being used to restore
-	// this cluster, if any.
-	BackupOrigin *apiv1.Backup
-
 	// Roles is the list of PostgreSQL roles. It is used to grant
 	// the instance manager permissions to read the secrets that
 	// contain the roles' password.
@@ -338,12 +334,6 @@ func getInvolvedSecretNames(opts RoleOptions) []string {
 		}
 	}
 
-	if bootstrap := opts.Cluster.Spec.Bootstrap; bootstrap != nil && bootstrap.Recovery != nil &&
-		bootstrap.Recovery.Backup != nil && bootstrap.Recovery.Backup.EndpointCA != nil {
-		involvedSecretNames = append(involvedSecretNames, bootstrap.Recovery.Backup.EndpointCA.Name)
-	}
-
-	involvedSecretNames = append(involvedSecretNames, backupSecrets(opts.Cluster, opts.BackupOrigin)...)
 	involvedSecretNames = append(involvedSecretNames, externalClusterSecrets(opts.Cluster)...)
 	involvedSecretNames = append(involvedSecretNames, managedRolesSecrets(opts.Cluster)...)
 	involvedSecretNames = append(involvedSecretNames, customResourceRolesSecrets(opts.Roles)...)
@@ -395,37 +385,6 @@ func externalClusterSecrets(cluster *apiv1.Cluster) []string {
 		if server.Password != nil {
 			result = append(result,
 				server.Password.Name)
-		}
-		if barmanObjStore := server.BarmanObjectStore; barmanObjStore != nil {
-			result = append(result, barmanObjStore.SecretNames()...)
-			if barmanObjStore.EndpointCA != nil {
-				result = append(result, barmanObjStore.EndpointCA.Name)
-			}
-		}
-	}
-
-	return result
-}
-
-func backupSecrets(cluster *apiv1.Cluster, backupOrigin *apiv1.Backup) []string {
-	var result []string
-
-	// Secrets needed to access S3 and Azure
-	if cluster.Spec.Backup != nil && cluster.Spec.Backup.BarmanObjectStore != nil {
-		result = append(result, cluster.Spec.Backup.BarmanObjectStore.SecretNames()...)
-	}
-
-	// Secrets needed by Barman, if set
-	if cluster.Spec.Backup.IsBarmanEndpointCASet() {
-		result = append(
-			result,
-			cluster.Spec.Backup.BarmanObjectStore.EndpointCA.Name)
-	}
-
-	if backupOrigin != nil {
-		result = append(result, backupOrigin.Status.SecretNames()...)
-		if backupOrigin.Status.EndpointCA != nil {
-			result = append(result, backupOrigin.Status.EndpointCA.Name)
 		}
 	}
 

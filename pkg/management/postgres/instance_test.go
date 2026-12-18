@@ -897,8 +897,5 @@ var _ = Describe("local connections", func() {
 		Entry("metrics exporter", func(instance *Instance) (*sql.DB, error) {
 			return instance.GetMetricsDB("postgres")
 		}),
-		Entry("WAL archive check", func(*Instance) (*sql.DB, error) {
-			return newWalArchiveBootstrapperForPrimary().dbFactory()
-		}),
 	)
 })

@@ -119,6 +119,7 @@ func (v *ClusterCustomValidator) ValidateCreate(_ context.Context, cluster *apiv
 		v.validate(cluster),
 		v.validateBootstrapRecoveryWalSource(cluster)...,
 	)
+	allErrs = append(allErrs, v.validateInTreeBarman(cluster)...)
 	allWarnings := v.getAdmissionWarnings(cluster)
 
 	if len(allErrs) == 0 {
@@ -250,6 +251,7 @@ func (v *ClusterCustomValidator) validateClusterChanges(r, old *apiv1.Cluster) (
 		v.validateWALLevelChange,
 		v.validateReplicaClusterChange,
 		v.validateFailoverQuorumChange,
+		v.validateInTreeBarmanChange,
 	}
 	for _, validate := range validations {
 		allErrs = append(allErrs, validate(r, old)...)
@@ -2532,7 +2534,7 @@ func (v *ClusterCustomValidator) validateRetentionPolicy(r *apiv1.Cluster) field
 		return nil
 	}
 	return barmanWebhooks.ValidateRetentionPolicy(
-		r.Spec.Backup.RetentionPolicy,
+		r.Spec.Backup.RetentionPolicy, //nolint:staticcheck // deprecated, still validated until removal
 		field.NewPath("spec", "backup", "retentionPolicy"),
 	)
 }
@@ -2963,6 +2965,67 @@ func getStorageWarnings(r *apiv1.Cluster) admission.Warnings {
 	return append(result, generateWarningsFunc(walStoragePath, r.Spec.WalStorage)...)
 }
 
+// inTreeBarmanRemovedMessage explains why the native Barman Cloud support is rejected
+const inTreeBarmanRemovedMessage = "native Barman Cloud support has been removed in CloudNativePG 1.32.0, " +
+	"use the Barman Cloud Plugin instead"
+
+// validateInTreeBarman rejects a cluster that depends on the native Barman
+// Cloud support, which is not supported: one using it to archive WAL files
+// and take backups, a replica cluster whose only way to follow its source
+// is the object store, and a cluster not yet initialized that recovers
+// from it. The reconcilers run the creation checks on the stored
+// clusters too, so a cluster still depending on it after the upgrade is
+// flagged as invalid and is left untouched, with the instance manager it is
+// running, until it is migrated.
+// An object store left in the external clusters by a past recovery is not
+// rejected on an initialized cluster, as nothing reads it anymore.
+func (v *ClusterCustomValidator) validateInTreeBarman(r *apiv1.Cluster) field.ErrorList {
+	var result field.ErrorList
+
+	if r.Spec.Backup != nil && r.Spec.Backup.BarmanObjectStore != nil {
+		result = append(result, field.Forbidden(
+			field.NewPath("spec", "backup", "barmanObjectStore"), inTreeBarmanRemovedMessage))
+	}
+
+	recovering := !r.IsInitialized() && r.Spec.Bootstrap != nil && r.Spec.Bootstrap.Recovery != nil
+	for idx, externalCluster := range r.Spec.ExternalClusters {
+		if externalCluster.BarmanObjectStore == nil || externalCluster.PluginConfiguration != nil {
+			continue
+		}
+
+		readsRecovery := recovering && externalCluster.Name == r.Spec.Bootstrap.Recovery.Source
+		followsOnlyThroughIt := r.IsReplica() &&
+			externalCluster.Name == r.Spec.ReplicaCluster.Source &&
+			externalCluster.ConnectionParameters == nil
+		if readsRecovery || followsOnlyThroughIt {
+			result = append(result, field.Forbidden(
+				field.NewPath("spec", "externalClusters").Index(idx).Child("barmanObjectStore"),
+				inTreeBarmanRemovedMessage))
+		}
+	}
+
+	return result
+}
+
+// validateInTreeBarmanChange rejects an update that starts depending on the
+// native Barman Cloud support in a new place. A cluster that already depends
+// on it still accepts updates that keep what it had, so that
+// it can be migrated or deleted.
+func (v *ClusterCustomValidator) validateInTreeBarmanChange(r, old *apiv1.Cluster) field.ErrorList {
+	existing := make(map[string]struct{})
+	for _, err := range v.validateInTreeBarman(old) {
+		existing[err.Field] = struct{}{}
+	}
+
+	var result field.ErrorList
+	for _, err := range v.validateInTreeBarman(r) {
+		if _, found := existing[err.Field]; !found {
+			result = append(result, err)
+		}
+	}
+	return result
+}
+
 func getInTreeBarmanWarnings(r *apiv1.Cluster) admission.Warnings {
 	var result admission.Warnings
 
@@ -2983,9 +3046,9 @@ func getInTreeBarmanWarnings(r *apiv1.Cluster) admission.Warnings {
 		pathsStr := strings.Join(paths, ", ")
 		result = append(
 			result,
-			fmt.Sprintf("Native support for Barman Cloud backups and recovery is deprecated and will be "+
-				"completely removed in CloudNativePG 1.32.0. Found usage in: %s. "+
-				"Please migrate existing clusters to the new Barman Cloud Plugin to ensure a smooth transition.",
+			fmt.Sprintf("Native support for Barman Cloud backups and recovery has been "+
+				"removed in CloudNativePG 1.32.0. Found usage in: %s. "+
+				"Please migrate to the Barman Cloud Plugin.",
 				pathsStr),
 		)
 	}
@@ -2995,7 +3058,9 @@ func getInTreeBarmanWarnings(r *apiv1.Cluster) admission.Warnings {
 func getRetentionPolicyWarnings(r *apiv1.Cluster) admission.Warnings {
 	var result admission.Warnings
 
-	if r.Spec.Backup != nil && r.Spec.Backup.RetentionPolicy != "" && r.Spec.Backup.BarmanObjectStore == nil {
+	if r.Spec.Backup != nil &&
+		r.Spec.Backup.RetentionPolicy != "" && //nolint:staticcheck // deprecated, still validated until removal
+		r.Spec.Backup.BarmanObjectStore == nil {
 		result = append(
 			result,
 			"Retention policies specified in .spec.backup.retentionPolicy are only used by the "+

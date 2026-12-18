@@ -21,12 +21,8 @@ package restore
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 
-	barmanCommand "github.com/cloudnative-pg/barman-cloud/pkg/command"
-	"github.com/cloudnative-pg/machinery/pkg/fileutils"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -77,32 +73,10 @@ func restoreSubCommand(ctx context.Context, info postgres.InitInfo, cli client.C
 
 	if err := info.Restore(ctx, cli); err != nil {
 		contextLogger.Error(err, "Error while restoring a backup")
-		cleanupDataDirectoryIfNeeded(ctx, err, info.PgData)
 		return err
 	}
 
 	contextLogger.Info("restore command execution completed without errors")
 
 	return nil
-}
-
-func cleanupDataDirectoryIfNeeded(ctx context.Context, restoreError error, dataDirectory string) {
-	contextLogger := log.FromContext(ctx)
-
-	var barmanError *barmanCommand.CloudRestoreError
-	if !errors.As(restoreError, &barmanError) {
-		return
-	}
-
-	if !barmanError.IsRetriable() {
-		return
-	}
-
-	contextLogger.Info("Cleaning up data directory", "directory", dataDirectory)
-	if err := fileutils.RemoveDirectory(dataDirectory); err != nil && !os.IsNotExist(err) {
-		contextLogger.Error(
-			err,
-			"error occurred cleaning up data directory",
-			"directory", dataDirectory)
-	}
 }
