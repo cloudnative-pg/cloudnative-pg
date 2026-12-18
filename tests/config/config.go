@@ -48,6 +48,9 @@ type Config struct {
 	// Postgres selects the PostgreSQL images under test
 	Postgres PostgresConfiguration `json:"postgres"`
 
+	// ImageCatalogs selects the official image catalogs the tests use
+	ImageCatalogs ImageCatalogsConfiguration `json:"imageCatalogs"`
+
 	// Storage selects the storage and volume snapshot classes used by the
 	// tests. Empty fields are autodetected from the cluster before the
 	// suite starts.
@@ -116,6 +119,23 @@ type PostgresConfiguration struct {
 	// PostGISImageRepository is the repository the PostGIS images are
 	// pulled from
 	PostGISImageRepository string `json:"postgisImageRepository,omitempty"`
+}
+
+// ImageCatalogsConfiguration selects the official ClusterImageCatalogs
+// installed in the test cluster, which the tests look up by their
+// images.cnpg.io labels
+type ImageCatalogsConfiguration struct {
+	// OS is the Debian release of the catalogs (images.cnpg.io/os).
+	// Defaults to trixie.
+	OS string `json:"os,omitempty"`
+
+	// Family is the family of the catalogs (images.cnpg.io/family).
+	// Defaults to postgresql.
+	Family string `json:"family,omitempty"`
+
+	// Publisher is the publisher of the catalogs (images.cnpg.io/publisher).
+	// Defaults to cnpg.io.
+	Publisher string `json:"publisher,omitempty"`
 }
 
 // StorageConfiguration selects the storage and volume snapshot classes
@@ -226,6 +246,15 @@ func (c *Config) setDefaults() {
 	}
 	if c.Postgres.PostGISImageRepository == "" {
 		c.Postgres.PostGISImageRepository = "ghcr.io/cloudnative-pg/postgis"
+	}
+	if c.ImageCatalogs.OS == "" {
+		c.ImageCatalogs.OS = "trixie"
+	}
+	if c.ImageCatalogs.Family == "" {
+		c.ImageCatalogs.Family = "postgresql"
+	}
+	if c.ImageCatalogs.Publisher == "" {
+		c.ImageCatalogs.Publisher = "cnpg.io"
 	}
 	if c.CloudVendor == "" {
 		c.CloudVendor = VendorKind

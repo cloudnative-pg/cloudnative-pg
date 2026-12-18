@@ -226,6 +226,19 @@ The script can be configured through the following environment variables:
   as `v0.12.0`, `pr-<number>` to install the testing images its CI publishes
   for a pull request, or the name of a `plugin-barman-cloud` branch to install
   the testing images its CI publishes for that branch.
+- `IMAGE_CATALOGS_OS`, `IMAGE_CATALOGS_FAMILY` and `IMAGE_CATALOGS_PUBLISHER`:
+  the Debian release (default `trixie`), the family (default `postgresql`) and
+  the publisher (default `cnpg.io`) of the official `ClusterImageCatalog`s the
+  tests create clusters from. `hack/e2e/run-e2e.sh` installs them in the test
+  cluster (`hack/setup-cluster.sh image-catalogs` does the same on a cluster
+  created by hand), and the tests find them by their `images.cnpg.io` labels.
+- `IMAGE_CATALOGS_BASE_URL`: the root of the `cloudnative-pg/artifacts`
+  repository the catalogs are downloaded from, which can be a mirror or a
+  local `file://` path to try a catalog change before it is merged.
+- `IMAGE_CATALOGS_MINIMAL_URL` and `IMAGE_CATALOGS_STANDARD_URL`: the full
+  URL each catalog is downloaded from, when they don't share a base URL.
+  Default to the catalogs matching `IMAGE_CATALOGS_OS` under
+  `IMAGE_CATALOGS_BASE_URL`.
 - `BARMAN_PLUGIN_VERSION_RESOLVED`: the `plugin-barman-cloud` version that was
   actually installed once `BARMAN_PLUGIN_VERSION` has been resolved to a
   concrete tag (e.g. `release`/`main`/`pr-<number>` resolve to a version
@@ -297,6 +310,10 @@ postgres:
   preRollingUpdateImage: ghcr.io/cloudnative-pg/postgresql:18
   imageRepository: ghcr.io/cloudnative-pg/postgresql
   postgisImageRepository: ghcr.io/cloudnative-pg/postgis
+imageCatalogs:
+  os: trixie
+  family: postgresql
+  publisher: cnpg.io
 storage:
   storageClass: standard        # empty: autodetected from the cluster
   csiStorageClass: csi-hostpath-sc

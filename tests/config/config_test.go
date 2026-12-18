@@ -44,6 +44,10 @@ postgres:
   preRollingUpdateImage: registry.example.com/postgresql:18.0
   imageRepository: registry.example.com/postgresql
   postgisImageRepository: registry.example.com/postgis
+imageCatalogs:
+  os: other-os
+  family: postgis
+  publisher: example.com
 storage:
   storageClass: standard
   csiStorageClass: csi-hostpath-sc
@@ -83,6 +87,9 @@ majorUpgrade:
 		Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal("registry.example.com/postgresql:18.0"))
 		Expect(cfg.Postgres.ImageRepository).To(Equal("registry.example.com/postgresql"))
 		Expect(cfg.Postgres.PostGISImageRepository).To(Equal("registry.example.com/postgis"))
+		Expect(cfg.ImageCatalogs.OS).To(Equal("other-os"))
+		Expect(cfg.ImageCatalogs.Family).To(Equal("postgis"))
+		Expect(cfg.ImageCatalogs.Publisher).To(Equal("example.com"))
 		Expect(cfg.Storage.StorageClass).To(Equal("standard"))
 		Expect(cfg.Storage.CSIStorageClass).To(Equal("csi-hostpath-sc"))
 		Expect(cfg.Storage.VolumeSnapshotClass).To(Equal("csi-hostpath-snapclass"))
@@ -115,6 +122,9 @@ majorUpgrade:
 		Expect(cfg.Postgres.PreRollingUpdateImage).To(BeEmpty())
 		Expect(cfg.Postgres.ImageRepository).To(Equal("ghcr.io/cloudnative-pg/postgresql"))
 		Expect(cfg.Postgres.PostGISImageRepository).To(Equal("ghcr.io/cloudnative-pg/postgis"))
+		Expect(cfg.ImageCatalogs.OS).To(Equal("trixie"))
+		Expect(cfg.ImageCatalogs.Family).To(Equal("postgresql"))
+		Expect(cfg.ImageCatalogs.Publisher).To(Equal("cnpg.io"))
 		Expect(cfg.CloudVendor).To(Equal(VendorKind))
 		Expect(cfg.Depth).To(BeNil())
 		Expect(cfg.LabelFilter).To(BeEmpty())
