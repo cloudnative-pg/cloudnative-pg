@@ -727,35 +727,45 @@ EOF
 
 # Configuration of install_official_image_catalogs, through environment
 # variables:
-#   - IMAGE_CATALOGS_BASE_URL:       root of the artifacts repository the
-#                                    default URLs below are built from. The
-#                                    repository has no releases: its main
-#                                    branch is always the one to use.
-#   - IMAGE_CATALOGS_OS:             Debian release of the catalogs
-#   - IMAGE_CATALOGS_FAMILY:         family of the catalogs
-#   - IMAGE_CATALOGS_PUBLISHER:      publisher of the catalogs
-#   - IMAGE_CATALOGS_MINIMAL_URL:    where to download the minimal catalog
-#   - IMAGE_CATALOGS_STANDARD_URL:   where to download the standard catalog
-# The two URLs don't need to share a base URL: set them directly to download
-# the catalogs from different places.
-# The OS, the family and the publisher are exported for the e2e tests. The
-# catalogs are applied as published, with their upstream names.
-IMAGE_CATALOGS_BASE_URL="${IMAGE_CATALOGS_BASE_URL:-https://raw.githubusercontent.com/cloudnative-pg/artifacts/refs/heads/main}"
+#   - IMAGE_CATALOGS_OS:         Debian release of the catalogs
+#   - IMAGE_CATALOGS_FAMILY:     family of the catalogs
+#   - IMAGE_CATALOGS_PUBLISHER:  publisher of the catalogs
+#   - IMAGE_CATALOGS_BASE_URL:   root of the artifacts repository the default
+#                                minimal and standard catalog URLs are built
+#                                from. The repository has no releases: its
+#                                main branch is always the one to use.
+#   - IMAGE_CATALOGS_URLS:       whitespace-separated list of the URLs of the
+#                                catalogs to install. Defaults to the minimal
+#                                (with the image volume extensions) and
+#                                standard catalogs of cloudnative-pg/artifacts,
+#                                and the PostGIS standard catalog of
+#                                cloudnative-pg/postgis-containers, for
+#                                IMAGE_CATALOGS_OS.
+# The OS, the family and the publisher are exported for the e2e tests, which
+# find the catalogs by their images.cnpg.io labels. The catalogs are applied
+# as published, with their upstream names.
 export IMAGE_CATALOGS_OS="${IMAGE_CATALOGS_OS:-trixie}"
 export IMAGE_CATALOGS_FAMILY="${IMAGE_CATALOGS_FAMILY:-postgresql}"
 export IMAGE_CATALOGS_PUBLISHER="${IMAGE_CATALOGS_PUBLISHER:-cnpg.io}"
-IMAGE_CATALOGS_MINIMAL_URL="${IMAGE_CATALOGS_MINIMAL_URL:-${IMAGE_CATALOGS_BASE_URL%/}/image-catalogs-extensions/catalog-minimal-${IMAGE_CATALOGS_OS}.yaml}"
-IMAGE_CATALOGS_STANDARD_URL="${IMAGE_CATALOGS_STANDARD_URL:-${IMAGE_CATALOGS_BASE_URL%/}/image-catalogs/catalog-standard-${IMAGE_CATALOGS_OS}.yaml}"
+IMAGE_CATALOGS_BASE_URL="${IMAGE_CATALOGS_BASE_URL:-https://raw.githubusercontent.com/cloudnative-pg/artifacts/refs/heads/main}"
+IMAGE_CATALOGS_URLS="${IMAGE_CATALOGS_URLS:-${IMAGE_CATALOGS_BASE_URL%/}/image-catalogs-extensions/catalog-minimal-${IMAGE_CATALOGS_OS}.yaml
+${IMAGE_CATALOGS_BASE_URL%/}/image-catalogs/catalog-standard-${IMAGE_CATALOGS_OS}.yaml
+https://raw.githubusercontent.com/cloudnative-pg/postgis-containers/refs/heads/main/image-catalogs/postgis-standard-${IMAGE_CATALOGS_OS}.yaml}"
 
-# install_official_image_catalogs: installs the official ClusterImageCatalogs
-# published in cloudnative-pg/artifacts (the minimal one with the image volume
-# extensions, and the standard one), exactly as they are published. See above
-# for how to configure it.
+# install_official_image_catalogs: installs the ClusterImageCatalogs listed
+# in IMAGE_CATALOGS_URLS, exactly as they are published. See above for how to
+# configure it.
 # Requires the operator to be installed first, as it provides the CRD. Any
 # download or apply failure aborts the run.
 function install_official_image_catalogs() {
     local url catalog_file
-    for url in "${IMAGE_CATALOGS_MINIMAL_URL}" "${IMAGE_CATALOGS_STANDARD_URL}"; do
+    local -a urls
+    read -r -d '' -a urls <<< "${IMAGE_CATALOGS_URLS}" || true
+    if [ "${#urls[@]}" -eq 0 ]; then
+        printf '%bError: IMAGE_CATALOGS_URLS lists no catalog%b\n' "${bright}" "${reset}" >&2
+        return 1
+    fi
+    for url in "${urls[@]}"; do
         printf '%bInstalling the official ClusterImageCatalog from %s%b\n' "${bright}" "${url}" "${reset}"
         catalog_file="$(mktemp)"
         if ! _curl_github -fsSL -o "${catalog_file}" "${url}"; then
