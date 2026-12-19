@@ -112,6 +112,14 @@ A few points are worth noting:
 3.  The `connectionLimit` attribute defaults to -1, in line with PostgreSQL
     conventions.
 4.  Role membership with `inRoles` defaults to no memberships.
+5.  The operator manages only the memberships it grants itself: plain
+    `GRANT <role> TO <member>` statements, issued as the `postgres` superuser,
+    without `ADMIN OPTION`. Memberships granted `WITH ADMIN OPTION`, or granted
+    by any role other than the `postgres` superuser, are never revoked by the
+    reconciliation of `inRoles`, whether or not they are listed there. This
+    includes the `ADMIN OPTION` that PostgreSQL 16 and later gives to a role
+    with `CREATEROLE` on every role it creates, and the memberships that role
+    then grants through it.
 
 ## Example manifest
 

@@ -54,8 +54,15 @@ func parseRoleError(err error, roleName string, action roleAction) (*RoleError, 
 		return nil, fmt.Errorf("while trying to %s: %w", action, err)
 	}
 
+	// 2BP01 -> dependent_objects_still_exist. PostgreSQL does not always
+	// provide a detail, e.g. when REVOKE finds dependent privileges
+	detailOrMessage := errPGX.Detail
+	if detailOrMessage == "" {
+		detailOrMessage = errPGX.Message
+	}
+
 	knownCauses := map[string]string{
-		"2BP01": errPGX.Detail,  // 2BP01 -> dependent_objects_still_exist
+		"2BP01": detailOrMessage,
 		"42704": errPGX.Message, // 42704 -> undefined_object
 		"0LP01": errPGX.Message, // 0LP01 -> invalid_grant_operation
 	}
