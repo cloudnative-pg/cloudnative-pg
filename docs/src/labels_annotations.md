@@ -214,6 +214,12 @@ CloudNativePG manages the following predefined annotations:
 :   Output of the `pg_controldata` command. This annotation replaces the old,
     deprecated `cnpg.io/hibernatePgControlData` annotation.
 
+`cnpg.io/pluginImagesRestart`
+:   Set by the operator on a `Pod` when it replaces the image of a plugin
+    sidecar in place. It records the container ID of each replaced sidecar, so
+    that the operator can tell when the kubelet has restarted it. See
+    [Updating the image of a plugin sidecar in place](cnpg_i.md#updating-the-image-of-a-plugin-sidecar-in-place).
+
 `cnpg.io/podEnvHash`
 :   Deprecated, as the `cnpg.io/podSpec` annotation now also contains the pod environment.
 

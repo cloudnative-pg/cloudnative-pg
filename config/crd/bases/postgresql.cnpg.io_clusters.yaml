@@ -4303,6 +4303,19 @@ spec:
                   - name
                   type: object
                 type: array
+              pluginsUpdateStrategy:
+                description: |-
+                  How a change to the image of a plugin sidecar reaches running
+                  instances: `recreate` (default) rolls the Pods, `inPlace` replaces the
+                  image on the existing Pods, restarting only the sidecar container, when
+                  the image is the only change and the sidecar is a native one (an init
+                  container with `restartPolicy: Always`). Any other change rolls the Pods.
+                  `inPlace` requires Kubernetes 1.32 or later. It is experimental: it can
+                  change in incompatible ways, or be removed, in any release.
+                enum:
+                - recreate
+                - inPlace
+                type: string
               podSecurityContext:
                 description: |-
                   Override the PodSecurityContext applied to every Pod of the cluster.
