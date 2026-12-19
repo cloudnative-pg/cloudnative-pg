@@ -558,7 +558,7 @@ func isClusterManagingRole(cluster *apiv1.Cluster, roleName string) bool {
 	return false
 }
 
-// updateExistingRole applies membership changes, attribute updates, and
+// updateExistingRole applies attribute updates, membership changes, and
 // comment updates to an existing PostgreSQL role.
 func updateExistingRole(
 	ctx context.Context,
@@ -566,6 +566,12 @@ func updateExistingRole(
 	dbRole roles.DatabaseRole,
 	existingDBRole *roles.DatabaseRole,
 ) error {
+	// Apply the role attributes first: from PostgreSQL 16, a membership granted
+	// without an explicit INHERIT option takes the member's current rolinherit,
+	// so NOINHERIT must be in place before the GRANT.
+	if err := roles.Update(ctx, db, dbRole); err != nil {
+		return err
+	}
 	toGrant, toRevoke, err := roles.GetRoleMembershipDiff(
 		ctx, db, dbRole.InRoles, dbRole,
 	)
@@ -574,9 +580,6 @@ func updateExistingRole(
 	}
 	if err = roles.UpdateMembership(ctx, db, dbRole, toGrant, toRevoke); err != nil {
 		return fmt.Errorf("while updating membership: %w", err)
-	}
-	if err = roles.Update(ctx, db, dbRole); err != nil {
-		return err
 	}
 	if existingDBRole.Comment != dbRole.Comment {
 		if err = roles.UpdateComment(ctx, db, dbRole); err != nil {
