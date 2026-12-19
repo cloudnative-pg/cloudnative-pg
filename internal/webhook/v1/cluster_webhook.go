@@ -2966,8 +2966,8 @@ func getStorageWarnings(r *apiv1.Cluster) admission.Warnings {
 }
 
 // inTreeBarmanRemovedMessage explains why the native Barman Cloud support is rejected
-const inTreeBarmanRemovedMessage = "native Barman Cloud support has been removed in CloudNativePG 1.32.0, " +
-	"use the Barman Cloud Plugin instead"
+const inTreeBarmanRemovedMessage = "native Barman Cloud support has been removed " +
+	"in CloudNativePG 1.32.0, use the Barman Cloud Plugin instead"
 
 // validateInTreeBarman rejects a cluster that depends on the native Barman
 // Cloud support, which is not supported: one using it to archive WAL files
