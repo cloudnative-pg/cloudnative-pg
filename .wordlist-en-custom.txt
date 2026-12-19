@@ -313,6 +313,7 @@ LoadBalancer
 LocalObjectReference
 MAPPEDMETRIC
 MVCC
+MaintenanceWindow
 ManagedConfiguration
 ManagedRoles
 ManagedRolesStatus
@@ -642,6 +643,8 @@ UTF
 Uncomment
 Unrealizable
 Untrusted
+UpdateInProgress
+UpdatePostponed
 UpdateStrategy
 UsageSpec
 UsageSpecType
@@ -935,6 +938,7 @@ datallowconn
 datasource
 datistemplate
 datname
+daysOfWeek
 dba
 dbe
 dbname
@@ -983,6 +987,7 @@ enablePDB
 enablePodAntiAffinity
 enablePodMonitor
 enableSuperuserAccess
+endAt
 endLSN
 endWal
 endpointCA
@@ -1177,6 +1182,7 @@ lastPromotionToken
 lastScheduleTime
 lastSuccessfulBackup
 lastSuccessfulBackupByMethod
+lastUpdateTimestamp
 latestGeneratedNode
 lc
 ld
@@ -1218,6 +1224,8 @@ lt
 lz
 mTLS
 macOS
+maintenanceWindows
+maintenancewindow
 majorVersion
 majorVersionUpgradeFromImage
 malcolm
@@ -1515,6 +1523,7 @@ requeue
 requeued
 requeues
 requiredDuringSchedulingIgnoredDuringExecution
+reservedHours
 resizeInUseVolumes
 resizingPVC
 resourceRequirements
@@ -1639,6 +1648,7 @@ standbyNames
 standbyNamesPost
 standbyNamesPre
 standbyNumber
+startAt
 startDelay
 startedAt
 stateful

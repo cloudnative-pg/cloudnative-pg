@@ -328,6 +328,18 @@ func (r *InstanceReconciler) Reconcile(
 		}
 	}
 
+	// With maintenance windows, the restart of the primary for a decrease
+	// of hot standby sensitive parameters is left to the operator, which
+	// starts it inside one of them. When the windows are removed the
+	// operator leaves it to this instance again, so it is decided here.
+	hasMaintenanceWindows := len(cluster.Spec.MaintenanceWindows) > 0
+	if r.hadMaintenanceWindows && !hasMaintenanceWindows {
+		if err = r.processConfigReloadAndManageRestart(ctx, cluster); err != nil {
+			return reconcile.Result{}, fmt.Errorf("cannot apply new PostgreSQL configuration: %w", err)
+		}
+	}
+	r.hadMaintenanceWindows = hasMaintenanceWindows
+
 	waitingForFailoverQuorum, err := r.updateFailoverQuorumObject(ctx, cluster)
 	if err != nil {
 		return reconcile.Result{}, err
@@ -1209,6 +1221,17 @@ func (r *InstanceReconciler) processConfigReloadAndManageRestart(ctx context.Con
 	isActingPrimary := status.IsPrimary || isDesignatedPrimary
 
 	if isActingPrimary && status.PendingRestartForDecrease {
+		if len(cluster.Spec.MaintenanceWindows) > 0 {
+			// The operator restarts this instance in place, inside a
+			// maintenance window: it is told that the restart is pending
+			return clusterstatus.PatchWithOptimisticLock(
+				ctx,
+				r.client,
+				cluster,
+				clusterstatus.SetPhase(phase, "Decrease of hot standby sensitive parameters"),
+				clusterstatus.SetClusterReadyCondition,
+			)
+		}
 		if cluster.GetPrimaryUpdateStrategy() == apiv1.PrimaryUpdateStrategyUnsupervised {
 			return r.triggerRestartForDecrease(ctx, cluster)
 		}

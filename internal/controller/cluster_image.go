@@ -23,11 +23,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/image/reference"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/cloudnative-pg/machinery/pkg/postgres/version"
 	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
@@ -37,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/hibernation"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils/extensions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils/imagecatalog"
@@ -80,6 +83,18 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 		return nil, nil
 	}
 
+	// A major version upgrade that has its image already goes on: this is
+	// not the moment it starts
+	if imageChanged && currentMajorVersion < requestedMajorVersion &&
+		cluster.Status.Image == requestedImageInfo.Image {
+		return nil, nil
+	}
+
+	// An image waiting for a maintenance window is reported in the status
+	// here, as a hibernated cluster has no rolling update to report it
+	now := time.Now()
+	nextUpdate := cluster.GetNextUpdateTime(now)
+
 	// Case 3: there's a running image. The code checks if the user selected
 	// an image of the same major version or if a change in the major
 	// version has been requested.
@@ -95,24 +110,69 @@ func (r *ClusterReconciler) reconcileImage(ctx context.Context, cluster *apiv1.C
 		}
 
 		if currentMajorVersion < requestedMajorVersion {
-			// Major version upgrade requested
+			// Major version upgrade requested. It stops every instance, so
+			// a cluster with maintenance windows starts it inside one of
+			// them, and only while healthy. Until then the image stays the
+			// current one: the instances, and the ones created meanwhile,
+			// keep running it, and the upgrade does not start without it.
+			if nextUpdate.After(now) ||
+				(len(cluster.Spec.MaintenanceWindows) > 0 && cluster.Status.Phase != apiv1.PhaseHealthy) {
+				return nil, status.PatchWithOptimisticLock(ctx, r.Client, cluster,
+					status.SetUpdatePostponedCondition(nextUpdate.After(now), nextUpdate))
+			}
+
 			return nil, status.PatchWithOptimisticLock(
 				ctx,
 				r.Client,
 				cluster,
 				status.SetImage(requestedImageInfo.Image),
+				status.SetLastUpdateTimestamp,
+				status.SetUpdatePostponedCondition(false, time.Time{}),
 			)
 		}
 	}
 
 	// Case 4: This is either a minor version upgrade/downgrade or a
-	// change to the extension images.
+	// change to the extension images. A cluster with maintenance windows
+	// takes them when an update is allowed to start: until then the
+	// instances, and the ones created meanwhile, keep running the current
+	// ones. Taking them starts the update of the instances.
+	if nextUpdate.After(now) {
+		return nil, status.PatchWithOptimisticLock(ctx, r.Client, cluster,
+			status.SetUpdatePostponedCondition(true, nextUpdate))
+	}
+
+	// A hibernated cluster has no instance to update: they are created
+	// with the new images when it is back
+	hibernated := meta.IsStatusConditionTrue(cluster.Status.Conditions, hibernation.HibernationConditionType)
+
 	return nil, status.PatchWithOptimisticLock(
 		ctx,
 		r.Client,
 		cluster,
 		status.SetImage(requestedImageInfo.Image),
-		status.SetPGDataImageInfo(&requestedImageInfo))
+		status.SetPGDataImageInfo(&requestedImageInfo),
+		status.SetLastUpdateTimestamp,
+		status.SetUpdatePostponedCondition(false, time.Time{}),
+		status.SetUpdateInProgressCondition(!hibernated))
+}
+
+// isImageUpdateWaiting tells whether the cluster requests an image, or
+// extension images, that reconcileImage has not put in its status yet
+func (r *ClusterReconciler) isImageUpdateWaiting(ctx context.Context, cluster *apiv1.Cluster) bool {
+	current := cluster.Status.PGDataImageInfo
+	requested, err := r.getRequestedImageInfo(ctx, cluster)
+	if err != nil || current == nil {
+		return false
+	}
+
+	// The image of a new major version is in the status from the start of
+	// the upgrade, the information on the data when it completes
+	if requested.MajorVersion > current.MajorVersion {
+		return requested.Image != cluster.Status.Image
+	}
+
+	return requested.Image != current.Image || !extensionsEqual(current.Extensions, requested.Extensions)
 }
 
 func getImageInfoFromCluster(cluster *apiv1.Cluster) (apiv1.ImageInfo, error) {

@@ -1987,3 +1987,101 @@ var _ = Describe("FailureDomainKeys", func() {
 		Expect(sync.FailureDomainKeys()).To(Equal([]string{"topology.kubernetes.io/zone"}))
 	})
 })
+
+var _ = Describe("Maintenance windows", func() {
+	at := func(moment string) time.Time {
+		GinkgoHelper()
+		result, err := time.Parse(time.RFC3339, moment)
+		Expect(err).ToNot(HaveOccurred())
+		return result
+	}
+
+	// 2026-12-16 is a Wednesday, 2026-12-19 a Saturday, 2026-12-20 a Sunday
+	weekend := MaintenanceWindow{DaysOfWeek: []int{0, 6}, StartAt: "02:00", EndAt: "08:00"}
+	wednesdayNight := MaintenanceWindow{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00"}
+	sunday := MaintenanceWindow{DaysOfWeek: []int{0}, StartAt: "02:00", EndAt: "08:00"}
+	saturday := MaintenanceWindow{DaysOfWeek: []int{6}, StartAt: "03:00", EndAt: "09:30"}
+
+	DescribeTable("GetNextUpdateTime",
+		func(windows []MaintenanceWindow, now string, expected string) {
+			cluster := &Cluster{Spec: ClusterSpec{MaintenanceWindows: windows}}
+			Expect(cluster.GetNextUpdateTime(at(now))).To(BeTemporally("==", at(expected)))
+		},
+		Entry("is now without maintenance windows",
+			nil, "2026-12-16T10:00:00Z", "2026-12-16T10:00:00Z"),
+		Entry("is the start of the next window when none is open",
+			[]MaintenanceWindow{weekend}, "2026-12-16T10:00:00Z", "2026-12-19T02:00:00Z"),
+		Entry("is now at the very start of a window",
+			[]MaintenanceWindow{weekend}, "2026-12-19T02:00:00Z", "2026-12-19T02:00:00Z"),
+		Entry("is now just before the reserved time",
+			[]MaintenanceWindow{weekend}, "2026-12-19T04:59:59Z", "2026-12-19T04:59:59Z"),
+		Entry("is the next window from the reserved time on",
+			[]MaintenanceWindow{weekend}, "2026-12-19T05:00:00Z", "2026-12-20T02:00:00Z"),
+		Entry("is the same day of the following week after the last window of this one",
+			[]MaintenanceWindow{weekend}, "2026-12-20T09:00:00Z", "2026-12-26T02:00:00Z"),
+		Entry("is now in a window that started the day before",
+			[]MaintenanceWindow{wednesdayNight}, "2026-12-17T00:59:00Z", "2026-12-17T00:59:00Z"),
+		Entry("counts the reserved time of a window that started the day before",
+			[]MaintenanceWindow{wednesdayNight}, "2026-12-17T01:00:00Z", "2026-12-23T22:00:00Z"),
+		Entry("is the earliest start among the windows",
+			[]MaintenanceWindow{weekend, wednesdayNight}, "2026-12-16T10:00:00Z", "2026-12-16T22:00:00Z"),
+		Entry("is now when only one of the windows is open",
+			[]MaintenanceWindow{weekend, wednesdayNight}, "2026-12-16T23:00:00Z", "2026-12-16T23:00:00Z"),
+		Entry("reads the days and the times in UTC, whatever the zone of the passed moment",
+			[]MaintenanceWindow{weekend}, "2026-12-19T03:30:00+05:00", "2026-12-19T02:00:00Z"),
+		Entry("waits for the start of the window of the day, with one window per day",
+			[]MaintenanceWindow{sunday, saturday}, "2026-12-19T02:30:00Z", "2026-12-19T03:00:00Z"),
+		Entry("is the window of the following day in the last three hours of a window of six hours and a half",
+			[]MaintenanceWindow{sunday, saturday}, "2026-12-19T06:30:00Z", "2026-12-20T02:00:00Z"),
+		Entry("is now in the default reserved time of a window that reserves one hour",
+			[]MaintenanceWindow{{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "08:00", ReservedHours: ptr.To(int32(1))}},
+			"2026-12-19T06:59:59Z", "2026-12-19T06:59:59Z"),
+	)
+
+	DescribeTable("IsUpdateAllowed",
+		func(windows []MaintenanceWindow, now string, inProgress bool, expected bool) {
+			cluster := &Cluster{Spec: ClusterSpec{MaintenanceWindows: windows}}
+			if inProgress {
+				cluster.Status.Conditions = []metav1.Condition{{
+					Type:   string(ConditionUpdateInProgress),
+					Status: metav1.ConditionTrue,
+				}}
+			}
+			Expect(cluster.IsUpdateAllowed(at(now))).To(Equal(expected))
+		},
+		Entry("always, without maintenance windows",
+			nil, "2026-12-18T12:00:00Z", false, true),
+		Entry("in the first part of a window",
+			[]MaintenanceWindow{weekend}, "2026-12-19T04:00:00Z", false, true),
+		Entry("not in the reserved time, for an update that has not started",
+			[]MaintenanceWindow{weekend}, "2026-12-19T06:00:00Z", false, false),
+		Entry("when the window is over, for an update in progress",
+			[]MaintenanceWindow{weekend}, "2026-12-19T08:00:00Z", true, true),
+	)
+
+	It("can reserve no time at all", func() {
+		Expect(MaintenanceWindow{ReservedHours: ptr.To(int32(0))}.GetReservedTime()).To(BeZero())
+	})
+
+	It("lasts a whole day when it ends at the time it starts", func() {
+		Expect(MaintenanceWindow{StartAt: "02:00", EndAt: "02:00"}.GetLength()).To(Equal(24 * time.Hour))
+	})
+})
+
+var _ = Describe("GetPGDataMajorVersion", func() {
+	It("is the requested major version while the status has no image information", func() {
+		cluster := &Cluster{Spec: ClusterSpec{ImageName: "postgres:18.1"}}
+		Expect(cluster.GetPGDataMajorVersion()).To(Equal(18))
+	})
+
+	It("is the one of the data while a major version upgrade is requested", func() {
+		cluster := &Cluster{
+			Spec: ClusterSpec{ImageName: "postgres:18.1"},
+			Status: ClusterStatus{
+				PGDataImageInfo: &ImageInfo{Image: "postgres:17.6", MajorVersion: 17},
+			},
+		}
+		Expect(cluster.GetPGDataMajorVersion()).To(Equal(17))
+		Expect(cluster.GetPostgresqlMajorVersion()).To(Equal(18))
+	})
+})

@@ -44,7 +44,7 @@ func (c ClusterPodMonitorManager) IsPodMonitorEnabled() bool {
 
 // BuildPodMonitor builds a new PodMonitor object
 func (c ClusterPodMonitorManager) BuildPodMonitor() *monitoringv1.PodMonitor {
-	version, _ := c.cluster.GetPostgresqlMajorVersion()
+	version, _ := c.cluster.GetPGDataMajorVersion()
 
 	meta := metav1.ObjectMeta{
 		Namespace: c.cluster.Namespace,
