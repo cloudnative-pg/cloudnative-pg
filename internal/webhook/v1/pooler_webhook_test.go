@@ -142,16 +142,49 @@ var _ = Describe("Pooler validation", func() {
 		Expect(v.validatePgbouncerGenericParameters(pooler)).To(BeEmpty())
 	})
 
-	It("does not complain when restricting the client TLS protocols", func() {
-		pooler := &apiv1.Pooler{
-			Spec: apiv1.PoolerSpec{
-				PgBouncer: &apiv1.PgBouncerSpec{
-					Parameters: map[string]string{"client_tls_protocols": "tlsv1.3"},
+	requiredModes := []string{"require", "verify-ca", "verify-full"}
+	otherModes := []string{"disable", "allow", "prefer"}
+	modeEntries := make([]TableEntry, 0, len(requiredModes)+len(otherModes))
+	for _, mode := range requiredModes {
+		modeEntries = append(modeEntries,
+			Entry(mode, map[string]string{"client_tls_protocols": "tlsv1.3", "client_tls_sslmode": mode}, true))
+	}
+	for _, mode := range otherModes {
+		modeEntries = append(modeEntries,
+			Entry(mode, map[string]string{"client_tls_protocols": "tlsv1.3", "client_tls_sslmode": mode}, false))
+	}
+
+	DescribeTable("requires TLS when client TLS protocols are configured",
+		func(ctx SpecContext, parameters map[string]string, valid bool) {
+			pooler := &apiv1.Pooler{
+				ObjectMeta: metav1.ObjectMeta{Name: "pooler"},
+				Spec: apiv1.PoolerSpec{
+					Cluster:   apiv1.LocalObjectReference{Name: "cluster"},
+					PgBouncer: &apiv1.PgBouncerSpec{Parameters: parameters},
 				},
-			},
-		}
-		Expect(v.validatePgbouncerGenericParameters(pooler)).To(BeEmpty())
-	})
+			}
+			previous := pooler.DeepCopy()
+			previous.Spec.PgBouncer.Parameters = map[string]string{
+				"client_tls_sslmode":   "require",
+				"client_tls_protocols": "tlsv1.3",
+			}
+
+			_, createErr := v.ValidateCreate(ctx, pooler)
+			_, updateErr := v.ValidateUpdate(ctx, previous, pooler)
+			for _, err := range []error{createErr, updateErr} {
+				if valid {
+					Expect(err).NotTo(HaveOccurred())
+				} else {
+					Expect(err).To(MatchError(ContainSubstring("spec.pgbouncer.parameters[client_tls_sslmode]")))
+				}
+			}
+		},
+		modeEntries,
+		Entry("omitted mode", map[string]string{"client_tls_protocols": "tlsv1.3"}, false),
+		Entry("empty protocols", map[string]string{"client_tls_protocols": ""}, false),
+		Entry("omitted protocols", map[string]string{"client_tls_sslmode": "prefer"}, true),
+		Entry("omitted parameters", nil, true),
+	)
 
 	It("does not complain when overriding auth_user", func() {
 		pooler := &apiv1.Pooler{

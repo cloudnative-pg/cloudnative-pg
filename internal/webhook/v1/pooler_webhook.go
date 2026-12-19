@@ -305,13 +305,23 @@ func (v *PoolerCustomValidator) validateMonitoring(r *apiv1.Pooler) field.ErrorL
 // validatePgbouncerGenericParameters validates pgbouncer parameters
 func (v *PoolerCustomValidator) validatePgbouncerGenericParameters(r *apiv1.Pooler) field.ErrorList {
 	var result field.ErrorList
+	parameters := r.Spec.PgBouncer.Parameters
+	path := field.NewPath("spec", "pgbouncer", "parameters")
 
-	for param := range r.Spec.PgBouncer.Parameters {
+	for param := range parameters {
 		if !AllowedPgbouncerGenericConfigurationParameters.Has(param) {
 			result = append(result,
-				field.Invalid(
-					field.NewPath("spec", "pgbouncer", "parameters"),
-					param, "Invalid or reserved parameter"))
+				field.Invalid(path, param, "Invalid or reserved parameter"))
+		}
+	}
+
+	if _, configured := parameters["client_tls_protocols"]; configured {
+		mode := parameters["client_tls_sslmode"]
+		switch mode {
+		case "require", "verify-ca", "verify-full":
+		default:
+			result = append(result, field.Invalid(path.Key("client_tls_sslmode"), mode,
+				"must be require, verify-ca, or verify-full when client_tls_protocols is set"))
 		}
 	}
 	return result
