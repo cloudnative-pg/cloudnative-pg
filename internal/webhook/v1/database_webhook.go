@@ -33,6 +33,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/webhook/guard"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 )
 
 // databaseLog is for logging in this package.
@@ -146,6 +147,7 @@ func (v *DatabaseCustomValidator) validate(d *apiv1.Database) (allErrs field.Err
 		v.validateFDWs,
 		v.validateForeignServers,
 		v.validatePermissions,
+		v.validateDatabaseSettings,
 	}
 
 	for _, validate := range validations {
@@ -262,6 +264,52 @@ func (v *DatabaseCustomValidator) validatePermissions(d *apiv1.Database) field.E
 		for i, entry := range permissions.All {
 			check(basePath.Child("all").Index(i), entry)
 		}
+	}
+
+	return result
+}
+
+// validateDatabaseSettings validates the settings of the database
+func (v *DatabaseCustomValidator) validateDatabaseSettings(d *apiv1.Database) field.ErrorList {
+	return validateSettings(field.NewPath("spec", "settings"), d.Spec.Settings)
+}
+
+// validateSettings validates a list of default values of configuration
+// parameters: every name must be a valid parameter name, must not be one of
+// the parameters managed by the operator, and can appear only once.
+//
+// PostgreSQL compares the parameter names ignoring their case, and so does
+// this validation. Whether a parameter exists and can be set this way depends
+// on the PostgreSQL version and on the installed extensions, so that is
+// checked by PostgreSQL when the setting is applied.
+func validateSettings(settingsPath *field.Path, settings []apiv1.SettingSpec) field.ErrorList {
+	var result field.ErrorList
+
+	names := stringset.New()
+	for i, setting := range settings {
+		namePath := settingsPath.Index(i).Child("name")
+
+		if !postgresParameterNameRegex.MatchString(setting.Name) {
+			result = append(result, field.Invalid(
+				namePath,
+				setting.Name,
+				"must be a valid PostgreSQL configuration parameter name "+
+					"(a GUC name, optionally namespaced with a single dot)"))
+			continue
+		}
+
+		name := strings.ToLower(setting.Name)
+		if _, isFixed := postgres.FixedConfigurationParameters[name]; isFixed {
+			result = append(result, field.Invalid(
+				namePath,
+				setting.Name,
+				"Can't set fixed configuration parameter"))
+		}
+
+		if names.Has(name) {
+			result = append(result, field.Duplicate(namePath, setting.Name))
+		}
+		names.Put(name)
 	}
 
 	return result

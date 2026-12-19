@@ -121,7 +121,8 @@ For details and support, see the [`postgres-containers` project](https://github.
     - PostgreSQL settings.
     - Roles, users, and groups.
     - Databases, extensions, schemas, foreign data wrappers (FDW), foreign
-      servers, and the privileges granted on the database itself.
+      servers, the privileges granted on the database itself, and the default
+      values of its configuration parameters.
     - Tablespaces (including temporary tablespaces).
 - Flexible instance definition, supporting any number of instances (minimum 1
   primary server).
