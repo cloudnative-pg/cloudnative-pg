@@ -1618,6 +1618,44 @@ func (cluster *Cluster) GetServiceAccountName() string {
 	return cluster.Name
 }
 
+// IsRestartControlled returns true when the user has to authorize
+// the restarts of PostgreSQL and the rollouts of the instance Pods
+func (cluster *Cluster) IsRestartControlled() bool {
+	return cluster.Spec.RestartPolicy == RestartPolicyControlled
+}
+
+// GetPendingRestartCondition returns the PendingRestart condition of the
+// cluster, or nil when the operator has not set it
+func (cluster *Cluster) GetPendingRestartCondition() *metav1.Condition {
+	return meta.FindStatusCondition(cluster.Status.Conditions, string(ConditionPendingRestart))
+}
+
+// IsRestartAuthorized returns true when a restart of PostgreSQL or a rollout
+// of an instance Pod can be performed.
+//
+// This is always the case when the restart policy is `auto`. When it is
+// `controlled`, the PendingRestart condition has to be True and the
+// authorization annotation has to hold a time which is not before the moment
+// the restart became pending. A missing condition or an annotation that
+// cannot be parsed means that the restart is not authorized.
+func (cluster *Cluster) IsRestartAuthorized() bool {
+	if !cluster.IsRestartControlled() {
+		return true
+	}
+
+	condition := cluster.GetPendingRestartCondition()
+	if condition == nil || condition.Status != metav1.ConditionTrue {
+		return false
+	}
+
+	authorizedAt, err := time.Parse(time.RFC3339, cluster.Annotations[utils.RestartAuthorizedAtAnnotationName])
+	if err != nil {
+		return false
+	}
+
+	return !authorizedAt.Before(condition.LastTransitionTime.Time)
+}
+
 // IsInitialized is true when the cluster has been running once.
 // Falls back to LatestGeneratedNode when the condition is absent or False,
 // to handle clusters upgraded from operator versions that predate the
