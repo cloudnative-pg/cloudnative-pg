@@ -64,8 +64,6 @@ const (
 // managedResources contains the resources that are created a cluster
 // and need to be managed by the controller
 type managedResources struct {
-	// nodes this is a map composed of [nodeName]corev1.Node
-	nodes     map[string]corev1.Node
 	instances corev1.PodList
 	pvcs      corev1.PersistentVolumeClaimList
 	jobs      batchv1.JobList
@@ -160,16 +158,10 @@ func (r *ClusterReconciler) getManagedResources(
 		return nil, err
 	}
 
-	nodes, err := r.getNodes(ctx)
-	if err != nil {
-		return nil, err
-	}
-
 	return &managedResources{
 		instances: instances,
 		pvcs:      childPVCs,
 		jobs:      childJobs,
-		nodes:     nodes,
 	}, nil
 }
 
@@ -353,10 +345,19 @@ func (r *ClusterReconciler) updateResourceStatus(
 		podLabelKeys = sync.PodFailureDomainKeys
 		nodeLabelKeys = sync.NodeFailureDomainKeys
 	}
+	// Nodes are only read for node label keys. Without any, skip listing
+	// every Node in the cluster on each reconcile.
+	var nodes map[string]corev1.Node
+	if len(nodeLabelKeys) > 0 {
+		var err error
+		if nodes, err = r.getNodes(ctx); err != nil {
+			return err
+		}
+	}
 	cluster.Status.Topology = getPodsTopology(
 		ctx,
 		resources.instances.Items,
-		resources.nodes,
+		nodes,
 		podLabelKeys,
 		nodeLabelKeys,
 	)
