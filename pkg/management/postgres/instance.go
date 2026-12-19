@@ -252,6 +252,23 @@ type Instance struct {
 	// systemID caches the pg_control system identifier, which never changes
 	systemID      string
 	systemIDMutex sync.Mutex
+
+	// storageCheckTracker coordinates and caches storage writability checks
+	storageCheckTracker storageCheckTracker
+}
+
+type storageCheckAttempt struct {
+	startTime time.Time
+	done      chan struct{}
+	err       error
+}
+
+type storageCheckTracker struct {
+	mu           sync.Mutex
+	current      *storageCheckAttempt
+	lastChecked  time.Time
+	lastError    error
+	checkDirFunc func(dir string) error
 }
 
 type serverCertificateHandler struct {
