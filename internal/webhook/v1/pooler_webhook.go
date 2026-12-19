@@ -65,6 +65,7 @@ var AllowedPgbouncerGenericConfigurationParameters = stringset.From([]string{
 	"max_user_connections",
 	"min_pool_size",
 	"pkt_buf",
+	"pool_idle_timeout",
 	"query_timeout",
 	"query_wait_timeout",
 	"reserve_pool_size",
