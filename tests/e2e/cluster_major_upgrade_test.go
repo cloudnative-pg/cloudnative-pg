@@ -22,7 +22,6 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +82,13 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 		targetMajor     int
 	}
 	scenarios := map[string]*scenario{}
+
+	type versionInfo struct {
+		currentMajor uint64
+		currentTag   string
+		targetMajor  uint64
+		targetTag    string
+	}
 
 	generateBaseCluster := func(namespace string, storageClass string) *apiv1.Cluster {
 		cluster := &apiv1.Cluster{
@@ -151,19 +157,34 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 		return cluster
 	}
 
+	// generatePostGISCluster creates the cluster from an official catalog
+	// having PostGIS for both the starting and the target major, if any is
+	// installed: the upgrade then changes the catalog major. Otherwise, or
+	// when the majorUpgrade configuration overrides the registry, the cluster
+	// uses the PostGIS image of the starting major, and the upgrade changes
+	// the image.
 	generatePostGISCluster := func(
-		namespace string, storageClass string, tagVersion string,
+		namespace string, storageClass string, info versionInfo,
 	) *apiv1.Cluster {
 		cluster := generateBaseCluster(namespace, storageClass)
-		cluster.Spec.ImageName = env.PostGISImageName(tagVersion)
+		cluster.Spec.ImageName = env.PostGISImageName(strconv.FormatUint(info.currentMajor, 10))
+		if config.Current().MajorUpgrade.ImageRegistry == "" {
+			catalogRef, extensions := selectOfficialCatalog("postgis", environment.CatalogFamilyPostGIS,
+				catalogsOptional, int(info.currentMajor), int(info.targetMajor))
+			if catalogRef != nil {
+				cluster.Spec.ImageName = ""
+				cluster.Spec.ImageCatalogRef = catalogRef
+				cluster.Spec.PostgresConfiguration.Extensions = extensions
+			}
+		}
+		// address_standardizer and postgis_tiger_geocoder are left out until
+		// they ship as image volume extensions too: see
+		// cloudnative-pg/postgres-extensions-containers#468 and #469
 		cluster.Spec.Bootstrap.InitDB.PostInitApplicationSQL = []string{
 			"CREATE EXTENSION postgis",
 			"CREATE EXTENSION postgis_raster",
 			"CREATE EXTENSION postgis_sfcgal",
 			"CREATE EXTENSION fuzzystrmatch",
-			"CREATE EXTENSION address_standardizer",
-			"CREATE EXTENSION address_standardizer_data_us",
-			"CREATE EXTENSION postgis_tiger_geocoder",
 			"CREATE EXTENSION postgis_topology",
 			"CREATE TABLE geometries (name varchar, geom geometry)",
 			"INSERT INTO geometries VALUES" +
@@ -172,16 +193,6 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 				" ('Polygon', 'POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))')," +
 				" ('PolygonWithHole', 'POLYGON((0 0, 10 0, 10 10, 0 10, 0 0),(1 1, 1 2, 2 2, 2 1, 1 1))')," +
 				" ('Collection', 'GEOMETRYCOLLECTION(POINT(2 0),POLYGON((0 0, 1 0, 1 1, 0 1, 0 0)))');",
-		}
-
-		// Debian does not package the tiger geocoder for PostgreSQL 15
-		major, err := strconv.Atoi(tagVersion)
-		Expect(err).ToNot(HaveOccurred())
-		if major < 16 {
-			cluster.Spec.Bootstrap.InitDB.PostInitApplicationSQL = slices.DeleteFunc(
-				cluster.Spec.Bootstrap.InitDB.PostInitApplicationSQL,
-				func(stmt string) bool { return stmt == "CREATE EXTENSION postgis_tiger_geocoder" },
-			)
 		}
 		return cluster
 	}
@@ -196,13 +207,6 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 			"INSERT INTO items (embedding) VALUES ('[1,2,3]');",
 		}
 		return cluster
-	}
-
-	type versionInfo struct {
-		currentMajor uint64
-		currentTag   string
-		targetMajor  uint64
-		targetTag    string
 	}
 
 	determineVersionsForTesting := func() versionInfo {
@@ -289,7 +293,7 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 
 		return map[string]*scenario{
 			postgisEntry: {
-				startingCluster: generatePostGISCluster(namespace, storageClass, strconv.FormatUint(info.currentMajor, 10)),
+				startingCluster: generatePostGISCluster(namespace, storageClass, info),
 				startingMajor:   int(info.currentMajor),
 				targetImage:     targetImages[postgisEntry],
 				targetMajor:     int(info.targetMajor),
@@ -523,13 +527,16 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 			if err != nil {
 				return err
 			}
-			cluster.Spec.ImageName = scenario.targetImage
+			if cluster.Spec.ImageCatalogRef != nil {
+				cluster.Spec.ImageCatalogRef.Major = scenario.targetMajor
+			} else {
+				cluster.Spec.ImageName = scenario.targetImage
+			}
 			return env.Client.Update(env.Ctx, cluster)
 		}).WithTimeout(1*time.Minute).WithPolling(10*time.Second).Should(
 			Succeed(),
-			"Failed to update cluster image from %s to %s",
-			cluster.Spec.ImageName,
-			scenario.targetImage,
+			"Failed to update cluster to major %d",
+			scenario.targetMajor,
 		)
 
 		By("Waiting for the cluster to be in the major upgrade phase")
