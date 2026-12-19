@@ -602,6 +602,7 @@ are the ones directly set by PgBouncer.
 - [`client_idle_timeout`](https://www.pgbouncer.org/config.html#client_idle_timeout)
 - [`client_login_timeout`](https://www.pgbouncer.org/config.html#client_login_timeout)
 - [`client_tls_ciphers`](https://www.pgbouncer.org/config.html#client_tls_ciphers)
+- [`client_tls_protocols`](https://www.pgbouncer.org/config.html#client_tls_protocols)
 - [`client_tls_sslmode`](https://www.pgbouncer.org/config.html#client_tls_sslmode)
 - [`client_tls13_ciphers`](https://www.pgbouncer.org/config.html#client_tls13_ciphers) (1.25+)
 - [`default_pool_size`](https://www.pgbouncer.org/config.html#default_pool_size)
