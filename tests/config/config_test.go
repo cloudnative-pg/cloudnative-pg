@@ -24,8 +24,6 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -118,7 +116,7 @@ majorUpgrade:
 		cfg, err := Load(writeConfigFile(""))
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(cfg.Postgres.Image).To(Equal(versions.DefaultImageName))
+		Expect(cfg.Postgres.Image).To(Equal(DefaultPostgresImage()))
 		Expect(cfg.Postgres.PreRollingUpdateImage).To(BeEmpty())
 		Expect(cfg.Postgres.ImageRepository).To(Equal("ghcr.io/cloudnative-pg/postgresql"))
 		Expect(cfg.Postgres.PostGISImageRepository).To(Equal("ghcr.io/cloudnative-pg/postgis"))
@@ -172,7 +170,7 @@ var _ = Describe("Current", func() {
 
 	It("returns the default configuration when nothing has been loaded", func() {
 		Set(nil)
-		Expect(Current().Postgres.Image).To(Equal(versions.DefaultImageName))
+		Expect(Current().Postgres.Image).To(Equal(DefaultPostgresImage()))
 	})
 
 	It("returns the installed configuration", func() {
