@@ -94,6 +94,9 @@ func createDatabase(
 	if len(obj.Spec.Template) > 0 {
 		fmt.Fprintf(&sqlCreateDatabase, " TEMPLATE %s", pgx.Identifier{obj.Spec.Template}.Sanitize())
 	}
+	if obj.Spec.Strategy != "" {
+		fmt.Fprintf(&sqlCreateDatabase, " STRATEGY %s", pgx.Identifier{string(obj.Spec.Strategy)}.Sanitize())
+	}
 	if len(obj.Spec.Tablespace) > 0 {
 		fmt.Fprintf(&sqlCreateDatabase, " TABLESPACE %s", pgx.Identifier{obj.Spec.Tablespace}.Sanitize())
 	}
