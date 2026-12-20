@@ -72,6 +72,40 @@ func (options backupCommandOptions) getOnlineConfiguration() *apiv1.OnlineConfig
 	return onlineConfiguration
 }
 
+// validateMethodOptions checks the backup method and the options that
+// depend on it
+func validateMethodOptions(
+	method, pluginName string,
+	pluginParameters pluginParameters,
+	allowedMethods []string,
+) error {
+	if method == "" {
+		return fmt.Errorf("backup-method is required, valid values are: %s",
+			strings.Join(allowedMethods, ", "))
+	}
+	if !slices.Contains(allowedMethods, method) {
+		return fmt.Errorf("backup-method: %s is not supported by the backup command", method)
+	}
+
+	if method == string(apiv1.BackupMethodPlugin) {
+		if len(pluginName) == 0 {
+			return fmt.Errorf("plugin-name is required when backup method in %s",
+				apiv1.BackupMethodPlugin)
+		}
+		return nil
+	}
+
+	if len(pluginName) > 0 {
+		return fmt.Errorf("plugin-name is allowed only when backup method in %s",
+			apiv1.BackupMethodPlugin)
+	}
+	if len(pluginParameters) > 0 {
+		return fmt.Errorf("plugin-parameters is allowed only when backup method in %s",
+			apiv1.BackupMethodPlugin)
+	}
+	return nil
+}
+
 // NewCmd creates the new "backup" subcommand
 func NewCmd() *cobra.Command {
 	var backupName, backupTarget, backupMethod, online, immediateCheckpoint, waitForArchive, pluginName string
@@ -79,7 +113,6 @@ func NewCmd() *cobra.Command {
 	var dryRun bool
 
 	backupMethods := []string{
-		string(apiv1.BackupMethodBarmanObjectStore),
 		string(apiv1.BackupMethodVolumeSnapshot),
 		string(apiv1.BackupMethodPlugin),
 	}
@@ -113,28 +146,8 @@ func NewCmd() *cobra.Command {
 				return fmt.Errorf("backup-target: %s is not supported by the backup command", backupTarget)
 			}
 
-			// Check if the backup method is correct
-			allowedBackupMethods := backupMethods
-			allowedBackupMethods = append(allowedBackupMethods, "")
-			if !slices.Contains(allowedBackupMethods, backupMethod) {
-				return fmt.Errorf("backup-method: %s is not supported by the backup command", backupMethod)
-			}
-
-			if backupMethod == string(apiv1.BackupMethodPlugin) {
-				if len(pluginName) == 0 {
-					return fmt.Errorf("plugin-name is required when backup method in %s",
-						apiv1.BackupMethodPlugin)
-				}
-			} else {
-				if len(pluginName) > 0 {
-					return fmt.Errorf("plugin-name is allowed only when backup method in %s",
-						apiv1.BackupMethodPlugin)
-				}
-
-				if len(pluginParameters) > 0 {
-					return fmt.Errorf("plugin-parameters is allowed only when backup method in %s",
-						apiv1.BackupMethodPlugin)
-				}
+			if err := validateMethodOptions(backupMethod, pluginName, pluginParameters, backupMethods); err != nil {
+				return err
 			}
 
 			var cluster apiv1.Cluster
@@ -207,8 +220,7 @@ func NewCmd() *cobra.Command {
 		"method",
 		"m",
 		"",
-		fmt.Sprintf("If present, will override the backup method defined in backup resource, "+
-			"valid values are: %s.", strings.Join(backupMethods, ", ")),
+		fmt.Sprintf("The backup method, required. Valid values are: %s.", strings.Join(backupMethods, ", ")),
 	)
 
 	const optionalAcceptedValues = "Optional. Accepted values: true|false|\"\"."

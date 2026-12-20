@@ -1146,19 +1146,6 @@ func (cluster Cluster) GetSlotNameFromInstanceName(instanceName string) string {
 	return cluster.Spec.ReplicationSlots.HighAvailability.GetSlotNameFromInstanceName(instanceName)
 }
 
-// GetBarmanEndpointCAForReplicaCluster checks if this is a replica cluster which needs barman endpoint CA
-func (cluster Cluster) GetBarmanEndpointCAForReplicaCluster() *SecretKeySelector {
-	if !cluster.IsReplica() {
-		return nil
-	}
-	sourceName := cluster.Spec.ReplicaCluster.Source
-	externalCluster, found := cluster.ExternalCluster(sourceName)
-	if !found || externalCluster.BarmanObjectStore == nil {
-		return nil
-	}
-	return externalCluster.BarmanObjectStore.EndpointCA
-}
-
 // GetClusterAltDNSNames returns all the names needed to build a valid Server Certificate
 func (cluster *Cluster) GetClusterAltDNSNames() []string {
 	buildServiceNames := func(serviceName string, enabled bool) []string {
@@ -1207,14 +1194,6 @@ func (cluster *Cluster) UsesSecret(secret string) bool {
 	}
 
 	if cluster.UsesSecretInManagedRoles(secret) {
-		return true
-	}
-
-	if cluster.Spec.Backup.IsBarmanEndpointCASet() && cluster.Spec.Backup.BarmanObjectStore.EndpointCA.Name == secret {
-		return true
-	}
-
-	if endpointCA := cluster.GetBarmanEndpointCAForReplicaCluster(); endpointCA != nil && endpointCA.Name == secret {
 		return true
 	}
 
@@ -1394,23 +1373,6 @@ func (cluster *Cluster) GetTablespaceConfiguration(name string) *TablespaceConfi
 // GetServerCASecretObjectKey returns a types.NamespacedName pointing to the secret
 func (cluster *Cluster) GetServerCASecretObjectKey() types.NamespacedName {
 	return types.NamespacedName{Namespace: cluster.Namespace, Name: cluster.GetServerCASecretName()}
-}
-
-// IsBarmanBackupConfigured returns true if one of the possible backup destination
-// is configured, false otherwise
-func (backupConfiguration *BackupConfiguration) IsBarmanBackupConfigured() bool {
-	return backupConfiguration != nil && backupConfiguration.BarmanObjectStore != nil &&
-		backupConfiguration.BarmanObjectStore.ArePopulated()
-}
-
-// IsBarmanEndpointCASet returns true if we have a CA bundle for the endpoint
-// false otherwise
-func (backupConfiguration *BackupConfiguration) IsBarmanEndpointCASet() bool {
-	return backupConfiguration != nil &&
-		backupConfiguration.BarmanObjectStore != nil &&
-		backupConfiguration.BarmanObjectStore.EndpointCA != nil &&
-		backupConfiguration.BarmanObjectStore.EndpointCA.Name != "" &&
-		backupConfiguration.BarmanObjectStore.EndpointCA.Key != ""
 }
 
 // UpdateBackupTimes sets the firstRecoverabilityPoint and lastSuccessfulBackup

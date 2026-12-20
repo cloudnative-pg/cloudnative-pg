@@ -26,27 +26,17 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	barmanArchiver "github.com/cloudnative-pg/barman-cloud/pkg/archiver"
-	barmanCatalog "github.com/cloudnative-pg/barman-cloud/pkg/catalog"
-	barmanCommand "github.com/cloudnative-pg/barman-cloud/pkg/command"
-	barmanCredentials "github.com/cloudnative-pg/barman-cloud/pkg/credentials"
-	barmanRestorer "github.com/cloudnative-pg/barman-cloud/pkg/restorer"
-	barmanUtils "github.com/cloudnative-pg/barman-cloud/pkg/utils"
 	"github.com/cloudnative-pg/cnpg-i/pkg/postgres"
 	"github.com/cloudnative-pg/machinery/pkg/envmap"
-	"github.com/cloudnative-pg/machinery/pkg/execlog"
 	"github.com/cloudnative-pg/machinery/pkg/fileutils"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/cloudnative-pg/machinery/pkg/stringset"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -54,13 +44,11 @@ import (
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	pluginClient "github.com/cloudnative-pg/cloudnative-pg/internal/cnpi/plugin/client"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/cnpi/plugin/repository"
-	"github.com/cloudnative-pg/cloudnative-pg/internal/management/cache"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/configfile"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/external"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/constants"
 	postgresSpec "github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/system"
-	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
 
 var (
@@ -76,6 +64,12 @@ var (
 		Steps: math.MaxInt32,
 	}
 )
+
+// ErrNativeBarmanCloudRemoved is raised when a recovery needs the native
+// Barman Cloud support, which is not supported.
+var ErrNativeBarmanCloudRemoved = errors.New(
+	"native Barman Cloud support has been removed in CloudNativePG 1.32.0: " +
+		"the recovery source must use the Barman Cloud Plugin")
 
 // RestoreSnapshot restores a PostgreSQL cluster from a volumeSnapshot
 func (info InitInfo) RestoreSnapshot(ctx context.Context, cli client.Client, immediate bool) error {
@@ -127,13 +121,6 @@ func (info InitInfo) RestoreSnapshot(ctx context.Context, cli client.Client, imm
 		return nil
 	}
 
-	// The WAL restore below may reach a TLS-protected object store before the
-	// instance manager's certificate reconciler ever runs in this Pod, so the
-	// recovery-source CA has to be written to disk here.
-	if err := info.writeRecoveryBarmanEndpointCA(ctx, cli, cluster); err != nil {
-		return err
-	}
-
 	contextLogger.Info("Recovering from volume snapshot",
 		"sourceName", cluster.Spec.Bootstrap.Recovery.Source)
 
@@ -141,19 +128,16 @@ func (info InitInfo) RestoreSnapshot(ctx context.Context, cli client.Client, imm
 		return err
 	}
 
-	var envs []string
-
-	if pluginConfiguration := cluster.GetRecoverySourcePlugin(); pluginConfiguration == nil {
+	// Without the WAL files of the source, PostgreSQL would end the recovery
+	// at the snapshot and promote, so we must stop here.
+	if cluster.GetRecoverySourcePlugin() == nil {
 		server, found := cluster.ExternalCluster(cluster.Spec.Bootstrap.Recovery.Source)
 		if found && server.BarmanObjectStore != nil {
-			envs, err = info.createEnvAndConfigForSnapshotRestore(ctx, cli, cluster, &server)
-			if err != nil {
-				return err
-			}
+			return ErrNativeBarmanCloudRemoved
 		}
 	}
 
-	return info.concludeRestore(ctx, cli, cluster, getRestoreWalConfig(), envs)
+	return info.concludeRestore(ctx, cli, cluster, getRestoreWalConfig(), nil)
 }
 
 // writeBackupLabelAndTablespaceMap writes the backup_label and the
@@ -228,53 +212,6 @@ func (info InitInfo) concludeRestore(
 	return info.ConfigureInstanceAfterRestore(ctx, cluster, envs)
 }
 
-// createEnvAndConfigForSnapshotRestore builds the WAL-restore environment for a
-// snapshot restore from an external object store and primes the bootstrap
-// WAL-restore cache. The restore configuration itself is path-independent, so
-// the caller obtains it from getRestoreWalConfig.
-func (info InitInfo) createEnvAndConfigForSnapshotRestore(
-	ctx context.Context,
-	typedClient client.Client,
-	cluster *apiv1.Cluster,
-	server *apiv1.ExternalCluster,
-) ([]string, error) {
-	contextLogger := log.FromContext(ctx)
-
-	contextLogger.Info("Recovering from external cluster", "sourceName", server.Name)
-
-	serverName := server.GetServerName()
-
-	env, err := barmanCredentials.EnvSetRestoreCloudCredentials(
-		ctx,
-		typedClient,
-		cluster.Namespace,
-		server.BarmanObjectStore,
-		os.Environ())
-	if err != nil {
-		return nil, err
-	}
-
-	backup := &apiv1.Backup{
-		Spec: apiv1.BackupSpec{
-			Cluster: apiv1.LocalObjectReference{
-				Name: serverName,
-			},
-		},
-		Status: apiv1.BackupStatus{
-			BarmanCredentials: server.BarmanObjectStore.BarmanCredentials,
-			EndpointCA:        server.BarmanObjectStore.EndpointCA,
-			EndpointURL:       server.BarmanObjectStore.EndpointURL,
-			DestinationPath:   server.BarmanObjectStore.DestinationPath,
-			ServerName:        serverName,
-			Phase:             apiv1.BackupPhaseCompleted,
-		},
-	}
-
-	setupBootstrapWALRestoreCache(cluster, backup, env)
-
-	return env, nil
-}
-
 // Restore restores a PostgreSQL cluster from a backup into the object storage
 func (info InitInfo) Restore(ctx context.Context, cli client.Client) error {
 	cluster, err := info.loadCluster(ctx, cli)
@@ -292,55 +229,17 @@ func (info InitInfo) Restore(ctx context.Context, cli client.Client) error {
 		info.ApplicationDatabase = cluster.GetApplicationDatabaseName()
 	}
 
-	var config string
-	var envs []string
-	if pluginConfiguration := cluster.GetRecoverySourcePlugin(); pluginConfiguration != nil {
-		config, envs, err = restoreViaPlugin(ctx, cluster, pluginConfiguration)
-	} else {
-		config, envs, err = info.restoreViaBarmanObjectStore(ctx, cli, cluster)
+	pluginConfiguration := cluster.GetRecoverySourcePlugin()
+	if pluginConfiguration == nil {
+		return ErrNativeBarmanCloudRemoved
 	}
+
+	config, envs, err := restoreViaPlugin(ctx, cluster, pluginConfiguration)
 	if err != nil {
 		return err
 	}
 
 	return info.concludeRestore(ctx, cli, cluster, config, envs)
-}
-
-func (info InitInfo) ensureArchiveContainsLastCheckpointRedoWAL(
-	ctx context.Context,
-	cluster *apiv1.Cluster,
-	env []string,
-	backup *apiv1.Backup,
-) error {
-	// it's the full path of the file that will temporarily contain the LastCheckpointRedoWAL
-	const testWALPath = postgresSpec.RecoveryTemporaryDirectory + "/test.wal"
-	contextLogger := log.FromContext(ctx)
-
-	defer func() {
-		if err := fileutils.RemoveFile(testWALPath); err != nil {
-			contextLogger.Error(err, "while deleting the temporary wal file")
-		}
-	}()
-
-	if err := fileutils.EnsureParentDirectoryExists(testWALPath); err != nil {
-		return err
-	}
-
-	rest, err := barmanRestorer.New(ctx, env, postgresSpec.SpoolDirectory)
-	if err != nil {
-		return err
-	}
-
-	opts, err := barmanCommand.CloudWalRestoreOptions(ctx, barmanObjectStoreFromBackup(backup), cluster.Name)
-	if err != nil {
-		return err
-	}
-
-	if err := rest.Restore(backup.Status.BeginWal, testWALPath, opts); err != nil {
-		return fmt.Errorf("encountered an error while checking the presence of first needed WAL in the archive: %w", err)
-	}
-
-	return nil
 }
 
 // restoreCustomWalDir moves the current pg_wal data to the specified custom wal dir and applies the symlink
@@ -411,67 +310,6 @@ func restoreWalDirWithoutVolume(ctx context.Context, pgDataWal string) (bool, er
 	return true, fileutils.EnsureDirectoryExists(pgDataWal)
 }
 
-// buildRestoreDataDirOptions builds the command line options for barman-cloud-restore
-func (info InitInfo) buildRestoreDataDirOptions(
-	ctx context.Context,
-	backup *apiv1.Backup,
-	barmanConfiguration *apiv1.BarmanObjectStoreConfiguration,
-) ([]string, error) {
-	var options []string
-
-	if backup.Status.EndpointURL != "" {
-		options = append(options, "--endpoint-url", backup.Status.EndpointURL)
-	}
-
-	options = append(options, backup.Status.DestinationPath)
-	options = append(options, backup.Status.ServerName)
-	options = append(options, backup.Status.BackupID)
-
-	options, err := barmanCommand.AppendCloudProviderOptionsFromBackup(ctx, options, backup.Status.BarmanCredentials)
-	if err != nil {
-		return nil, err
-	}
-
-	if barmanConfiguration != nil {
-		options = barmanConfiguration.Data.AppendRestoreAdditionalCommandArgs(options)
-	}
-
-	return append(options, info.PgData), nil
-}
-
-// restoreDataDir restores PGDATA from an existing backup
-func (info InitInfo) restoreDataDir(
-	ctx context.Context,
-	backup *apiv1.Backup,
-	env []string,
-	barmanConfiguration *apiv1.BarmanObjectStoreConfiguration,
-) error {
-	contextLogger := log.FromContext(ctx)
-
-	options, err := info.buildRestoreDataDirOptions(ctx, backup, barmanConfiguration)
-	if err != nil {
-		return err
-	}
-
-	contextLogger.Info("Starting barman-cloud-restore",
-		"options", options)
-
-	cmd := exec.Command(barmanUtils.BarmanCloudRestore, options...) // #nosec G204
-	cmd.Env = env
-	err = execlog.RunStreaming(cmd, barmanUtils.BarmanCloudRestore)
-	if err != nil {
-		var exitError *exec.ExitError
-		if errors.As(err, &exitError) {
-			err = barmanCommand.UnmarshalBarmanCloudRestoreExitCode(exitError.ExitCode())
-		}
-
-		contextLogger.Error(err, "Can't restore backup")
-		return err
-	}
-	contextLogger.Info("Restore completed")
-	return nil
-}
-
 // loadCluster loads the cluster definition from the API server
 func (info InitInfo) loadCluster(ctx context.Context, typedClient client.Client) (*apiv1.Cluster, error) {
 	var cluster apiv1.Cluster
@@ -481,206 +319,6 @@ func (info InitInfo) loadCluster(ctx context.Context, typedClient client.Client)
 	}
 
 	return &cluster, nil
-}
-
-// writeRecoveryBarmanEndpointCA writes to disk the barman endpoint CA of the
-// recovery source, if any, before any barman-cloud command reaches a
-// TLS-protected object store. The precedence is: the recovery backup
-// reference's own CA, then the referenced backup's status CA, then the
-// recovery source external cluster's CA. It writes to the same location the
-// barman-cloud commands already read via AWS_CA_BUNDLE/REQUESTS_CA_BUNDLE, so
-// no extra wiring is needed once the file is on disk. It is a no-op when the
-// recovery source has no endpoint CA.
-func (info InitInfo) writeRecoveryBarmanEndpointCA(
-	ctx context.Context,
-	typedClient client.Client,
-	cluster *apiv1.Cluster,
-) error {
-	if cluster.Spec.Bootstrap == nil || cluster.Spec.Bootstrap.Recovery == nil {
-		return nil
-	}
-	recovery := cluster.Spec.Bootstrap.Recovery
-
-	var endpointCA *apiv1.SecretKeySelector
-	switch {
-	case recovery.Backup != nil && recovery.Backup.EndpointCA != nil:
-		endpointCA = recovery.Backup.EndpointCA
-
-	case recovery.Backup != nil:
-		var backup apiv1.Backup
-		if err := typedClient.Get(
-			ctx,
-			client.ObjectKey{Namespace: info.Namespace, Name: recovery.Backup.Name},
-			&backup); err != nil {
-			return fmt.Errorf("while loading the recovery backup for the barman endpoint CA: %w", err)
-		}
-		endpointCA = backup.Status.EndpointCA
-
-	case recovery.Source != "":
-		if externalCluster, ok := cluster.ExternalCluster(recovery.Source); ok &&
-			externalCluster.BarmanObjectStore != nil {
-			endpointCA = externalCluster.BarmanObjectStore.EndpointCA
-		}
-	}
-
-	if endpointCA == nil || endpointCA.Name == "" || endpointCA.Key == "" {
-		return nil
-	}
-
-	var secret corev1.Secret
-	if err := typedClient.Get(
-		ctx,
-		client.ObjectKey{Namespace: info.Namespace, Name: endpointCA.Name},
-		&secret); err != nil {
-		return fmt.Errorf("while loading the recovery barman endpoint CA secret: %w", err)
-	}
-
-	data, ok := secret.Data[endpointCA.Key]
-	if !ok {
-		return fmt.Errorf("missing %s entry in Secret %s", endpointCA.Key, endpointCA.Name)
-	}
-
-	if _, err := fileutils.WriteFileAtomic(
-		postgresSpec.BarmanRestoreEndpointCACertificateLocation, data, 0o600); err != nil {
-		return fmt.Errorf("while writing the recovery barman endpoint CA: %w", err)
-	}
-
-	return nil
-}
-
-// loadBackup loads the backup manifest from the API server of from the object store.
-// It also gets the environment variables that are needed to recover the cluster
-func (info InitInfo) loadBackup(
-	ctx context.Context,
-	typedClient client.Client,
-	cluster *apiv1.Cluster,
-) (*apiv1.Backup, []string, *apiv1.BarmanObjectStoreConfiguration, error) {
-	// Recovery given an existing backup
-	if cluster.Spec.Bootstrap.Recovery.Backup != nil {
-		return info.loadBackupFromReference(ctx, typedClient, cluster)
-	}
-
-	return info.loadBackupObjectFromExternalCluster(ctx, typedClient, cluster)
-}
-
-// loadBackupObjectFromExternalCluster generates an in-memory Backup structure given a reference to
-// an external cluster, loading the required information from the object store
-func (info InitInfo) loadBackupObjectFromExternalCluster(
-	ctx context.Context,
-	typedClient client.Client,
-	cluster *apiv1.Cluster,
-) (*apiv1.Backup, []string, *apiv1.BarmanObjectStoreConfiguration, error) {
-	contextLogger := log.FromContext(ctx)
-	sourceName := cluster.Spec.Bootstrap.Recovery.Source
-
-	if sourceName == "" {
-		return nil, nil, nil, fmt.Errorf("recovery source not specified")
-	}
-
-	contextLogger.Info("Recovering from external cluster", "sourceName", sourceName)
-
-	server, found := cluster.ExternalCluster(sourceName)
-	if !found {
-		return nil, nil, nil, fmt.Errorf("missing external cluster: %v", sourceName)
-	}
-
-	if server.BarmanObjectStore == nil {
-		return nil, nil, nil, fmt.Errorf("missing barman object store configuration for source: %v", sourceName)
-	}
-
-	serverName := server.GetServerName()
-
-	env, err := barmanCredentials.EnvSetRestoreCloudCredentials(
-		ctx,
-		typedClient,
-		cluster.Namespace,
-		server.BarmanObjectStore,
-		os.Environ())
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	backupCatalog, err := barmanCommand.GetBackupList(ctx, server.BarmanObjectStore, serverName, env)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	// We are now choosing the right backup to restore
-	var targetBackup *barmanCatalog.BarmanBackup
-	if cluster.Spec.Bootstrap.Recovery != nil &&
-		cluster.Spec.Bootstrap.Recovery.RecoveryTarget != nil {
-		targetBackup, err = backupCatalog.FindBackupInfo(
-			cluster.Spec.Bootstrap.Recovery.RecoveryTarget,
-		)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-	} else {
-		targetBackup = backupCatalog.LatestBackupInfo()
-	}
-	if targetBackup == nil {
-		return nil, nil, nil, fmt.Errorf("no target backup found")
-	}
-
-	contextLogger.Info("Target backup found", "backup", targetBackup)
-
-	return &apiv1.Backup{
-		Spec: apiv1.BackupSpec{
-			Cluster: apiv1.LocalObjectReference{
-				Name: serverName,
-			},
-		},
-		Status: apiv1.BackupStatus{
-			BarmanCredentials: server.BarmanObjectStore.BarmanCredentials,
-			EndpointCA:        server.BarmanObjectStore.EndpointCA,
-			EndpointURL:       server.BarmanObjectStore.EndpointURL,
-			DestinationPath:   server.BarmanObjectStore.DestinationPath,
-			ServerName:        serverName,
-			BackupID:          targetBackup.ID,
-			Phase:             apiv1.BackupPhaseCompleted,
-			StartedAt:         &metav1.Time{Time: targetBackup.BeginTime},
-			StoppedAt:         &metav1.Time{Time: targetBackup.EndTime},
-			BeginWal:          targetBackup.BeginWal,
-			EndWal:            targetBackup.EndWal,
-			BeginLSN:          targetBackup.BeginLSN,
-			EndLSN:            targetBackup.EndLSN,
-			Error:             targetBackup.Error,
-			CommandOutput:     "",
-			CommandError:      "",
-		},
-	}, env, server.BarmanObjectStore, nil
-}
-
-// loadBackupFromReference loads a backup object and the required credentials given the backup object resource
-func (info InitInfo) loadBackupFromReference(
-	ctx context.Context,
-	typedClient client.Client,
-	cluster *apiv1.Cluster,
-) (*apiv1.Backup, []string, *apiv1.BarmanObjectStoreConfiguration, error) {
-	contextLogger := log.FromContext(ctx)
-	var backup apiv1.Backup
-	err := typedClient.Get(
-		ctx,
-		client.ObjectKey{Namespace: info.Namespace, Name: cluster.Spec.Bootstrap.Recovery.Backup.Name},
-		&backup)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	barmanConfiguration := barmanObjectStoreFromBackup(&backup)
-
-	env, err := barmanCredentials.EnvSetRestoreCloudCredentials(
-		ctx,
-		typedClient,
-		cluster.Namespace,
-		barmanConfiguration,
-		os.Environ())
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	contextLogger.Info("Recovering existing backup", "backup", backup)
-	return &backup, env, barmanConfiguration, nil
 }
 
 func (info InitInfo) writeCustomRestoreWalConfig(cluster *apiv1.Cluster, conf string) error {
@@ -698,10 +336,7 @@ func (info InitInfo) writeCustomRestoreWalConfig(cluster *apiv1.Cluster, conf st
 // as a new primary.
 //
 // WAL recovery is delegated to `/controller/manager wal-restore`, the same
-// command HA replicas and CNPG-I plugin restores use. The recovery source
-// object store and its credentials never end up in the command line: they are
-// handed to that command through the local webserver cache, populated by
-// setupBootstrapWALRestoreCache.
+// command HA replicas use.
 func getRestoreWalConfig() string {
 	restoreCommand := fmt.Sprintf(
 		"/controller/manager wal-restore --log-destination %s/%s.json %%f %%p",
@@ -711,58 +346,6 @@ func getRestoreWalConfig() string {
 		"recovery_target_action": "promote",
 		"restore_command":        restoreCommand,
 	})
-}
-
-// setupBootstrapWALRestoreCache populates the local webserver cache with the
-// recovery source object store configuration and credentials. During the
-// bootstrap recovery Job the instance-manager reconciler that normally fills
-// this cache is not running, so PostgreSQL's restore_command (`/controller/manager
-// wal-restore`) would otherwise be unable to resolve the recovery source. The
-// source store is not always derivable from the cluster spec (for a
-// recovery.backup reference it lives only in the referenced Backup CR), so we
-// resolve it here, where it is already available, and cache the whole store so
-// the wal-restore command can derive its options and prefetch parallelism from
-// it, exactly as it does for a running instance.
-//
-// For a replica cluster the Job configures streaming replication instead of
-// replaying WAL, so the cached values are simply never read there.
-func setupBootstrapWALRestoreCache(cluster *apiv1.Cluster, backup *apiv1.Backup, env []string) {
-	cache.Store(cache.WALRestoreKey, env)
-	cache.Store(cache.WALRestoreConfigKey, recoverySourceObjectStore(cluster, backup))
-}
-
-// barmanObjectStoreFromBackup maps the object store coordinates recorded in
-// the status of a Backup back to a barman object store configuration.
-func barmanObjectStoreFromBackup(backup *apiv1.Backup) *apiv1.BarmanObjectStoreConfiguration {
-	return &apiv1.BarmanObjectStoreConfiguration{
-		BarmanCredentials: backup.Status.BarmanCredentials,
-		EndpointCA:        backup.Status.EndpointCA,
-		EndpointURL:       backup.Status.EndpointURL,
-		DestinationPath:   backup.Status.DestinationPath,
-		ServerName:        backup.Status.ServerName,
-	}
-}
-
-// recoverySourceObjectStore returns the object store to restore WALs from during
-// a bootstrap recovery. The endpoint, destination, server name and credentials
-// come from the resolved Backup. For a recovery.source the source store's Wal
-// configuration (the prefetch parallelism and the additional
-// barman-cloud-wal-restore command-line arguments) is recorded only in the
-// external cluster definition, so it is carried over here to mirror what the
-// Barman Cloud plugin does with its own ObjectStore resource.
-func recoverySourceObjectStore(cluster *apiv1.Cluster, backup *apiv1.Backup) *apiv1.BarmanObjectStoreConfiguration {
-	store := barmanObjectStoreFromBackup(backup)
-
-	source := cluster.Spec.Bootstrap.Recovery.Source
-	if source == "" {
-		// recovery.backup reference: the Backup CR records no Wal configuration.
-		return store
-	}
-	if externalCluster, found := cluster.ExternalCluster(source); found && externalCluster.BarmanObjectStore != nil {
-		store.Wal = externalCluster.BarmanObjectStore.Wal
-	}
-
-	return store
 }
 
 func (info InitInfo) writeRecoveryConfiguration(cluster *apiv1.Cluster, recoveryFileContents string) error {
@@ -1028,57 +611,6 @@ func (info InitInfo) GetPrimaryConnInfo() string {
 	return result
 }
 
-func (info *InitInfo) checkBackupDestination(
-	ctx context.Context,
-	client client.Client,
-	cluster *apiv1.Cluster,
-) error {
-	contextLogger := log.FromContext(ctx)
-	if !cluster.Spec.Backup.IsBarmanBackupConfigured() {
-		return nil
-	}
-
-	// Get environment from cache
-	env, err := barmanCredentials.EnvSetRestoreCloudCredentials(ctx,
-		client,
-		cluster.Namespace,
-		cluster.Spec.Backup.BarmanObjectStore,
-		os.Environ())
-	if err != nil {
-		return fmt.Errorf("can't get credentials for cluster %v: %w", cluster.Name, err)
-	}
-	if len(env) == 0 {
-		return nil
-	}
-
-	// Instantiate the WALArchiver to get the proper configuration
-	var walArchiver *barmanArchiver.WALArchiver
-	walArchiver, err = barmanArchiver.New(
-		ctx,
-		env,
-		postgresSpec.SpoolDirectory,
-		info.PgData,
-		path.Join(info.PgData, constants.CheckEmptyWalArchiveFile))
-	if err != nil {
-		return fmt.Errorf("while creating the archiver: %w", err)
-	}
-
-	// Get WAL archive options
-	checkWalOptions, err := walArchiver.BarmanCloudCheckWalArchiveOptions(
-		ctx, cluster.Spec.Backup.BarmanObjectStore, cluster.Name)
-	if err != nil {
-		contextLogger.Error(err, "while getting barman-cloud-wal-archive options")
-		return err
-	}
-
-	// Check if we're ok to archive in the desired destination
-	if utils.IsEmptyWalArchiveCheckEnabled(&cluster.ObjectMeta) {
-		return walArchiver.CheckWalArchiveDestination(ctx, checkWalOptions)
-	}
-
-	return nil
-}
-
 // waitUntilRecoveryFinishes periodically checks the underlying
 // PostgreSQL connection and returns only when the recovery
 // mode is finished
@@ -1148,41 +680,4 @@ func restoreViaPlugin(
 	}
 
 	return res.RestoreConfig, envmap.Merge(processEnvironment, pluginEnvironment).StringSlice(), nil
-}
-
-// restoreViaBarmanObjectStore restores the base backup from a Barman Cloud
-// object store, primes the bootstrap WAL-restore cache, and returns the
-// WAL-restore configuration and environment for the recovery phase.
-func (info InitInfo) restoreViaBarmanObjectStore(
-	ctx context.Context,
-	cli client.Client,
-	cluster *apiv1.Cluster,
-) (config string, envs []string, err error) {
-	if err := info.writeRecoveryBarmanEndpointCA(ctx, cli, cluster); err != nil {
-		return "", nil, err
-	}
-
-	// Before starting the restore we check if the archive destination is safe to
-	// use, otherwise we stop creating the cluster.
-	if err := info.checkBackupDestination(ctx, cli, cluster); err != nil {
-		return "", nil, err
-	}
-
-	// If we need to download data from a backup, we do it.
-	backup, env, barmanConfiguration, err := info.loadBackup(ctx, cli, cluster)
-	if err != nil {
-		return "", nil, err
-	}
-
-	if err := info.ensureArchiveContainsLastCheckpointRedoWAL(ctx, cluster, env, backup); err != nil {
-		return "", nil, err
-	}
-
-	if err := info.restoreDataDir(ctx, backup, env, barmanConfiguration); err != nil {
-		return "", nil, err
-	}
-
-	setupBootstrapWALRestoreCache(cluster, backup, env)
-
-	return getRestoreWalConfig(), env, nil
 }

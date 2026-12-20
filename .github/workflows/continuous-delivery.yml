@@ -75,7 +75,7 @@ env:
   # renovate: datasource=github-releases depName=k3d-io/k3d versioning=semver
   K3D_VERSION: "v5.9.0"
   # renovate: datasource=github-releases depName=rook/rook versioning=loose
-  ROOK_VERSION: "v1.21.3"
+  ROOK_VERSION: "v1.21.4"
   # renovate: datasource=github-releases depName=kubernetes-csi/external-snapshotter
   EXTERNAL_SNAPSHOTTER_VERSION: "v8.7.1"
   OPERATOR_IMAGE_NAME: "ghcr.io/${{ github.repository }}-testing"
@@ -111,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [release-1.28, release-1.30]
+        branch: [release-1.28, release-1.30, release-1.31]
     env:
       BRANCH: ${{ matrix.branch }}
     steps:
@@ -1239,7 +1239,7 @@ jobs:
           max_attempts: 3
           command: |
             # renovate: datasource=github-releases depName=onsi/ginkgo
-            go install github.com/onsi/ginkgo/v2/ginkgo@v2.35.0
+            go install github.com/onsi/ginkgo/v2/ginkgo@v2.38.0
       -
         ## In case hack/setup-cluster.sh need pull operand image from registry
         name: Login into docker registry
@@ -1347,7 +1347,7 @@ jobs:
                 .spec.mon.volumeClaimTemplate.spec.storageClassName = \"${STORAGECLASSNAME}\" |
                 .spec.security.cephx.csi.keyType = \"aes\" " - | \
               kubectl apply -f -
-            for i in $(seq 1 150); do
+            for i in $(seq 1 450); do
               output=$( kubectl get deploy -n rook-ceph -l app=rook-ceph-osd --no-headers -o name )
               if [[ $(wc -w <<< $output) == 3 ]]; then
                 break
@@ -1606,10 +1606,10 @@ jobs:
           max_attempts: 3
           command: |
             # renovate: datasource=github-releases depName=onsi/ginkgo
-            go install github.com/onsi/ginkgo/v2/ginkgo@v2.35.0
+            go install github.com/onsi/ginkgo/v2/ginkgo@v2.38.0
       -
         name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -2025,7 +2025,7 @@ jobs:
           max_attempts: 3
           command: |
             # renovate: datasource=github-releases depName=onsi/ginkgo
-            go install github.com/onsi/ginkgo/v2/ginkgo@v2.35.0
+            go install github.com/onsi/ginkgo/v2/ginkgo@v2.38.0
       -
         name: Set cluster name
         run: |

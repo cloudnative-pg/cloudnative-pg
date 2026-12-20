@@ -71,49 +71,21 @@ your PostgreSQL cluster.
 
 ## Backups
 
-**Customized storage class and backups**
-:   *Prerequisites*: Bucket storage must be available. The sample config is for AWS.
-    Change it to suit your setup.
-: [`cluster-storage-class-with-backup.yaml`](samples/cluster-storage-class-with-backup.yaml) 
-   A cluster with backups configured.
+**Cluster with volume snapshot backups**
+: [`cluster-example-with-volume-snapshot.yaml`](samples/cluster-example-with-volume-snapshot.yaml)
+  A cluster configured to take volume snapshot backups.
 
-**Backup**
-:   *Prerequisites*: [`cluster-storage-class-with-backup.yaml`](samples/cluster-storage-class-with-backup.yaml)
-    applied and healthy.
-: [`backup-example.yaml`](samples/backup-example.yaml):
-  An example of a backup that runs against the previous sample.
-
-**Simple cluster with backup configured for minio**
-:   *Prerequisites*: The configuration assumes minio is running and working.
-    Update `backup.barmanObjectStore` with your minio parameters or your cloud solution.
-:  [`cluster-example-with-backup.yaml`](samples/cluster-example-with-backup.yaml)
-   A basic cluster with backups configured.
-
-**Simple cluster with backup configured for Scaleway Object Storage**
-:   *Prerequisites*: The configuration assumes a Scaleway Object Storage bucket exists.
-    Update `backup.barmanObjectStore` with your Scaleway parameters.
-:  [`cluster-example-with-backup-scaleway.yaml`](samples/cluster-example-with-backup-scaleway.yaml)
-   A basic cluster with backups configured to work with Scaleway Object Storage..
-
-## Replica clusters
-
-**Replica cluster by way of backup from an object store**
-:   *Prerequisites*:
-    [`cluster-storage-class-with-backup.yaml`](samples/cluster-storage-class-with-backup.yaml)
-    applied and healthy, and a backup
-    [`cluster-example-trigger-backup.yaml`](samples/cluster-example-trigger-backup.yaml)
-    applied and completed.
-: [`cluster-example-replica-from-backup-simple.yaml`](samples/cluster-example-replica-from-backup-simple.yaml):
-   A replica cluster following a cluster with backup configured.
-
-**Replica cluster by way of volume snapshot**
+**Volume snapshot backup**
 :   *Prerequisites*:
     [`cluster-example-with-volume-snapshot.yaml`](samples/cluster-example-with-volume-snapshot.yaml)
-    applied and healthy, and a volume snapshot
-    [`backup-with-volume-snapshot.yaml`](samples/backup-with-volume-snapshot.yaml)
-    applied and completed.
-: [`cluster-example-replica-from-volume-snapshot.yaml`](samples/cluster-example-replica-from-volume-snapshot.yaml):
-   A replica cluster following a cluster with volume snapshot configured.
+    applied and healthy.
+: [`backup-with-volume-snapshot.yaml`](samples/backup-with-volume-snapshot.yaml):
+  An example of a volume snapshot backup that runs against the previous sample.
+
+For backups on object stores, see the examples in the
+[Barman Cloud Plugin documentation](https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/).
+
+## Replica clusters
 
 **Replica cluster by way of streaming (pg_basebackup)**
 :   *Prerequisites*: [`cluster-example.yaml`](samples/cluster-example.yaml)
@@ -150,16 +122,6 @@ your PostgreSQL cluster.
 
 **Cluster with declarative tablespaces**
 : [`cluster-example-with-tablespaces.yaml`](samples/cluster-example-with-tablespaces.yaml)
-
-**Cluster with declarative tablespaces and backup**
-: *Prerequisites*: The configuration assumes minio is running and working.
-    Update `backup.barmanObjectStore` with your minio parameters or your cloud solution.
-: [`cluster-example-with-tablespaces-backup.yaml`](samples/cluster-example-with-tablespaces-backup.yaml)
-
-**Restored cluster with tablespaces from object store**
-: *Prerequisites*: The previous cluster applied and a base backup completed.
-    Remember to update `bootstrap.recovery.backup.name` with the backup name.
-: [`cluster-restore-with-tablespaces.yaml`](samples/cluster-restore-with-tablespaces.yaml)
 
 For a list of available options, see [API reference](cloudnative-pg.v1.md).
 

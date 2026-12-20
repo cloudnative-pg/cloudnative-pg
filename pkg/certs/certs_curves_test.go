@@ -28,6 +28,8 @@ import (
 	"math/big"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -139,6 +141,64 @@ var _ = Describe("Curve compatibility", func() {
 					Expect(newCert.DNSNames).To(ConsistOf(names))
 					Expect(newCert.SignatureAlgorithm).To(Equal(expectedSignatureAlgorithm(caCurve)))
 					Expect(leaf.IsValid(ca, nil)).To(Succeed())
+				})
+			})
+		}
+	}
+
+	// The signature of a leaf is verified against a CA of another curve, and
+	// with another hash, when the CA of an existing cluster is replaced.
+	for _, oldCA := range curves {
+		for _, newCA := range curves {
+			oldCAName, oldCACurve, newCAName, newCACurve := oldCA.name, oldCA.curve, newCA.name, newCA.curve
+			Context("with a leaf of a "+oldCAName+" CA and a "+newCAName+" CA in the secret", func() {
+				const namespace = "default"
+				names := []string{"cluster-rw", "cluster-rw.default.svc"}
+
+				var (
+					oldCAPair *KeyPair
+					secret    *corev1.Secret
+				)
+
+				BeforeEach(func() {
+					oldCAPair = keyPairOnCurve(oldCACurve, true, "ca", nil, nil)
+					leaf := keyPairOnCurve(oldCACurve, false, "cluster-rw", names, oldCAPair)
+
+					// The leaf of the fixture is about to expire, renew it to
+					// have the signature as the only reason left to renew
+					caKey, err := oldCAPair.ParseECPrivateKey()
+					Expect(err).ToNot(HaveOccurred())
+					caCert, err := oldCAPair.ParseCertificate()
+					Expect(err).ToNot(HaveOccurred())
+					Expect(leaf.RenewCertificate(caKey, caCert, names)).To(Succeed())
+
+					secret = leaf.GenerateCertificateSecret(namespace, "leaf")
+				})
+
+				It("does not renew the leaf while the CA in the secret signed it", func() {
+					renewed, err := RenewLeafCertificate(
+						oldCAPair.GenerateCASecret(namespace, "ca"), secret, names)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(renewed).To(BeFalse())
+				})
+
+				It("renews the leaf once when the CA in the secret is another one", func() {
+					newCAPair := keyPairOnCurve(newCACurve, true, "ca", nil, nil)
+					newCASecret := newCAPair.GenerateCASecret(namespace, "ca")
+					oldKey := secret.Data[TLSPrivateKeyKey]
+
+					renewed, err := RenewLeafCertificate(newCASecret, secret, names)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(renewed).To(BeTrue())
+					Expect(secret.Data[TLSPrivateKeyKey]).To(Equal(oldKey))
+
+					pair, err := ParseServerSecret(secret)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(pair.IsValid(newCAPair, nil)).To(Succeed())
+
+					renewed, err = RenewLeafCertificate(newCASecret, secret, names)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(renewed).To(BeFalse())
 				})
 			})
 		}

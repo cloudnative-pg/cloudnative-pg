@@ -1281,3 +1281,27 @@ var _ = Describe("Runnable.Yield", func() {
 		Consistently(hardStops.Load, r.config.LeaseDuration+r.config.RenewDeadline).Should(BeZero())
 	})
 })
+
+var _ = Describe("lease defaults", func() {
+	var cluster *apiv1.Cluster
+
+	BeforeEach(func() {
+		cluster = &apiv1.Cluster{}
+		cluster.Default()
+	})
+
+	It("match the defaults of the Cluster API", func() {
+		Expect(defaultConfig()).To(Equal(Config{
+			LeaseDuration:         cluster.GetPrimaryLeaseDuration(),
+			RenewDeadline:         cluster.GetPrimaryLeaseRenewDeadline(),
+			RetryPeriod:           cluster.GetPrimaryLeaseRetryPeriod(),
+			ReleasedLeaseDuration: cluster.GetPrimaryLeaseReleasedDuration(),
+		}))
+	})
+
+	It("keep the watchdog silence bound at renewDeadline + 2 * retryPeriod", func() {
+		// This is the WatchdogMaxSilence of tla/primary-lease/README.md
+		Expect(defaultWatchdogMaxSilence).To(Equal(
+			cluster.GetPrimaryLeaseRenewDeadline() + 2*cluster.GetPrimaryLeaseRetryPeriod()))
+	})
+})

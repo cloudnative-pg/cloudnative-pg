@@ -35,6 +35,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	webhookv1 "github.com/cloudnative-pg/cloudnative-pg/internal/webhook/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/webserver/client/remote"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
@@ -81,6 +82,40 @@ var _ = Describe("backup reconciliation disabled", func() {
 		var stored apiv1.Backup
 		Expect(env.client.Get(ctx, client.ObjectKeyFromObject(backup), &stored)).To(Succeed())
 		Expect(stored.Status.Phase).To(BeEmpty())
+	})
+})
+
+var _ = Describe("backup taken with the native Barman Cloud support", func() {
+	var env *testingEnvironment
+	BeforeEach(func() {
+		env = buildTestEnvironment()
+		env.backupReconciler.admission = webhookv1.NewBackupAdmissionGuard()
+	})
+
+	It("is left as completed, even if its method is now rejected", func(ctx context.Context) {
+		ns := newFakeNamespace(env.client)
+
+		backup := &apiv1.Backup{
+			ObjectMeta: metav1.ObjectMeta{Name: "backup-completed", Namespace: ns},
+			Spec: apiv1.BackupSpec{
+				Cluster: apiv1.LocalObjectReference{Name: "cluster-example"},
+				Method:  apiv1.BackupMethodBarmanObjectStore,
+			},
+			Status: apiv1.BackupStatus{
+				Phase: apiv1.BackupPhaseCompleted,
+			},
+		}
+		Expect(env.client.Create(ctx, backup)).To(Succeed())
+
+		result, err := env.backupReconciler.Reconcile(ctx, ctrl.Request{
+			NamespacedName: client.ObjectKeyFromObject(backup),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result).To(Equal(ctrl.Result{}))
+
+		var stored apiv1.Backup
+		Expect(env.client.Get(ctx, client.ObjectKeyFromObject(backup), &stored)).To(Succeed())
+		Expect(stored.Status.Phase).To(BeEquivalentTo(apiv1.BackupPhaseCompleted))
 	})
 })
 
@@ -639,6 +674,38 @@ var _ = Describe("checkPrerequisites for plugin backups", func() {
 		Expect(expectErr).ToNot(HaveOccurred())
 		Expect(stored.Status.Phase).To(BeEquivalentTo(apiv1.BackupPhaseFailed))
 		Expect(stored.Status.Method).To(BeEquivalentTo(apiv1.BackupMethodPlugin))
+	})
+})
+
+var _ = Describe("checkPrerequisites for the native Barman Cloud support", func() {
+	var env *testingEnvironment
+	BeforeEach(func() { env = buildTestEnvironment() })
+
+	It("fails the backup, even when the cluster still has an object store", func(ctx context.Context) {
+		ns := newFakeNamespace(env.client)
+
+		cluster := newFakeCNPGCluster(env.client, ns, func(c *apiv1.Cluster) {
+			c.Spec.Backup = &apiv1.BackupConfiguration{
+				BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{DestinationPath: "s3://bucket/path"},
+			}
+		})
+
+		backup := &apiv1.Backup{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-native-backup", Namespace: ns},
+			Spec: apiv1.BackupSpec{
+				Cluster: apiv1.LocalObjectReference{Name: cluster.Name},
+				Method:  apiv1.BackupMethodBarmanObjectStore,
+			},
+		}
+		Expect(env.client.Create(ctx, backup)).To(Succeed())
+
+		res, err := env.backupReconciler.checkPrerequisites(ctx, *backup, *cluster)
+		Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+		Expect(res).ToNot(BeNil())
+
+		var stored apiv1.Backup
+		Expect(env.client.Get(ctx, client.ObjectKeyFromObject(backup), &stored)).To(Succeed())
+		Expect(stored.Status.Phase).To(BeEquivalentTo(apiv1.BackupPhaseFailed))
 	})
 })
 

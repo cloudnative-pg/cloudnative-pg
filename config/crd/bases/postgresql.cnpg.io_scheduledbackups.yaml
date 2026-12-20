@@ -80,8 +80,9 @@ spec:
               method:
                 default: barmanObjectStore
                 description: |-
-                  The backup method to be used, possible options are `barmanObjectStore`,
-                  `volumeSnapshot` or `plugin`. Defaults to: `barmanObjectStore`.
+                  The backup method to be used, possible options are `volumeSnapshot`
+                  or `plugin`. The `barmanObjectStore` method, which is the default, is
+                  not supported and is rejected: always set the method explicitly.
                 enum:
                 - barmanObjectStore
                 - volumeSnapshot

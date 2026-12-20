@@ -5,5 +5,8 @@ metadata:
 spec:
   cluster:
     name: cluster-sample
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
 status:
   serverName:

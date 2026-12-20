@@ -2619,7 +2619,8 @@ const (
 )
 
 // BackupConfiguration defines how the backup of the cluster are taken.
-// The supported backup methods are BarmanObjectStore and VolumeSnapshot.
+// The supported backup method is VolumeSnapshot. Backups on object stores
+// are taken through CNPG-I plugins.
 // For details and examples refer to the Backup and Recovery section of the
 // documentation
 type BackupConfiguration struct {
@@ -2627,15 +2628,18 @@ type BackupConfiguration struct {
 	// +optional
 	VolumeSnapshot *VolumeSnapshotConfiguration `json:"volumeSnapshot,omitempty"`
 
-	// The configuration for the barman-cloud tool suite
+	// The configuration for the barman-cloud tool suite.
+	// Unsupported, only kept for API compatibility: a cluster using this
+	// field is rejected. Use a CNPG-I plugin, such as the Barman Cloud
+	// Plugin, instead.
 	// +optional
 	BarmanObjectStore *BarmanObjectStoreConfiguration `json:"barmanObjectStore,omitempty"`
 
-	// RetentionPolicy is the retention policy to be used for backups
-	// and WALs (i.e. '60d'). The retention policy is expressed in the form
-	// of `XXu` where `XX` is a positive integer and `u` is in `[dwm]` -
-	// days, weeks, months.
-	// It's currently only applicable when using the BarmanObjectStore method.
+	// RetentionPolicy has no effect: the retention of backups and WALs is
+	// handled by the backup plugin in use.
+	//
+	// Deprecated: use the retention features of the backup plugin in use.
+	// This field will be removed in a future release.
 	// +kubebuilder:validation:Pattern=^[1-9][0-9]*[dwm]$
 	// +optional
 	RetentionPolicy string `json:"retentionPolicy,omitempty"`
@@ -2749,7 +2753,9 @@ type ExternalCluster struct {
 	// +optional
 	Password *corev1.SecretKeySelector `json:"password,omitempty"`
 
-	// The configuration for the barman-cloud tool suite
+	// The configuration for the barman-cloud tool suite.
+	// Unsupported, only kept for API compatibility: it cannot be used for a
+	// recovery or by a replica cluster. Use `plugin` instead.
 	// +optional
 	BarmanObjectStore *BarmanObjectStoreConfiguration `json:"barmanObjectStore,omitempty"`
 

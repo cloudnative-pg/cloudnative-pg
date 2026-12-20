@@ -92,8 +92,8 @@ var _ = Describe("PVC detection", func() {
 var _ = Describe("PVC classification with a bootstrap init container", func() {
 	clusterName := "myCluster"
 
-	podWithBootstrapInitContainer := func(serial string, terminatedExitCode *int32) corev1.Pod {
-		pod := makePod(clusterName, serial, specs.ClusterRoleLabelPrimary)
+	podWithBootstrapInitContainer := func(terminatedExitCode *int32) corev1.Pod {
+		pod := makePod(clusterName, "1", specs.ClusterRoleLabelPrimary)
 		pod.Spec.InitContainers = []corev1.Container{{Name: specs.BootstrapWorkContainerName}}
 		containerStatus := corev1.ContainerStatus{Name: specs.BootstrapWorkContainerName}
 		if terminatedExitCode != nil {
@@ -140,7 +140,7 @@ var _ = Describe("PVC classification with a bootstrap init container", func() {
 		EnrichStatus(
 			ctx,
 			cluster,
-			[]corev1.Pod{withWalVolume(podWithBootstrapInitContainer("1", nil))},
+			[]corev1.Pod{withWalVolume(podWithBootstrapInitContainer(nil))},
 			nil,
 			pvcs,
 		)
@@ -155,7 +155,7 @@ var _ = Describe("PVC classification with a bootstrap init container", func() {
 				initializingPgDataPVC(),
 			}
 			cluster := &apiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName}}
-			pod := podWithBootstrapInitContainer("1", nil)
+			pod := podWithBootstrapInitContainer(nil)
 			pod.Status.InitContainerStatuses = nil
 
 			EnrichStatus(ctx, cluster, []corev1.Pod{pod}, nil, pvcs)
@@ -175,7 +175,7 @@ var _ = Describe("PVC classification with a bootstrap init container", func() {
 			EnrichStatus(
 				ctx,
 				cluster,
-				[]corev1.Pod{withWalVolume(podWithBootstrapInitContainer("1", nil))},
+				[]corev1.Pod{withWalVolume(podWithBootstrapInitContainer(nil))},
 				nil,
 				pvcs,
 			)
@@ -193,7 +193,7 @@ var _ = Describe("PVC classification with a bootstrap init container", func() {
 		EnrichStatus(
 			ctx,
 			cluster,
-			[]corev1.Pod{podWithBootstrapInitContainer("1", ptr.To(int32(1)))},
+			[]corev1.Pod{podWithBootstrapInitContainer(ptr.To(int32(1)))},
 			nil,
 			pvcs,
 		)
@@ -211,7 +211,7 @@ var _ = Describe("PVC classification with a bootstrap init container", func() {
 		EnrichStatus(
 			ctx,
 			cluster,
-			[]corev1.Pod{podWithBootstrapInitContainer("1", ptr.To(int32(0)))},
+			[]corev1.Pod{podWithBootstrapInitContainer(ptr.To(int32(0)))},
 			nil,
 			pvcs,
 		)

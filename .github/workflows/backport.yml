@@ -35,6 +35,7 @@ jobs:
             backport-requested :arrow_backward:
             release-1.28
             release-1.30
+            release-1.31
       -
         name: Create comment
         uses: peter-evans/create-or-update-comment@e8674b075228eee787fea43ef493e45ece1004c9 # v5
@@ -58,6 +59,7 @@ jobs:
             backport-requested :arrow_backward:
             release-1.28
             release-1.30
+            release-1.31
 
   ## backport pull request in condition when pr contains 'backport-requested' label and contains target branches labels
   back-porting-pr:
@@ -73,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [release-1.28, release-1.30]
+        branch: [release-1.28, release-1.30, release-1.31]
     concurrency:
       group: backport-${{ matrix.branch }}
       cancel-in-progress: false

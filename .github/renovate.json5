@@ -279,9 +279,13 @@
       matchFileNames: [
         'tests/utils/objectstore/objectstore.go',
       ],
-      groupName: 'objectstore test images',
+      groupName: 'test tooling',
       separateMajorMinor: false,
       pinDigests: false,
+      // aws-cli releases almost daily (bundled boto upgrades).
+      schedule: [
+        'before 6am on monday',
+      ],
     },
     {
       // RustFS's default image is Alpine/musl, slower than glibc
@@ -381,7 +385,7 @@
       pinDigests: false,
     },
     {
-      groupName: 'workflow requirements',
+      groupName: 'test tooling',
       matchFileNames: [
         '.github/workflow-requirements.txt',
       ],
