@@ -269,7 +269,7 @@ func (q *QueriesCollector) expandTargetDatabases(
 }
 
 func (q *QueriesCollector) getAllAccessibleDatabases() ([]string, error) {
-	conn, err := q.instance.GetMetricsDB(q.defaultDBName)
+	conn, err := q.instance.GetMetricsDB("postgres")
 	if err != nil {
 		return nil, fmt.Errorf("while connecting to expand target_database *: %w", err)
 	}
