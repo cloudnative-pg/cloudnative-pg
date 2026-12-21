@@ -48,6 +48,8 @@ var listSettings = map[string]bool{
 	"local_preload_libraries":   false,
 	"session_preload_libraries": false,
 	"output_plugin_libraries":   false,
+	// rejected by the webhook, whose validation can be disabled
+	"temp_tablespaces": true,
 }
 
 // splitSettingList splits the value of a list parameter into its elements.

@@ -173,6 +173,14 @@ var _ = Describe("Database settings", func() {
 				To(Equal(`ALTER DATABASE "my""db" SET "pg_stat_statements"."track" TO 'it''s'`))
 			Expect(planDatabaseSetting("my-db", present("search_path", `"it's"`), nil)).
 				To(Equal(`ALTER DATABASE "my-db" SET "search_path" TO 'it''s'`))
+			Expect(planDatabaseSetting(`my"d'b`, present("search_path", ""), nil)).
+				To(Equal(`DO 'BEGIN PERFORM pg_catalog.set_config(''search_path'', '''', true); ` +
+					`ALTER DATABASE "my""d''b" SET "search_path" FROM CURRENT; END'`))
+		})
+
+		It("passes every element of temp_tablespaces on its own, as the validation can be disabled", func() {
+			Expect(planDatabaseSetting("my-db", present("temp_tablespaces", "Fast, slow"), nil)).
+				To(Equal(`ALTER DATABASE "my-db" SET "temp_tablespaces" TO 'fast', 'slow'`))
 		})
 
 		It("quotes a name that is not a parameter name, as the webhook could have been bypassed", func() {
