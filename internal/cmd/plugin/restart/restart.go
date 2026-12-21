@@ -36,7 +36,7 @@ import (
 )
 
 // restart marks the cluster as needing to restart. When the cluster has the
-// controlled restart policy and a restart is pending, the pending restart is
+// supervised restart policy and a restart is pending, the pending restart is
 // authorized instead, unless force is true
 func restart(ctx context.Context, clusterName string, force bool) error {
 	var cluster apiv1.Cluster
@@ -47,7 +47,7 @@ func restart(ctx context.Context, clusterName string, force bool) error {
 		return fmt.Errorf("while trying to get cluster %v: %w", clusterName, err)
 	}
 
-	// A cluster with a controlled restart policy and a pending restart is
+	// A cluster with a supervised restart policy and a pending restart is
 	// not restarted: the pending restart is authorized instead
 	if pending := pendingRestart(&cluster); pending != nil && !force {
 		return authorizePendingRestart(ctx, &cluster, pending)
@@ -104,9 +104,9 @@ func instanceRestart(ctx context.Context, clusterName, node string) error {
 }
 
 // pendingRestart returns the PendingRestart condition of a cluster that has the
-// controlled restart policy, if a restart is waiting to be authorized
+// supervised restart policy, if a restart is waiting to be authorized
 func pendingRestart(cluster *apiv1.Cluster) *metav1.Condition {
-	if !cluster.IsRestartControlled() {
+	if !cluster.IsRestartSupervised() {
 		return nil
 	}
 

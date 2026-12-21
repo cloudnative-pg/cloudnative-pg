@@ -40,7 +40,7 @@ func NewCmd() *cobra.Command {
 rolling out new configurations if present.
 If a specific instance is specified, only that instance will be restarted, 
 in-place if it is a primary, deleting the pod if it is a replica.
-If the restart policy of the cluster is "controlled" and a restart is pending,
+If the restart policy of the cluster is "supervised" and a restart is pending,
 the whole-cluster command authorizes the pending restart instead of restarting
 the cluster, unless --force is used.`,
 		Args:    cobra.RangeArgs(1, 2),
@@ -66,7 +66,7 @@ the cluster, unless --force is used.`,
 		&force,
 		"force",
 		false,
-		`restart the whole cluster even if the restart policy is "controlled" and a restart is pending,
+		`restart the whole cluster even if the restart policy is "supervised" and a restart is pending,
 instead of authorizing the pending restart`,
 	)
 

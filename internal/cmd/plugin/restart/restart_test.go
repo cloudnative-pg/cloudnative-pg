@@ -84,8 +84,8 @@ var _ = Describe("restart subcommand", func() {
 		return cluster
 	}
 
-	It("authorizes the pending restart of a cluster with the controlled policy", func(ctx SpecContext) {
-		cluster := newCluster(apiv1.RestartPolicyControlled, metav1.ConditionTrue)
+	It("authorizes the pending restart of a cluster with the supervised policy", func(ctx SpecContext) {
+		cluster := newCluster(apiv1.RestartPolicySupervised, metav1.ConditionTrue)
 		setup(cluster)
 
 		Expect(restart(ctx, "cluster1", false)).To(Succeed())
@@ -100,7 +100,7 @@ var _ = Describe("restart subcommand", func() {
 	})
 
 	It("restarts the cluster instead of authorizing when forced", func(ctx SpecContext) {
-		setup(newCluster(apiv1.RestartPolicyControlled, metav1.ConditionTrue))
+		setup(newCluster(apiv1.RestartPolicySupervised, metav1.ConditionTrue))
 
 		Expect(restart(ctx, "cluster1", true)).To(Succeed())
 
@@ -127,9 +127,9 @@ var _ = Describe("restart subcommand", func() {
 			Expect(updated.Annotations).To(HaveKey(utils.ClusterRestartAnnotationName))
 			Expect(updated.Annotations).ToNot(HaveKey(utils.RestartAuthorizedAtAnnotationName))
 		},
-		Entry("with the auto policy", apiv1.RestartPolicyAuto, metav1.ConditionStatus("")),
-		Entry("with the auto policy and a stale condition", apiv1.RestartPolicyAuto, metav1.ConditionTrue),
-		Entry("with the controlled policy and no condition", apiv1.RestartPolicyControlled, metav1.ConditionStatus("")),
-		Entry("with the controlled policy and nothing pending", apiv1.RestartPolicyControlled, metav1.ConditionFalse),
+		Entry("with the unsupervised policy", apiv1.RestartPolicyUnsupervised, metav1.ConditionStatus("")),
+		Entry("with the unsupervised policy and a stale condition", apiv1.RestartPolicyUnsupervised, metav1.ConditionTrue),
+		Entry("with the supervised policy and no condition", apiv1.RestartPolicySupervised, metav1.ConditionStatus("")),
+		Entry("with the supervised policy and nothing pending", apiv1.RestartPolicySupervised, metav1.ConditionFalse),
 	)
 })

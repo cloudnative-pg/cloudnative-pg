@@ -52,7 +52,7 @@ var errRolloutDelayed = errors.New("pod rollout delayed")
 type rolloutReason = string
 
 // rolloutRequiredInstances rolls out the instances needing it and, when the
-// restart policy is `controlled`, reports in the PendingRestart condition
+// restart policy is `supervised`, reports in the PendingRestart condition
 // the restarts waiting for the user authorization
 func (r *ClusterReconciler) rolloutRequiredInstances(
 	ctx context.Context,
@@ -170,7 +170,7 @@ func (r *ClusterReconciler) rolloutInstances(
 		return false, err
 	}
 
-	// If the restart policy is controlled, the primary waits for the user
+	// If the restart policy is supervised, the primary waits for the user
 	// authorization and no rollout slot is consumed.
 	if pending.holdUntilAuthorized(cluster, primaryPostgresqlStatus.Pod, podRollout) {
 		return false, nil
@@ -324,14 +324,14 @@ func (r *ClusterReconciler) updatePrimaryPod(
 // after a decrease of the hot standby sensitive parameters.
 //
 // The instance manager restarts it by itself, unless the restart policy is
-// controlled: in that case it is up to us, once the user authorizes it.
+// supervised: in that case it is up to us, once the user authorizes it.
 func (r *ClusterReconciler) handlePrimaryRestartForDecrease(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
 	primaryPod corev1.Pod,
 	pending *pendingRestarts,
 ) (bool, error) {
-	if !cluster.IsRestartControlled() {
+	if !cluster.IsRestartSupervised() {
 		return false, nil
 	}
 

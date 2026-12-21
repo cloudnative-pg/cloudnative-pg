@@ -512,8 +512,8 @@ ResourcesUpdateStrategy
 ResourcesUpdateStrategyInPlace
 ResourcesUpdateStrategyRecreate
 RestartPolicy
-RestartPolicyAuto
-RestartPolicyControlled
+RestartPolicySupervised
+RestartPolicyUnsupervised
 RestoreJobHook
 RestoreJobHookCapabilities
 RetentionPolicy

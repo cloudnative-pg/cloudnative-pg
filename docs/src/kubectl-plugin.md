@@ -465,8 +465,8 @@ kubectl cnpg restart CLUSTER
 kubectl cnpg restart CLUSTER INSTANCE
 ```
 
-If the [restart policy](rolling_update.md#controlled-restarts) of the cluster is
-`controlled` and a restart is pending, `kubectl cnpg restart CLUSTER` authorizes
+If the [restart policy](rolling_update.md#supervised-restarts) of the cluster is
+`supervised` and a restart is pending, `kubectl cnpg restart CLUSTER` authorizes
 the pending restart instead of restarting the cluster. Add `--force` to restart
 the whole cluster anyway.
 

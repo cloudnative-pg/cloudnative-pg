@@ -135,20 +135,20 @@ var _ = Describe("Restart policy", func() {
 	}
 
 	It("is automatic by default", func() {
-		Expect((&Cluster{}).IsRestartControlled()).To(BeFalse())
+		Expect((&Cluster{}).IsRestartSupervised()).To(BeFalse())
 		Expect((&Cluster{}).IsRestartAuthorized()).To(BeTrue())
 	})
 
-	It("authorizes every restart when the policy is auto", func() {
-		cluster := newCluster(RestartPolicyAuto, metav1.ConditionTrue, nil)
-		Expect(cluster.IsRestartControlled()).To(BeFalse())
+	It("authorizes every restart when the policy is unsupervised", func() {
+		cluster := newCluster(RestartPolicyUnsupervised, metav1.ConditionTrue, nil)
+		Expect(cluster.IsRestartSupervised()).To(BeFalse())
 		Expect(cluster.IsRestartAuthorized()).To(BeTrue())
 	})
 
-	DescribeTable("when the policy is controlled",
+	DescribeTable("when the policy is supervised",
 		func(conditionStatus metav1.ConditionStatus, annotations map[string]string, expected bool) {
-			cluster := newCluster(RestartPolicyControlled, conditionStatus, annotations)
-			Expect(cluster.IsRestartControlled()).To(BeTrue())
+			cluster := newCluster(RestartPolicySupervised, conditionStatus, annotations)
+			Expect(cluster.IsRestartSupervised()).To(BeTrue())
 			Expect(cluster.IsRestartAuthorized()).To(Equal(expected))
 		},
 		Entry("is not authorized without the condition",

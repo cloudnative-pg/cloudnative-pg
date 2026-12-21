@@ -35,7 +35,7 @@ import (
 )
 
 // pendingRestarts collects the restarts that are waiting for the user
-// authorization, which is required when the restart policy is `controlled`
+// authorization, which is required when the restart policy is `supervised`
 type pendingRestarts struct {
 	// reasons are the distinct reasons why a restart is pending
 	reasons *stringset.Data
@@ -66,7 +66,7 @@ func (p *pendingRestarts) holdUntilAuthorized(
 	pod *corev1.Pod,
 	podRollout rollout,
 ) bool {
-	if !cluster.IsRestartControlled() ||
+	if !cluster.IsRestartSupervised() ||
 		podRollout.needsToChangeOperatorImage ||
 		isRestartRequestedByUser(pod, cluster) {
 		return false
@@ -80,7 +80,7 @@ func (p *pendingRestarts) holdUntilAuthorized(
 
 // addDecreaseOfSensitiveParameters records the restart of the primary that the
 // instance manager would perform by itself after a decrease of the hot standby
-// sensitive parameters, if the restart was not controlled
+// sensitive parameters, if the restart was not supervised
 func (p *pendingRestarts) addDecreaseOfSensitiveParameters() {
 	p.add("PostgreSQL needs a restart to apply a decrease of the hot standby sensitive parameters", false)
 }
@@ -112,7 +112,7 @@ func (p *pendingRestarts) condition() metav1.Condition {
 // reconcilePendingRestartCondition updates the PendingRestart condition
 // after a pass of the rollout loop that did not start any rollout.
 //
-// The condition is removed when the restart policy is not `controlled`.
+// The condition is removed when the restart policy is not `supervised`.
 // Otherwise it is True when a restart is waiting to be authorized, and False
 // when nothing is pending.
 //
@@ -129,7 +129,7 @@ func (r *ClusterReconciler) reconcilePendingRestartCondition(
 ) error {
 	existing := cluster.GetPendingRestartCondition()
 
-	if !cluster.IsRestartControlled() {
+	if !cluster.IsRestartSupervised() {
 		if existing == nil {
 			return nil
 		}

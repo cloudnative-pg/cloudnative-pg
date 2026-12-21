@@ -217,7 +217,7 @@ type ImageCatalogRef struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="!(has(self.imageCatalogRef) && has(self.imageName))",message="imageName and imageCatalogRef are mutually exclusive"
-// +kubebuilder:validation:XValidation:rule="!(self.restartPolicy == 'controlled' && self.primaryUpdateStrategy == 'supervised')",message="restartPolicy 'controlled' cannot be combined with primaryUpdateStrategy 'supervised'"
+// +kubebuilder:validation:XValidation:rule="!(self.restartPolicy == 'supervised' && self.primaryUpdateStrategy == 'supervised')",message="restartPolicy 'supervised' cannot be combined with primaryUpdateStrategy 'supervised'"
 
 // ClusterSpec defines the desired state of a PostgreSQL cluster managed by
 // CloudNativePG.
@@ -478,15 +478,15 @@ type ClusterSpec struct {
 	PrimaryUpdateMethod PrimaryUpdateMethod `json:"primaryUpdateMethod,omitempty"`
 
 	// RestartPolicy controls when the operator is allowed to restart PostgreSQL
-	// or to roll out the instance Pods: automatically (`auto` - default) or only
-	// after the user authorizes it (`controlled`). When `controlled`, a pending
+	// or to roll out the instance Pods: automatically (`unsupervised` - default) or only
+	// after the user authorizes it (`supervised`). When `supervised`, a pending
 	// restart is reported by the `PendingRestart` condition and is performed
 	// once the `cnpg.io/restartAuthorizedAt` annotation is set to a timestamp
 	// not older than the transition time of that condition. Rollouts caused by
 	// an operator upgrade replacing the instance manager are not subject to
 	// this policy. It cannot be combined with the `supervised` primary
 	// update strategy.
-	// +kubebuilder:default:=auto
+	// +kubebuilder:default:=unsupervised
 	// +optional
 	RestartPolicy RestartPolicy `json:"restartPolicy,omitempty"`
 
@@ -1592,18 +1592,18 @@ type PrimaryUpdateMethod string
 
 // RestartPolicy defines when the operator is allowed to restart PostgreSQL
 // or to roll out the instance Pods
-// +kubebuilder:validation:Enum:=auto;controlled
+// +kubebuilder:validation:Enum:=unsupervised;supervised
 type RestartPolicy string
 
 const (
-	// RestartPolicyAuto means that the operator restarts PostgreSQL and
-	// rolls out the instance Pods as soon as needed (`auto`, default)
-	RestartPolicyAuto RestartPolicy = "auto"
+	// RestartPolicyUnsupervised means that the operator restarts PostgreSQL and
+	// rolls out the instance Pods as soon as needed (`unsupervised`, default)
+	RestartPolicyUnsupervised RestartPolicy = "unsupervised"
 
-	// RestartPolicyControlled means that the operator waits for the user
+	// RestartPolicySupervised means that the operator waits for the user
 	// to authorize any restart of PostgreSQL or rollout of the instance
-	// Pods (`controlled`)
-	RestartPolicyControlled RestartPolicy = "controlled"
+	// Pods (`supervised`)
+	RestartPolicySupervised RestartPolicy = "supervised"
 )
 
 // ResourcesUpdateStrategy defines how changes to `resources` reach running instances

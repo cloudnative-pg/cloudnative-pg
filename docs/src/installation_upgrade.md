@@ -239,7 +239,7 @@ Pods. Therefore, the Pod definition will not reflect the current version of the
 operator.
 
 :::warning
-    Clusters with the [`controlled` restart policy](rolling_update.md#controlled-restarts)
+    Clusters with the [`supervised` restart policy](rolling_update.md#supervised-restarts)
     should be used with in-place updates enabled. When they are disabled, an
     operator upgrade rolls out the Pods to replace the instance manager, and
     this is not subject to the restart policy.

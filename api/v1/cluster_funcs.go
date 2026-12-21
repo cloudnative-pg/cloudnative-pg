@@ -1618,10 +1618,10 @@ func (cluster *Cluster) GetServiceAccountName() string {
 	return cluster.Name
 }
 
-// IsRestartControlled returns true when the user has to authorize
+// IsRestartSupervised returns true when the user has to authorize
 // the restarts of PostgreSQL and the rollouts of the instance Pods
-func (cluster *Cluster) IsRestartControlled() bool {
-	return cluster.Spec.RestartPolicy == RestartPolicyControlled
+func (cluster *Cluster) IsRestartSupervised() bool {
+	return cluster.Spec.RestartPolicy == RestartPolicySupervised
 }
 
 // GetPendingRestartCondition returns the PendingRestart condition of the
@@ -1633,13 +1633,13 @@ func (cluster *Cluster) GetPendingRestartCondition() *metav1.Condition {
 // IsRestartAuthorized returns true when a restart of PostgreSQL or a rollout
 // of an instance Pod can be performed.
 //
-// This is always the case when the restart policy is `auto`. When it is
-// `controlled`, the PendingRestart condition has to be True and the
+// This is always the case when the restart policy is `unsupervised`. When it is
+// `supervised`, the PendingRestart condition has to be True and the
 // authorization annotation has to hold a time which is not before the moment
 // the restart became pending. A missing condition or an annotation that
 // cannot be parsed means that the restart is not authorized.
 func (cluster *Cluster) IsRestartAuthorized() bool {
-	if !cluster.IsRestartControlled() {
+	if !cluster.IsRestartSupervised() {
 		return true
 	}
 

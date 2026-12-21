@@ -112,12 +112,12 @@ kubectl cnpg restart [cluster] [current_primary]
 
 You can find more information in the [`cnpg` plugin page](kubectl-plugin.md).
 
-## Controlled restarts
+## Supervised restarts
 
-By default (`.spec.restartPolicy: auto`), the operator restarts PostgreSQL
+By default (`.spec.restartPolicy: unsupervised`), the operator restarts PostgreSQL
 and rolls out the instance Pods as soon as it is needed. Restarting PostgreSQL
 causes a short downtime: if you want to decide when it happens, set the
-restart policy to `controlled`:
+restart policy to `supervised`:
 
 ```yaml
 apiVersion: postgresql.cnpg.io/v1
@@ -126,12 +126,12 @@ metadata:
   name: cluster-example
 spec:
   instances: 3
-  restartPolicy: controlled
+  restartPolicy: supervised
   storage:
     size: 1Gi
 ```
 
-With the `controlled` policy, the operator applies everything that does not
+With the `supervised` policy, the operator applies everything that does not
 need a restart, such as the configuration parameters that PostgreSQL can
 reload, but it does not restart PostgreSQL and does not roll out the Pods by
 itself. This includes the restarts needed to apply a change of the PostgreSQL
@@ -140,7 +140,7 @@ the instance manager, which does not restart PostgreSQL by itself either.
 The restart waits for you to authorize it.
 
 :::note
-    The `controlled` policy cannot be used together with the `supervised`
+    The `supervised` policy cannot be used together with the `supervised`
     `primaryUpdateStrategy`.
 :::
 
@@ -163,7 +163,7 @@ NAME              AGE   INSTANCES   READY   STATUS                     PRIMARY  
 cluster-example   12m   3           3       Cluster in healthy state   cluster-example-1   True
 ```
 
-The column is empty for the clusters using the `auto` policy. The `reason` and
+The column is empty for the clusters using the `unsupervised` policy. The `reason` and
 the `message` of the condition tell what is pending, while
 its `lastTransitionTime` is the moment the restart became needed:
 
@@ -184,7 +184,7 @@ kubectl cnpg restart cluster-example
 When the cluster has a pending restart, the command authorizes it: the operator
 then performs all the restarts that are pending, as in a regular rolling update,
 replicas first and the primary last. When nothing is pending, the command
-restarts the cluster as it does with the `auto` policy.
+restarts the cluster as it does with the `unsupervised` policy.
 
 Use `kubectl cnpg restart --force cluster-example` to restart the whole cluster
 even when a restart is pending, instead of authorizing it. In this case all the
@@ -215,7 +215,7 @@ new authorization.
 :::
 
 A restart of the cluster or of a single instance that you explicitly request is
-never held back by the `controlled` policy. Restarting an instance applies all
+never held back by the `supervised` policy. Restarting an instance applies all
 the changes that are pending on it: the `PendingRestart` condition goes back to
 `False` once no instance has a pending change left.
 
@@ -226,10 +226,10 @@ not subject to the restart policy. When
 [in-place updates of the instance manager are enabled](installation_upgrade.md#in-place-updates-of-the-instance-manager),
 they do not restart PostgreSQL, so they cause no downtime. When they are not,
 the operator rolls out the Pods to replace the instance manager even if the
-restart policy is `controlled`. For this reason, we recommend enabling in-place
-updates for the clusters using the `controlled` policy.
+restart policy is `supervised`. For this reason, we recommend enabling in-place
+updates for the clusters using the `supervised` policy.
 
-### Switching back to `auto`
+### Switching back to `unsupervised`
 
-When you change the restart policy from `controlled` to `auto`, the operator
+When you change the restart policy from `supervised` to `unsupervised`, the operator
 immediately performs the restarts that are pending.

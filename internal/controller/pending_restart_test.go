@@ -42,9 +42,9 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("Controlled restart policy", func() {
+var _ = Describe("Supervised restart policy", func() {
 	const (
-		namespace   = "controlled-restart-test"
+		namespace   = "supervised-restart-test"
 		clusterName = "test-cluster"
 		primaryName = "test-cluster-1"
 	)
@@ -187,8 +187,8 @@ var _ = Describe("Controlled restart policy", func() {
 		return rm.CoordinateRollout(k8client.ObjectKey{Namespace: namespace, Name: "other"}, "other-1").RolloutAllowed
 	}
 
-	It("rolls out as usual and reports nothing with the auto policy", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyAuto)
+	It("rolls out as usual and reports nothing with the unsupervised policy", func(ctx SpecContext) {
+		cluster := createCluster(ctx, apiv1.RestartPolicyUnsupervised)
 		status := primaryStatus(cluster, false)
 		Expect(k8sClient.Create(ctx, status.Pod.DeepCopy())).To(Succeed())
 
@@ -201,8 +201,8 @@ var _ = Describe("Controlled restart policy", func() {
 			string(apiv1.ConditionPendingRestart))).To(BeNil())
 	})
 
-	It("removes a stale condition when the policy is auto", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyAuto, pendingCondition())
+	It("removes a stale condition when the policy is unsupervised", func(ctx SpecContext) {
+		cluster := createCluster(ctx, apiv1.RestartPolicyUnsupervised, pendingCondition())
 
 		done, err := reconciler.rolloutRequiredInstances(ctx, cluster,
 			podList(primaryStatus(cluster, true)))
@@ -213,7 +213,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("waits for the authorization and reports what is pending", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled)
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised)
 		status := primaryStatus(cluster, false)
 		Expect(k8sClient.Create(ctx, status.Pod.DeepCopy())).To(Succeed())
 
@@ -233,7 +233,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("reports a restart of PostgreSQL apart from a rollout", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled)
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised)
 		status := primaryStatus(cluster, true)
 		status.PendingRestart = true
 
@@ -248,7 +248,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("reports the restart of the primary done by the instance manager", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled)
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised)
 		status := primaryStatus(cluster, true)
 		status.PendingRestart = true
 		status.PendingRestartForDecrease = true
@@ -265,7 +265,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("restarts the primary in-place for a decrease of parameters once authorized", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled, pendingCondition())
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised, pendingCondition())
 		authorize(ctx, cluster, pendingAt)
 		status := primaryStatus(cluster, true)
 		status.PendingRestart = true
@@ -279,7 +279,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("does not restart the primary for a decrease of parameters until authorized", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled, pendingCondition())
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised, pendingCondition())
 		status := primaryStatus(cluster, true)
 		status.PendingRestart = true
 		status.PendingRestartForDecrease = true
@@ -290,8 +290,8 @@ var _ = Describe("Controlled restart policy", func() {
 		Expect(getCluster(ctx).Status.Phase).ToNot(Equal(apiv1.PhaseInplacePrimaryRestart))
 	})
 
-	It("leaves the decrease of parameters to the instance manager with the auto policy", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyAuto)
+	It("leaves the decrease of parameters to the instance manager with the unsupervised policy", func(ctx SpecContext) {
+		cluster := createCluster(ctx, apiv1.RestartPolicyUnsupervised)
 		status := primaryStatus(cluster, true)
 		status.PendingRestart = true
 		status.PendingRestartForDecrease = true
@@ -303,7 +303,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("rolls out once authorized", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled, pendingCondition())
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised, pendingCondition())
 		authorize(ctx, cluster, pendingAt)
 		status := primaryStatus(cluster, false)
 		Expect(k8sClient.Create(ctx, status.Pod.DeepCopy())).To(Succeed())
@@ -316,7 +316,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("keeps waiting when the authorization is older than the pending restart", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled, pendingCondition())
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised, pendingCondition())
 		authorize(ctx, cluster, pendingAt.Add(-time.Minute))
 		status := primaryStatus(cluster, false)
 		Expect(k8sClient.Create(ctx, status.Pod.DeepCopy())).To(Succeed())
@@ -328,7 +328,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("never gates the rollout replacing the instance manager", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled)
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised)
 		status := primaryStatus(cluster, true)
 		// An instance manager too old to report its executable hash
 		status.ExecutableHash = ""
@@ -341,7 +341,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("never gates a restart explicitly requested by the user", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled)
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised)
 		cluster.Annotations[utils.ClusterRestartAnnotationName] = "2026-12-16T10:00:00Z"
 		Expect(k8sClient.Update(ctx, cluster)).To(Succeed())
 
@@ -360,7 +360,7 @@ var _ = Describe("Controlled restart policy", func() {
 		func(ctx SpecContext) {
 			const replicaName = "test-cluster-2"
 
-			cluster := createCluster(ctx, apiv1.RestartPolicyControlled, pendingCondition())
+			cluster := createCluster(ctx, apiv1.RestartPolicySupervised, pendingCondition())
 			authorize(ctx, cluster, pendingAt)
 
 			// The primary has been restarted, and the replica has not yet
@@ -394,7 +394,7 @@ var _ = Describe("Controlled restart policy", func() {
 		})
 
 	It("clears the condition when nothing is pending", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled, pendingCondition())
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised, pendingCondition())
 
 		done, err := reconciler.rolloutRequiredInstances(ctx, cluster,
 			podList(primaryStatus(cluster, true)))
@@ -408,8 +408,8 @@ var _ = Describe("Controlled restart policy", func() {
 		Expect(condition.Reason).To(Equal(string(apiv1.ConditionReasonNoRestartPending)))
 	})
 
-	It("always reports the condition with the controlled policy", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled)
+	It("always reports the condition with the supervised policy", func(ctx SpecContext) {
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised)
 
 		_, err := reconciler.rolloutRequiredInstances(ctx, cluster,
 			podList(primaryStatus(cluster, true)))
@@ -422,7 +422,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("keeps the condition, and its time, while an instance is not ready", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled, pendingCondition())
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised, pendingCondition())
 		status := primaryStatus(cluster, true)
 		status.IsPodReady = false
 
@@ -438,7 +438,7 @@ var _ = Describe("Controlled restart policy", func() {
 	})
 
 	It("does not move the transition time while the restart stays pending", func(ctx SpecContext) {
-		cluster := createCluster(ctx, apiv1.RestartPolicyControlled, pendingCondition())
+		cluster := createCluster(ctx, apiv1.RestartPolicySupervised, pendingCondition())
 		status := primaryStatus(cluster, false)
 
 		for range 2 {

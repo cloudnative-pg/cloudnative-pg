@@ -5983,11 +5983,11 @@ spec:
                 - inPlace
                 type: string
               restartPolicy:
-                default: auto
+                default: unsupervised
                 description: |-
                   RestartPolicy controls when the operator is allowed to restart PostgreSQL
-                  or to roll out the instance Pods: automatically (`auto` - default) or only
-                  after the user authorizes it (`controlled`). When `controlled`, a pending
+                  or to roll out the instance Pods: automatically (`unsupervised` - default) or only
+                  after the user authorizes it (`supervised`). When `supervised`, a pending
                   restart is reported by the `PendingRestart` condition and is performed
                   once the `cnpg.io/restartAuthorizedAt` annotation is set to a timestamp
                   not older than the transition time of that condition. Rollouts caused by
@@ -5995,8 +5995,8 @@ spec:
                   this policy. It cannot be combined with the `supervised` primary
                   update strategy.
                 enum:
-                - auto
-                - controlled
+                - unsupervised
+                - supervised
                 type: string
               schedulerName:
                 description: |-
@@ -7178,9 +7178,9 @@ spec:
             x-kubernetes-validations:
             - message: imageName and imageCatalogRef are mutually exclusive
               rule: '!(has(self.imageCatalogRef) && has(self.imageName))'
-            - message: restartPolicy 'controlled' cannot be combined with primaryUpdateStrategy
+            - message: restartPolicy 'supervised' cannot be combined with primaryUpdateStrategy
                 'supervised'
-              rule: '!(self.restartPolicy == ''controlled'' && self.primaryUpdateStrategy
+              rule: '!(self.restartPolicy == ''supervised'' && self.primaryUpdateStrategy
                 == ''supervised'')'
           status:
             description: |-

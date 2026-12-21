@@ -667,7 +667,7 @@ _Appears in:_
 | `priorityClassName` _string_ | Name of the priority class which will be used in every generated Pod, if the PriorityClass<br />specified does not exist, the pod will not be able to schedule.  Please refer to<br />https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#priorityclass<br />for more information |  |  |  |
 | `primaryUpdateStrategy` _[PrimaryUpdateStrategy](#primaryupdatestrategy)_ | Deployment strategy to follow to upgrade the primary server during a rolling<br />update procedure, after all replicas have been successfully updated:<br />it can be automated (`unsupervised` - default) or manual (`supervised`) |  | unsupervised | Enum: [unsupervised supervised] <br /> |
 | `primaryUpdateMethod` _[PrimaryUpdateMethod](#primaryupdatemethod)_ | Method to follow to upgrade the primary server during a rolling<br />update procedure, after all replicas have been successfully updated:<br />it can be with a switchover (`switchover`) or in-place (`restart` - default).<br />Note: when using `switchover`, the operator will reject updates that change both<br />the image name and PostgreSQL configuration parameters simultaneously to avoid<br />configuration mismatches during the switchover process. |  | restart | Enum: [switchover restart] <br /> |
-| `restartPolicy` _[RestartPolicy](#restartpolicy)_ | RestartPolicy controls when the operator is allowed to restart PostgreSQL<br />or to roll out the instance Pods: automatically (`auto` - default) or only<br />after the user authorizes it (`controlled`). When `controlled`, a pending<br />restart is reported by the `PendingRestart` condition and is performed<br />once the `cnpg.io/restartAuthorizedAt` annotation is set to a timestamp<br />not older than the transition time of that condition. Rollouts caused by<br />an operator upgrade replacing the instance manager are not subject to<br />this policy. It cannot be combined with the `supervised` primary<br />update strategy. |  | auto | Enum: [auto controlled] <br /> |
+| `restartPolicy` _[RestartPolicy](#restartpolicy)_ | RestartPolicy controls when the operator is allowed to restart PostgreSQL<br />or to roll out the instance Pods: automatically (`unsupervised` - default) or only<br />after the user authorizes it (`supervised`). When `supervised`, a pending<br />restart is reported by the `PendingRestart` condition and is performed<br />once the `cnpg.io/restartAuthorizedAt` annotation is set to a timestamp<br />not older than the transition time of that condition. Rollouts caused by<br />an operator upgrade replacing the instance manager are not subject to<br />this policy. It cannot be combined with the `supervised` primary<br />update strategy. |  | unsupervised | Enum: [unsupervised supervised] <br /> |
 | `backup` _[BackupConfiguration](#backupconfiguration)_ | The configuration to be used for backups |  |  |  |
 | `nodeMaintenanceWindow` _[NodeMaintenanceWindow](#nodemaintenancewindow)_ | Define a maintenance window for the Kubernetes nodes |  |  |  |
 | `monitoring` _[MonitoringConfiguration](#monitoringconfiguration)_ | The configuration of the monitoring infrastructure of this cluster |  |  |  |
@@ -2855,7 +2855,7 @@ or to roll out the instance Pods
 
 _Validation:_
 
-- Enum: [auto controlled]
+- Enum: [unsupervised supervised]
 
 _Appears in:_
 
@@ -2863,8 +2863,8 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `auto` | RestartPolicyAuto means that the operator restarts PostgreSQL and<br />rolls out the instance Pods as soon as needed (`auto`, default)<br /> |
-| `controlled` | RestartPolicyControlled means that the operator waits for the user<br />to authorize any restart of PostgreSQL or rollout of the instance<br />Pods (`controlled`)<br /> |
+| `unsupervised` | RestartPolicyUnsupervised means that the operator restarts PostgreSQL and<br />rolls out the instance Pods as soon as needed (`unsupervised`, default)<br /> |
+| `supervised` | RestartPolicySupervised means that the operator waits for the user<br />to authorize any restart of PostgreSQL or rollout of the instance<br />Pods (`supervised`)<br /> |
 
 
 #### RoleConfiguration
