@@ -179,7 +179,7 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 		}
 		// address_standardizer and postgis_tiger_geocoder are left out until
 		// they ship as image volume extensions too: see
-		// cloudnative-pg/postgres-extensions-containers#468 and #469
+		// github.com/cloudnative-pg/postgres-extensions-containers/issues/468 and 469
 		cluster.Spec.Bootstrap.InitDB.PostInitApplicationSQL = []string{
 			"CREATE EXTENSION postgis",
 			"CREATE EXTENSION postgis_raster",

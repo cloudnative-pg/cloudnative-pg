@@ -151,8 +151,14 @@ func selectOfficialCatalog(
 }
 
 // requireOfficialCatalog is selectOfficialCatalog for a spec testing the
-// official catalogs on the PostgreSQL major under test: the catalogs must be
-// installed, and the spec is skipped when none of them has the major.
+// official catalogs on the PostgreSQL major under test:
+//   - the spec fails when the minimal or the standard catalog isn't installed;
+//   - the spec is skipped when both are installed but neither can provide
+//     the extension for the major.
+//
+// It returns the catalog reference for the cluster and the extensions to list
+// in its spec: the extension itself for the minimal catalog, none for the
+// standard one, whose images already include it.
 func requireOfficialCatalog(
 	extension, standardFamily string,
 ) (*apiv1.ImageCatalogRef, []apiv1.ExtensionConfiguration) {
