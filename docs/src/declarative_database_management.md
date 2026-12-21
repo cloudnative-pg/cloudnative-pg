@@ -380,17 +380,21 @@ Each setting entry supports the following properties:
 
 - `name` *(mandatory)*: The name of the configuration parameter. PostgreSQL
   ignores the letter case of parameter names, and so does CloudNativePG.
-- `value`: The value of the parameter, written as in `postgresql.conf` without
-  the enclosing quotes. It is ignored when `ensure` is `absent`.
-- `ensure`: Specifies whether the default value should be present or absent in
-  the database (default: `present`). With `absent`, the setting of the
-  database is removed, as the `RESET` form of `ALTER DATABASE` does.
+- `value`: The value of the parameter, written as in `postgresql.conf` but
+  without enclosing it in quotes. It is ignored when `ensure` is `absent`. When
+  `ensure` is `present`, leaving it out is the same as an empty value.
+- `ensure`: Specifies whether the default value of the parameter should be
+  present or absent in the database (default: `present`). With `absent`, the
+  default value is removed from the database, as the `RESET` form of
+  `ALTER DATABASE` does.
 
 The value of `search_path`, `session_preload_libraries`,
 `local_preload_libraries` and `output_plugin_libraries` is a list of elements
 separated by commas, such as `app, public`. Enclose in double quotes an element
 that contains a comma or, for `search_path`, upper case letters to preserve, as
-in `"MySchema", public`. An empty value sets the empty list.
+in `"MySchema", public`. For these parameters an empty value sets the empty
+list, while for any other parameter it is passed to PostgreSQL as an empty
+string.
 
 CloudNativePG reads the settings currently stored for the database in the
 `pg_db_role_setting` catalog and runs `ALTER DATABASE` only when it is needed.
@@ -420,9 +424,9 @@ setting is applied: a parameter that requires a restart or a reload of the
 configuration, or an invalid value, is reported in the status of its entry.
 
 :::info
-    The settings are applied by the instance manager, which connects as the
-    superuser, so parameters that PostgreSQL reserves to superusers can be set
-    too.
+    As everything on this page, the settings are applied as the `postgres`
+    superuser (see [Connection and Privileges](#connection-and-privileges)), so
+    parameters that PostgreSQL reserves to superusers can be set too.
 
     PostgreSQL applies these defaults when a session starts, so the sessions
     that are already open keep their values. A value set for a role, with
@@ -446,8 +450,9 @@ configuration, or an invalid value, is reported in the status of its entry.
     `default_transaction_read_only` set to `on` these objects can no longer be
     reconciled, and a library listed in `session_preload_libraries` that
     PostgreSQL cannot load refuses every connection to the database. The
-    settings themselves are managed from another database, so they can still
-    be fixed or reset from the `Database` resource.
+    settings themselves are applied over the connection to the `postgres`
+    database, so they can still be fixed or reset from the `Database`
+    resource.
 :::
 
 ## Managing Extensions in a Database

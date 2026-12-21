@@ -727,7 +727,9 @@ Some PostgreSQL configuration parameters should be managed exclusively by the
 operator. The operator prevents the user from setting them using a webhook.
 
 Users are not allowed to set the following configuration parameters in the
-`postgresql` section:
+`postgresql` section. The same parameters cannot be set in the `settings` of a
+`Database` resource either: see
+[Managing Database Settings](declarative_database_management.md#managing-database-settings).
 
 - `allow_alter_system`
 - `allow_system_table_mods`
@@ -755,6 +757,8 @@ Users are not allowed to set the following configuration parameters in the
 - `log_rotation_size`
 - `log_truncate_on_rotation`
 - `logging_collector`
+- `pg_failover_slots.primary_dsn`
+- `pg_failover_slots.standby_slot_names`
 - `port`
 - `primary_conninfo`
 - `primary_slot_name`
@@ -782,11 +786,13 @@ Users are not allowed to set the following configuration parameters in the
 - `ssl_passphrase_command_supports_reload`
 - `ssl_prefer_server_ciphers`
 - `stats_temp_directory`
+- `synchronized_standby_slots`
 - `synchronous_standby_names`
 - `syslog_facility`
 - `syslog_ident`
 - `syslog_sequence_numbers`
 - `syslog_split_messages`
+- `temp_tablespaces`
 - `unix_socket_directories`
 - `unix_socket_group`
 - `unix_socket_permissions`
