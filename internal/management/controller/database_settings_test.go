@@ -149,10 +149,16 @@ var _ = Describe("Database settings", func() {
 		})
 
 		It("sets an empty list, and recognizes it once stored", func() {
-			Expect(planDatabaseSetting("my-db", present("search_path", ""), nil)).
-				To(Equal(`ALTER DATABASE "my-db" SET "search_path" TO ''`))
-			Expect(planDatabaseSetting("my-db", present("search_path", ""),
-				stored("search_path", `""`))).To(BeEmpty())
+			Expect(planDatabaseSetting("my-db", present("session_preload_libraries", ""), nil)).
+				To(Equal(`DO 'BEGIN PERFORM pg_catalog.set_config(''session_preload_libraries'', '''', true); ` +
+					`ALTER DATABASE "my-db" SET "session_preload_libraries" FROM CURRENT; END'`))
+			Expect(planDatabaseSetting("my-db", present("session_preload_libraries", ""),
+				stored("session_preload_libraries", ""))).To(BeEmpty())
+		})
+
+		It("fixes an empty list that was stored as a list of one empty element", func() {
+			Expect(planDatabaseSetting("my-db", present("session_preload_libraries", ""),
+				stored("session_preload_libraries", `""`))).To(HavePrefix("DO "))
 		})
 
 		It("sets an empty value, and recognizes it once stored", func() {

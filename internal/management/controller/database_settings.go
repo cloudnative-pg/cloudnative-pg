@@ -119,14 +119,18 @@ func sameSettingValue(name, requested, current string) bool {
 		return requested == current
 	}
 
-	return slices.Equal(
-		splitSettingList(requested, identifiers),
-		splitSettingList(current, identifiers),
-	)
+	elements := splitSettingList(requested, identifiers)
+	if len(elements) == 0 {
+		// A list of one empty element is not the empty list
+		return current == ""
+	}
+
+	return slices.Equal(elements, splitSettingList(current, identifiers))
 }
 
 // settingValueSQL returns the value of a setting as it has to be written in
-// an `ALTER DATABASE ... SET` statement
+// an `ALTER DATABASE ... SET` statement. It is empty for an empty list, which
+// can't be written as a value.
 func settingValueSQL(setting apiv1.SettingSpec) string {
 	identifiers, isList := listSettings[strings.ToLower(setting.Name)]
 	if !isList {
@@ -134,10 +138,6 @@ func settingValueSQL(setting apiv1.SettingSpec) string {
 	}
 
 	elements := splitSettingList(setting.Value, identifiers)
-	if len(elements) == 0 {
-		return "''"
-	}
-
 	for i := range elements {
 		elements[i] = pq.QuoteLiteral(elements[i])
 	}
@@ -176,7 +176,18 @@ func planDatabaseSetting(
 		return ""
 
 	default:
-		return fmt.Sprintf("ALTER DATABASE %s SET %s TO %s", database, parameter, settingValueSQL(setting))
+		value := settingValueSQL(setting)
+		if value == "" {
+			// PostgreSQL would store '' as a list of one empty element: for
+			// the preload libraries that is a file it can't load, and every
+			// connection to the database would be refused. Only PostgreSQL 19
+			// has a syntax for the empty list, so the empty value is set in
+			// the transaction and the database takes it from there.
+			return "DO " + pq.QuoteLiteral(fmt.Sprintf(
+				"BEGIN PERFORM pg_catalog.set_config(%s, '', true); ALTER DATABASE %s SET %s FROM CURRENT; END",
+				pq.QuoteLiteral(name), database, parameter))
+		}
+		return fmt.Sprintf("ALTER DATABASE %s SET %s TO %s", database, parameter, value)
 	}
 }
 
