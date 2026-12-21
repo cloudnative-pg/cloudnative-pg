@@ -137,6 +137,86 @@ func AssertScheduledBackupsImmediate(
 	})
 }
 
+// AssertSuspendScheduleBackups suspends and resumes a ScheduledBackup,
+// verifying no new backups land while suspended.
+func AssertSuspendScheduleBackups(env *environment.TestingEnvironment, namespace, scheduledBackupName string) {
+	GinkgoHelper()
+	var completedBackupsCount int
+	var err error
+	scheduledBackupNamespacedName := types.NamespacedName{
+		Namespace: namespace,
+		Name:      scheduledBackupName,
+	}
+	By("suspending the scheduled backup", func() {
+		setScheduledBackupSuspend(env, scheduledBackupNamespacedName, true)
+		Eventually(func() bool {
+			scheduledBackup := &apiv1.ScheduledBackup{}
+			err = env.Client.Get(env.Ctx, scheduledBackupNamespacedName, scheduledBackup)
+			return *scheduledBackup.Spec.Suspend
+		}, 30).Should(BeTrue())
+	})
+	By("waiting for ongoing backups to complete", func() {
+		Eventually(func() (bool, error) {
+			completedBackupsCount, err = getScheduledBackupCompleteBackupsCount(env, namespace, scheduledBackupName)
+			if err != nil {
+				return false, err
+			}
+			scheduledBackupRuns, err := getScheduledBackupBackups(env, namespace, scheduledBackupName)
+			if err != nil {
+				return false, err
+			}
+			return len(scheduledBackupRuns) == completedBackupsCount, nil
+		}, 80).Should(BeTrue())
+	})
+	By("verifying backup has suspended", func() {
+		Consistently(func() (int, error) {
+			scheduledBackupRuns, err := getScheduledBackupBackups(env, namespace, scheduledBackupName)
+			if err != nil {
+				return 0, err
+			}
+			return len(scheduledBackupRuns), err
+		}, 80).Should(BeEquivalentTo(completedBackupsCount))
+	})
+	By("resuming suspended backup", func() {
+		completedBackupsCount, err = getScheduledBackupCompleteBackupsCount(env, namespace, scheduledBackupName)
+		Expect(err).ToNot(HaveOccurred())
+		setScheduledBackupSuspend(env, scheduledBackupNamespacedName, false)
+		Eventually(func() bool {
+			scheduledBackup := &apiv1.ScheduledBackup{}
+			err = env.Client.Get(env.Ctx, scheduledBackupNamespacedName, scheduledBackup)
+			return *scheduledBackup.Spec.Suspend
+		}, 30).Should(BeFalse())
+	})
+	By("verifying backup has resumed", func() {
+		Eventually(func() (int, error) {
+			currentBackupCount, err := getScheduledBackupCompleteBackupsCount(env, namespace, scheduledBackupName)
+			if err != nil {
+				return 0, err
+			}
+			return currentBackupCount, err
+		}, 180).Should(BeNumerically(">", completedBackupsCount))
+	})
+}
+
+// setScheduledBackupSuspend patches the named ScheduledBackup's
+// spec.suspend, retrying on conflict.
+func setScheduledBackupSuspend(
+	env *environment.TestingEnvironment,
+	key types.NamespacedName,
+	suspend bool,
+) {
+	GinkgoHelper()
+	Eventually(func() error {
+		sb := &apiv1.ScheduledBackup{}
+		if err := env.Client.Get(env.Ctx, key, sb); err != nil {
+			return err
+		}
+		original := sb.DeepCopy()
+		sb.Spec.Suspend = &suspend
+		return env.Client.Patch(env.Ctx, sb, ctrlclient.MergeFrom(original))
+	}, 60, 5).Should(Succeed())
+}
+
 // AssertArchiveConditionMet waits for the Cluster's ContinuousArchiving
 // condition to become True within timeout seconds.
 func AssertArchiveConditionMet(

@@ -36,8 +36,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Plugin port of the in-core "timeline divergence protection" test:
-// verifies a replica refuses to adopt a timeline-history file for a
+// Timeline divergence protection: verifies a replica refuses to adopt a timeline-history file for a
 // timeline ahead of its own cluster's, from an object store shared
 // with a second, already-diverged cluster.
 var _ = Describe("plugin-barman-cloud timeline divergence protection",

@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -34,6 +35,7 @@ import (
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/config"
 	clusterasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/cluster"
 	objectstoreasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/objectstore"
 	pgasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/postgres"
@@ -45,6 +47,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objects"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objectstore"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/storage"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/timeouts"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/yaml"
 
@@ -52,22 +55,140 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Plugin port of the "bootstrap a replica cluster from a backup" scenario: a
-// source cluster archives through plugin-barman-cloud, then a replica cluster
-// is bootstrapped from that backup via externalClusters[].plugin and streams
-// from the source. It is added alongside the in-core variant (which shares its
-// source cluster with a volume-snapshot test), and stays until the in-core
-// Barman Cloud support is removed.
+// Bootstrapping a replica cluster from a backup and from a volume snapshot: a
+// source cluster archives through plugin-barman-cloud, then a replica cluster is
+// bootstrapped from either a plugin backup (via externalClusters[].plugin) or a
+// volume snapshot (fetching the WAL files through the plugin), and streams from
+// the source.
 var _ = Describe("plugin-barman-cloud replica cluster from backup",
+	Label(tests.LabelPluginBarmanCloud, tests.LabelReplication, tests.LabelBackupRestore), Ordered, func() {
+		const (
+			srcManifest             = fixturesDir + "/replica_mode_cluster/cluster-replica-src-with-plugin.yaml.template"
+			replicaManifest         = fixturesDir + "/replica_mode_cluster/cluster-replica-from-plugin-backup.yaml.template"
+			replicaSnapshotManifest = fixturesDir +
+				"/replica_mode_cluster/cluster-replica-from-plugin-snapshot.yaml.template"
+			backupManifest = fixturesDir + "/replica_mode_cluster/backup-cluster-replica-src-plugin.yaml"
+			srcClusterName = "cluster-replica-src-plugin"
+			srcDBName      = "appSrc"
+			level          = tests.High
+		)
+
+		var namespace string
+
+		BeforeAll(func() {
+			if testLevelEnv.Depth < int(level) {
+				Skip("Test depth is lower than the amount requested for this test")
+			}
+
+			var err error
+			namespace, err = env.CreateUniqueTestNamespace(env.Ctx, env.Client, "replica-cluster-from-plugin-backup")
+			Expect(err).ToNot(HaveOccurred())
+
+			setupPluginObjectStore(namespace, srcClusterName)
+
+			By("creating the source cluster that archives through the plugin", func() {
+				clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, srcClusterName, srcManifest)
+			})
+		})
+
+		It("bootstraps a replica cluster from a plugin backup", func() {
+			By("taking a backup of the source through the plugin", func() {
+				backups.Execute(env.Ctx, env.Client, env.Scheme, namespace, backupManifest, false,
+					testTimeouts[timeouts.BackupIsReady])
+			})
+
+			By("bootstrapping a replica cluster from the plugin backup", func() {
+				replicationasserts.AssertReplicaModeCluster(env, testTimeouts, namespace,
+					srcClusterName, srcDBName, replicaManifest, "replica_mode_backup")
+			})
+		})
+
+		It("bootstraps a replica cluster from a volume snapshot", func() {
+			const (
+				snapshotDataEnv = "REPLICA_CLUSTER_PLUGIN_SNAPSHOT_NAME_PGDATA"
+				testTableName   = "replica_mode_snapshot"
+			)
+
+			DeferCleanup(func() {
+				config.UnsetTemplateVariable(snapshotDataEnv)
+			})
+
+			var backup *apiv1.Backup
+			By("creating a snapshot and waiting until it's completed", func() {
+				snapshotName := fmt.Sprintf("%v-snapshot", srcClusterName)
+				var err error
+				backup, err = backups.Create(
+					env.Ctx,
+					env.Client,
+					apiv1.Backup{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: namespace,
+							Name:      snapshotName,
+						},
+						Spec: apiv1.BackupSpec{
+							Target:  apiv1.BackupTargetStandby,
+							Method:  apiv1.BackupMethodVolumeSnapshot,
+							Cluster: apiv1.LocalObjectReference{Name: srcClusterName},
+						},
+					},
+				)
+				Expect(err).ToNot(HaveOccurred())
+
+				// A backup from a standby waits for the WAL that closes it to be
+				// archived: force it before waiting for the backup to complete.
+				assertArchiveWalClosingPluginBackup(namespace, srcClusterName)
+
+				Eventually(func(g Gomega) {
+					err = env.Client.Get(env.Ctx, types.NamespacedName{
+						Namespace: namespace,
+						Name:      snapshotName,
+					}, backup)
+					g.Expect(err).ToNot(HaveOccurred())
+					// An online backup doesn't snapshot the WAL volume
+					g.Expect(backup.Status.BackupSnapshotStatus.Elements).To(HaveLen(1))
+					g.Expect(backup.Status.Phase).To(BeEquivalentTo(apiv1.BackupPhaseCompleted))
+				}, testTimeouts[timeouts.VolumeSnapshotIsReady]).Should(Succeed())
+			})
+
+			By("fetching the volume snapshots", func() {
+				snapshotList := volumesnapshotv1.VolumeSnapshotList{}
+				err := env.Client.List(env.Ctx, &snapshotList, k8client.InNamespace(namespace),
+					k8client.MatchingLabels{
+						utils.ClusterLabelName:    srcClusterName,
+						utils.BackupNameLabelName: backup.Name,
+					})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(snapshotList.Items).To(HaveLen(len(backup.Status.BackupSnapshotStatus.Elements)))
+
+				err = storage.SetSnapshotTemplateVariables(&snapshotList, backup,
+					storage.SnapshotTemplateVariables{DataSnapshot: snapshotDataEnv})
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			By("creating a replica cluster from the snapshot", func() {
+				replicationasserts.AssertReplicaModeCluster(env, testTimeouts, namespace,
+					srcClusterName, srcDBName, replicaSnapshotManifest, testTableName)
+			})
+		})
+	})
+
+// Archive mode set to 'always' on the designated primary: a replica cluster that
+// has plugin-barman-cloud as WAL archiver runs its designated primary with
+// archive_mode=always, so the WALs it receives from the source cluster are
+// archived to the object store.
+var _ = Describe("plugin-barman-cloud replica cluster archiving from the designated primary",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelReplication, tests.LabelBackupRestore), func() {
 		const (
-			srcManifest     = fixturesDir + "/replica_mode_cluster/cluster-replica-src-with-plugin.yaml.template"
-			replicaManifest = fixturesDir + "/replica_mode_cluster/cluster-replica-from-plugin-backup.yaml.template"
-			backupManifest  = fixturesDir + "/replica_mode_cluster/backup-cluster-replica-src-plugin.yaml"
-			srcClusterName  = "cluster-replica-src-plugin"
-			srcDBName       = "appSrc"
-			testTableName   = "replica_mode_backup"
-			level           = tests.High
+			srcManifest          = fixturesDir + "/replica_mode_cluster/cluster-replica-src.yaml.template"
+			replicaManifest      = fixturesDir + "/replica_mode_cluster/cluster-replica-archive-mode-always-plugin.yaml.template"
+			srcClusterName       = "cluster-replica-src"
+			replicaClusterName   = "cluster-archive-mode-always-plugin"
+			srcDBName            = "appSrc"
+			testTableName        = "replica_mode_archive"
+			namespacePrefix      = "replica-mode-archive-plugin"
+			level                = tests.Medium
+			archiveModeAlways    = "always"
+			archiveModeQueryWait = 30
 		)
 
 		BeforeEach(func() {
@@ -76,25 +197,39 @@ var _ = Describe("plugin-barman-cloud replica cluster from backup",
 			}
 		})
 
-		It("bootstraps a replica cluster from a plugin backup", func() {
-			const namespacePrefix = "replica-cluster-from-plugin-backup"
+		It("verifies the replica cluster archives WALs from the designated primary through the plugin", func() {
 			namespace, err := env.CreateUniqueTestNamespace(env.Ctx, env.Client, namespacePrefix)
 			Expect(err).ToNot(HaveOccurred())
 
-			setupPluginObjectStore(namespace, srcClusterName)
+			setupPluginObjectStore(namespace, replicaClusterName)
 
-			By("creating the source cluster that archives through the plugin", func() {
-				clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, srcClusterName, srcManifest)
+			clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, srcClusterName, srcManifest)
+
+			replicationasserts.AssertReplicaModeCluster(env, testTimeouts, namespace,
+				srcClusterName, srcDBName, replicaManifest, testTableName)
+
+			primaryReplicaCluster, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, replicaClusterName)
+			Expect(err).ToNot(HaveOccurred())
+
+			By("verifying archive_mode is 'always' on the designated primary", func() {
+				Eventually(func() (string, error) {
+					stdOut, _, err := exec.QueryInInstancePod(
+						env.Ctx, env.Client, env.Interface, env.RestClientConfig,
+						exec.PodLocator{
+							Namespace: primaryReplicaCluster.Namespace,
+							PodName:   primaryReplicaCluster.Name,
+						},
+						srcDBName,
+						"show archive_mode;")
+					return strings.Trim(stdOut, "\n"), err
+				}, archiveModeQueryWait).Should(BeEquivalentTo(archiveModeAlways))
 			})
 
-			By("taking a backup of the source through the plugin", func() {
-				backups.Execute(env.Ctx, env.Client, env.Scheme, namespace, backupManifest, false,
-					testTimeouts[timeouts.BackupIsReady])
-			})
-
-			By("bootstrapping a replica cluster from the plugin backup", func() {
-				replicationasserts.AssertReplicaModeCluster(env, testTimeouts, namespace,
-					srcClusterName, srcDBName, replicaManifest, testTableName)
+			By("verifying the WALs are archived from the designated primary", func() {
+				// Only the replica cluster archives to the object store, so the
+				// files are stored under the replica cluster's name.
+				objectstoreasserts.AssertArchiveWalOnObjectStore(
+					env, testTimeouts, objectStoreEnv, namespace, srcClusterName, replicaClusterName)
 			})
 		})
 	})
@@ -104,11 +239,9 @@ var _ = Describe("plugin-barman-cloud replica cluster from backup",
 // fails with "No space left on device".
 const switchoverLoadInterval = 500 * time.Millisecond
 
-// Plugin port of the "Replica switchover" scenario:
+// Replica switchover scenario:
 // In this test we create a replica cluster from a backup and then promote it to a primary.
 // We expect the original primary to be demoted to a replica and be able to follow the new primary.
-//
-//nolint:dupl // TODO: remove once in-tree counterpart is removed
 var _ = Describe("plugin-barman-cloud replica cluster promotion/demotion",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelReplication, tests.LabelBackupRestore), Ordered, func() {
 		const (
