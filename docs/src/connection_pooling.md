@@ -625,6 +625,7 @@ are the ones directly set by PgBouncer.
 - [`max_user_connections`](https://www.pgbouncer.org/config.html#max_user_connections)
 - [`min_pool_size`](https://www.pgbouncer.org/config.html#min_pool_size)
 - [`pkt_buf`](https://www.pgbouncer.org/config.html#pkt_buf)
+- [`pool_idle_timeout`](https://www.pgbouncer.org/config.html#pool_idle_timeout) (requires PgBouncer 1.26 or later)
 - [`query_timeout`](https://www.pgbouncer.org/config.html#query_timeout)
 - [`query_wait_timeout`](https://www.pgbouncer.org/config.html#query_wait_timeout)
 - [`reserve_pool_size`](https://www.pgbouncer.org/config.html#reserve_pool_size)
