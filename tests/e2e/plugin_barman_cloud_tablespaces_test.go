@@ -20,32 +20,47 @@ SPDX-License-Identifier: Apache-2.0
 package e2e
 
 import (
+	"fmt"
+	"time"
+
+	pgTime "github.com/cloudnative-pg/machinery/pkg/postgres/time"
+	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/config"
 	backupasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/backup"
 	clusterasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/cluster"
+	objectstoreasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/objectstore"
 	pgasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/internal/resources"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objectstore"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/storage"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/timeouts"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/yaml"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-// Plugin counterpart of the object-store tablespaces backup/restore scenario:
-// a cluster with tablespaces archives through plugin-barman-cloud, is backed up
+// Tablespaces backup/restore scenario: a cluster with tablespaces archives through plugin-barman-cloud, is backed up
 // through the plugin, and is restored into a new cluster whose tablespaces are
 // recreated from the backup. It verifies tablespaces survive a plugin
-// backup/restore round-trip; the in-core variant (which shares its cluster with
-// owner/temporary-tablespace and volume-snapshot sub-tests) is left in place.
+// backup/restore round-trip.
 var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelTablespaces, tests.LabelBackupRestore), func() {
 		const (
-			srcManifest         = fixturesDir + "/tablespaces/cluster-with-tablespaces-plugin.yaml.template"
-			restoreManifest     = fixturesDir + "/tablespaces/restore-cluster-from-plugin-tablespaces.yaml.template"
-			backupManifest      = fixturesDir + "/tablespaces/backup-cluster-tablespaces-plugin.yaml"
+			tbsFixtures         = fixturesDir + "/tablespaces"
+			srcManifest         = tbsFixtures + "/cluster-with-tablespaces-plugin.yaml.template"
+			restoreManifest     = tbsFixtures + "/restore-cluster-from-plugin-tablespaces.yaml.template"
+			backupManifest      = tbsFixtures + "/backup-cluster-tablespaces-plugin.yaml"
+			fullBackupManifest  = tbsFixtures + "/backup-cluster-tablespaces-plugin-full.yaml"
 			srcClusterName      = "cluster-tablespaces-plugin"
 			restoredClusterName = "cluster-restore-tablespaces-plugin"
 			numTablespaces      = 2
@@ -117,5 +132,320 @@ var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 					Tablespace:   testTablespace,
 				}, 2)
 			})
+
+			By("adding a new tablespace to the source cluster", func() {
+				cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, srcClusterName)
+				Expect(err).ToNot(HaveOccurred())
+				storageClassName := config.Current().Storage.StorageClass
+				addTablespaces(cluster, []apiv1.TablespaceConfiguration{
+					{
+						Name:  "thirdtablespace",
+						Owner: apiv1.DatabaseRoleRef{Name: "app"},
+						Storage: apiv1.StorageConfiguration{
+							Size:         "1Gi",
+							StorageClass: &storageClassName,
+						},
+					},
+				})
+
+				clusterasserts.AssertClusterIsReady(env, namespace, srcClusterName,
+					testTimeouts[timeouts.ClusterIsReady])
+				cluster, err = clusterutils.Get(env.Ctx, env.Client, namespace, srcClusterName)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(cluster.Spec.Tablespaces).To(HaveLen(numTablespaces + 1))
+				AssertClusterHasMountPointsAndVolumesForTablespaces(cluster, numTablespaces+1,
+					testTimeouts[timeouts.PodRollout])
+				AssertClusterHasPvcsAndDataDirsForTablespaces(cluster, testTimeouts[timeouts.PodRollout])
+				AssertDatabaseContainsTablespaces(cluster, testTimeouts[timeouts.PodRollout])
+				// 2 pods x 3 tablespaces on the source cluster, plus the
+				// 2 pods x 2 tablespaces of the cluster restored above.
+				eventuallyHasExpectedNumberOfPVCs(2*(numTablespaces+1)+2*numTablespaces, namespace)
+			})
+
+			By("backing up the cluster again through the plugin", func() {
+				tarsBefore, err := objectstore.CountFiles(objectStoreEnv,
+					objectstore.GetFilePath(srcClusterName, "*.tar"))
+				Expect(err).ToNot(HaveOccurred())
+
+				backups.Execute(env.Ctx, env.Client, env.Scheme, namespace, fullBackupManifest, false,
+					testTimeouts[timeouts.BackupIsReady])
+				assertArchiveWalClosingPluginBackup(namespace, srcClusterName)
+
+				// The new base backup holds one more tar than the first one:
+				// the new tablespace.
+				Eventually(func() (int, error) {
+					return objectstore.CountFiles(objectStoreEnv,
+						objectstore.GetFilePath(srcClusterName, "*.tar"))
+				}, 60).Should(Equal(2*tarsBefore + 1))
+			})
 		})
 	})
+
+// Tablespaces and volume snapshot support: an online volume snapshot backup of a cluster with tablespaces,
+// whose WALs are archived (and fetched during recovery) through
+// plugin-barman-cloud, is restored both as-is and with point-in-time recovery.
+var _ = Describe("plugin-barman-cloud tablespaces volume snapshot backup and restore",
+	Label(tests.LabelPluginBarmanCloud, tests.LabelTablespaces, tests.LabelSnapshot, tests.LabelBackupRestore),
+	Ordered, func() {
+		const (
+			tbsFixtures     = fixturesDir + "/tablespaces"
+			clusterManifest = tbsFixtures + "/cluster-volume-snapshot-tablespaces-plugin.yaml.template"
+			backupManifest  = tbsFixtures + "/backup-volume-snapshot-tablespaces-plugin.yaml"
+			restoreManifest = tbsFixtures + "/cluster-volume-snapshot-tablespaces-restore-plugin.yaml.template"
+			pitrManifest    = tbsFixtures + "/cluster-volume-snapshot-tablespaces-pitr-plugin.yaml.template"
+			clusterName     = "cluster-tablespaces-volume-snapshot-plugin"
+			level           = tests.Medium
+
+			snapshotDataEnv       = "SNAPSHOT_PLUGIN_TBS_PITR_PGDATA"
+			snapshotWalEnv        = "SNAPSHOT_PLUGIN_TBS_PITR_PGWAL"
+			snapshotTbsEnv        = "SNAPSHOT_PLUGIN_TBS_PITR_PGTABLESPACE"
+			recoveryTargetTimeEnv = "SNAPSHOT_PLUGIN_TBS_PITR"
+
+			tablespace1 = "tbs1"
+			table1      = "test_tbs1"
+			tablespace2 = "tbs2"
+			table2      = "test_tbs2"
+		)
+
+		var (
+			namespace    string
+			backupName   string
+			backupObject *apiv1.Backup
+		)
+
+		BeforeEach(func() {
+			if testLevelEnv.Depth < int(level) {
+				Skip("Test depth is lower than the amount requested for this test")
+			}
+		})
+
+		BeforeAll(func() {
+			var err error
+			namespace, err = env.CreateUniqueTestNamespace(env.Ctx, env.Client, "plugin-tablespaces-snapshot")
+			Expect(err).ToNot(HaveOccurred())
+
+			setupPluginObjectStore(namespace, clusterName)
+
+			By("creating the source cluster with tablespaces archiving through the plugin", func() {
+				clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, clusterName, clusterManifest)
+			})
+		})
+
+		It("has the tablespaces mounted and created on the source cluster", func() {
+			cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+			Expect(err).ToNot(HaveOccurred())
+			AssertClusterHasMountPointsAndVolumesForTablespaces(cluster, 2, testTimeouts[timeouts.Short])
+			AssertClusterHasPvcsAndDataDirsForTablespaces(cluster, testTimeouts[timeouts.Short])
+			AssertDatabaseContainsTablespaces(cluster, testTimeouts[timeouts.Short])
+		})
+
+		It("creates a volume snapshot backup of the cluster with tablespaces", func() {
+			By("writing data into both tablespaces", func() {
+				backupasserts.AssertArchiveConditionMet(env, namespace, clusterName, 120)
+				pgasserts.AssertCreateTestData(env, pgasserts.TableLocator{
+					Namespace:    namespace,
+					ClusterName:  clusterName,
+					DatabaseName: postgres.AppDBName,
+					TableName:    table1,
+					Tablespace:   tablespace1,
+				})
+				pgasserts.AssertCreateTestData(env, pgasserts.TableLocator{
+					Namespace:    namespace,
+					ClusterName:  clusterName,
+					DatabaseName: postgres.AppDBName,
+					TableName:    table2,
+					Tablespace:   tablespace2,
+				})
+				objectstoreasserts.CheckPointAndSwitchWalOnPrimary(env, namespace, clusterName)
+			})
+
+			var err error
+			backupName, err = yaml.GetResourceNameFromYAML(env.Scheme, backupManifest)
+			Expect(err).ToNot(HaveOccurred())
+
+			By(fmt.Sprintf("creating backup %s and waiting for it to complete", backupName), func() {
+				backupObject = backups.Execute(env.Ctx, env.Client, env.Scheme,
+					namespace, backupManifest, false,
+					testTimeouts[timeouts.VolumeSnapshotIsReady])
+			})
+			backupasserts.AssertBackupConditionInClusterStatus(env, namespace, clusterName)
+
+			By("checking that volumeSnapshots are properly labeled", func() {
+				assertVolumeSnapshotsAreLabeled(namespace, clusterName, backupObject)
+				// 3 snapshots: PGDATA and the 2 tablespaces, the WAL volume is skipped.
+				Expect(backupObject.Status.BackupSnapshotStatus.Elements).To(HaveLen(3))
+			})
+
+			assertArchiveWalClosingPluginBackup(namespace, clusterName)
+		})
+
+		It("creates a volume snapshot backup from a standby using the kubectl plugin", func() {
+			// The backup name is also a label value: keep it within 63 characters.
+			standbyBackupName := clusterName + "-sb-" + pgTime.GetCurrentTimestampWithFormat("20060102150405")
+
+			By("creating the backup through the kubectl plugin", func() {
+				Eventually(func() error {
+					return backups.CreateOnDemandBackupViaKubectlPlugin(
+						namespace,
+						clusterName,
+						standbyBackupName,
+						apiv1.BackupTargetStandby,
+						apiv1.BackupMethodVolumeSnapshot,
+					)
+				}).WithTimeout(time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+				// Archiving a WAL on a standby backup forces the checkpoint it needs.
+				assertArchiveWalClosingPluginBackup(namespace, clusterName)
+			})
+
+			var standbyBackup *apiv1.Backup
+			By("waiting for the backup to complete", func() {
+				Eventually(func(g Gomega) {
+					backup := &apiv1.Backup{}
+					err := env.Client.Get(env.Ctx,
+						types.NamespacedName{Namespace: namespace, Name: standbyBackupName}, backup)
+					g.Expect(err).ToNot(HaveOccurred())
+					g.Expect(backup.Status.Phase).To(BeEquivalentTo(apiv1.BackupPhaseCompleted),
+						"backup error: %s", backup.Status.Error)
+					// 3 snapshots: PGDATA and the 2 tablespaces, the WAL volume is skipped.
+					g.Expect(backup.Status.BackupSnapshotStatus.Elements).To(HaveLen(3))
+					standbyBackup = backup
+				}, testTimeouts[timeouts.VolumeSnapshotIsReady]).Should(Succeed())
+			})
+
+			assertVolumeSnapshotsAreLabeled(namespace, clusterName, standbyBackup)
+		})
+
+		It("restores a cluster from the volume snapshot backup", func() {
+			config.SetTemplateVariable("BACKUP_NAME", backupName)
+			restoredName, err := yaml.GetResourceNameFromYAML(env.Scheme, restoreManifest)
+			Expect(err).ToNot(HaveOccurred())
+
+			By("creating the cluster to be restored through snapshot", func() {
+				resources.CreateResourceFromFile(env, namespace, restoreManifest)
+				clusterasserts.AssertClusterIsReady(env, namespace, restoredName,
+					testTimeouts[timeouts.ClusterIsReadySlow])
+			})
+
+			assertTablespacesRestoredCluster(namespace, restoredName, 2, table1, table2)
+		})
+
+		It("recovers from the volume snapshot backup with PITR", func() {
+			By("inserting more rows and picking the recovery target time", func() {
+				forward, conn, err := postgres.ForwardPSQLConnection(env.Ctx, env.Client, env.Interface,
+					env.RestClientConfig, namespace, clusterName, postgres.AppDBName,
+					apiv1.ApplicationUserSecretSuffix)
+				Expect(err).ToNot(HaveOccurred())
+				defer func() {
+					_ = conn.Close()
+					forward.Close()
+				}()
+
+				// Rows 3 and 4 must be present after the recovery
+				for _, table := range []string{table1, table2} {
+					pgasserts.InsertRecordIntoTable(table, 3, conn)
+					pgasserts.InsertRecordIntoTable(table, 4, conn)
+				}
+
+				// GetCurrentTimestamp rounds down to the second: wait to avoid
+				// excluding the rows above from the recovery target.
+				time.Sleep(1 * time.Second)
+				recoveryTargetTime, err := postgres.GetCurrentTimestamp(env.Ctx, env.Client, env.Interface,
+					env.RestClientConfig, namespace, clusterName)
+				Expect(err).ToNot(HaveOccurred())
+				config.SetTemplateVariable(recoveryTargetTimeEnv, recoveryTargetTime)
+
+				// Rows 5 and 6 must not be present after the recovery
+				for _, table := range []string{table1, table2} {
+					pgasserts.InsertRecordIntoTable(table, 5, conn)
+					pgasserts.InsertRecordIntoTable(table, 6, conn)
+				}
+			})
+
+			By("archiving the current WAL", func() {
+				objectstoreasserts.AssertArchiveWalOnObjectStore(env, testTimeouts, objectStoreEnv,
+					namespace, clusterName, clusterName)
+			})
+
+			By("exporting the volume snapshot names to the recovery manifest", func() {
+				snapshotList, err := getSnapshots(backupName, clusterName, namespace)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(snapshotList.Items).To(HaveLen(len(backupObject.Status.BackupSnapshotStatus.Elements)))
+				Expect(storage.SetSnapshotTemplateVariables(&snapshotList, backupObject,
+					storage.SnapshotTemplateVariables{
+						DataSnapshot:             snapshotDataEnv,
+						WalSnapshot:              snapshotWalEnv,
+						TablespaceSnapshotPrefix: snapshotTbsEnv,
+					})).To(Succeed())
+			})
+
+			pitrClusterName, err := yaml.GetResourceNameFromYAML(env.Scheme, pitrManifest)
+			Expect(err).ToNot(HaveOccurred())
+
+			By("creating the cluster recovered with PITR", func() {
+				resources.CreateResourceFromFile(env, namespace, pitrManifest)
+				clusterasserts.AssertClusterIsReady(env, namespace, pitrClusterName,
+					testTimeouts[timeouts.ClusterIsReadySlow])
+			})
+
+			assertTablespacesRestoredCluster(namespace, pitrClusterName, 4, table1, table2)
+		})
+	})
+
+// assertVolumeSnapshotsAreLabeled verifies that every volume snapshot produced
+// by the given backup is named after the cluster and carries the cluster and
+// backup labels.
+func assertVolumeSnapshotsAreLabeled(namespace, clusterName string, backup *apiv1.Backup) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		for _, snapshot := range backup.Status.BackupSnapshotStatus.Elements {
+			volumeSnapshot, err := backups.GetVolumeSnapshot(env.Ctx, env.Client, namespace, snapshot.Name)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(volumeSnapshot.Name).Should(ContainSubstring(clusterName))
+			g.Expect(volumeSnapshot.Labels[utils.BackupNameLabelName]).To(BeEquivalentTo(backup.Name))
+			g.Expect(volumeSnapshot.Labels[utils.ClusterLabelName]).To(BeEquivalentTo(clusterName))
+		}
+	}).Should(Succeed())
+}
+
+// assertTablespacesRestoredCluster verifies that a cluster restored from a
+// backup has the tablespaces mounted, their PVCs and data directories in place,
+// and that each of the given tables contains the expected number of rows.
+func assertTablespacesRestoredCluster(namespace, clusterName string, expectedRows int, tables ...string) {
+	GinkgoHelper()
+	By("verifying that tablespaces and PVCs were created", func() {
+		restored, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+		Expect(err).ToNot(HaveOccurred())
+		AssertClusterHasMountPointsAndVolumesForTablespaces(restored, 2, testTimeouts[timeouts.Short])
+		AssertClusterHasPvcsAndDataDirsForTablespaces(restored, testTimeouts[timeouts.Short])
+		AssertDatabaseContainsTablespaces(restored, testTimeouts[timeouts.Short])
+	})
+	By("verifying the correct data exists in the restored cluster", func() {
+		for _, table := range tables {
+			pgasserts.AssertDataExpectedCount(env, pgasserts.TableLocator{
+				Namespace:    namespace,
+				ClusterName:  clusterName,
+				DatabaseName: postgres.AppDBName,
+				TableName:    table,
+			}, expectedRows)
+		}
+	})
+}
+
+func getSnapshots(
+	backupName string,
+	clusterName string,
+	namespace string,
+) (volumesnapshotv1.VolumeSnapshotList, error) {
+	var snapshotList volumesnapshotv1.VolumeSnapshotList
+	err := env.Client.List(env.Ctx, &snapshotList, client.InNamespace(namespace),
+		client.MatchingLabels{
+			utils.ClusterLabelName:    clusterName,
+			utils.BackupNameLabelName: backupName,
+		})
+	if err != nil {
+		return snapshotList, err
+	}
+
+	return snapshotList, nil
+}

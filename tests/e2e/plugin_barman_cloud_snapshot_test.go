@@ -21,6 +21,7 @@ package e2e
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/exec"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objects"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/storage"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/timeouts"
@@ -50,10 +52,9 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Plugin counterparts of the in-core volume-snapshot scenarios: the data base
-// backup is still taken with the native volumeSnapshot method, but WAL archiving
-// (and the WAL source used during recovery) goes through plugin-barman-cloud
-// rather than the deprecated in-core barmanObjectStore. The in-core variants are
+// Volume-snapshot scenarios: the data base backup is taken with the
+// volumeSnapshot method, while WAL archiving (and the WAL source used during
+// recovery) goes through plugin-barman-cloud. The in-core variants are
 // left in place.
 var _ = Describe("plugin-barman-cloud volume snapshots",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelSnapshot, tests.LabelBackupRestore), func() {
@@ -185,10 +186,13 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 
 				clusterManifest = filesDir + "/cluster-pvc-snapshot-plugin.yaml.template"
 				restoreManifest = filesDir + "/cluster-pvc-snapshot-restore-plugin.yaml.template"
+				// same recovery, with the recovery target time in RFC3339 format
+				restoreRFC3339Manifest = filesDir + "/cluster-pvc-snapshot-restore-rfc3339-pitr-plugin.yaml.template"
 
-				snapshotDataEnv       = "SNAPSHOT_PLUGIN_PITR_PGDATA"
-				snapshotWalEnv        = "SNAPSHOT_PLUGIN_PITR_PGWAL"
-				recoveryTargetTimeEnv = "SNAPSHOT_PLUGIN_PITR"
+				snapshotDataEnv              = "SNAPSHOT_PLUGIN_PITR_PGDATA"
+				snapshotWalEnv               = "SNAPSHOT_PLUGIN_PITR_PGWAL"
+				recoveryTargetTimeEnv        = "SNAPSHOT_PLUGIN_PITR"
+				recoveryTargetTimeRFC3339Env = "SNAPSHOT_PLUGIN_PITR_RFC3339"
 
 				tableName = "test"
 			)
@@ -212,6 +216,7 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 						snapshotDataEnv,
 						snapshotWalEnv,
 						recoveryTargetTimeEnv,
+						recoveryTargetTimeRFC3339Env,
 					} {
 						config.UnsetTemplateVariable(templateVar)
 					}
@@ -259,6 +264,7 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 					)
 					Expect(err).ToNot(HaveOccurred())
 					config.SetTemplateVariable(recoveryTargetTimeEnv, recoveryTargetTime)
+					config.SetTemplateVariable(recoveryTargetTimeRFC3339Env, time.Now().Format(time.RFC3339))
 
 					forward, conn, err := postgres.ForwardPSQLConnection(
 						env.Ctx,
@@ -290,33 +296,36 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 					)
 				})
 
-				// A single restore to a Postgres-timestamp recovery target fully
-				// exercises volume-snapshot PITR through the plugin. The in-core
-				// suite additionally covers the RFC3339 recovery-target-time format;
-				// that is a core recovery_target_time parsing concern, independent of
-				// the WAL archiver, so it is not duplicated here.
-				clusterToRestoreName, err := yaml.GetResourceNameFromYAML(env.Scheme, restoreManifest)
-				Expect(err).ToNot(HaveOccurred())
+				assertRecoveryIsAtExpectedPointInTime := func(restoreFile string) {
+					clusterToRestoreName, err := yaml.GetResourceNameFromYAML(env.Scheme, restoreFile)
+					Expect(err).ToNot(HaveOccurred())
 
-				By("creating the cluster to be restored through snapshot and PITR", func() {
-					clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, clusterToRestoreName, restoreManifest)
-					clusterasserts.AssertClusterIsReady(
-						env,
-						namespace,
-						clusterToRestoreName,
-						testTimeouts[timeouts.ClusterIsReadySlow],
-					)
-				})
+					By("creating the cluster to be restored through snapshot and PITR", func() {
+						clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, clusterToRestoreName, restoreFile)
+						clusterasserts.AssertClusterIsReady(
+							env,
+							namespace,
+							clusterToRestoreName,
+							testTimeouts[timeouts.ClusterIsReadySlow],
+						)
+					})
 
-				By("verifying the correct data exists in the restored cluster", func() {
-					tableLocator := pgasserts.TableLocator{
-						Namespace:    namespace,
-						ClusterName:  clusterToRestoreName,
-						DatabaseName: postgres.AppDBName,
-						TableName:    tableName,
-					}
-					pgasserts.AssertDataExpectedCount(env, tableLocator, 2)
-				})
+					By("verifying the correct data exists in the restored cluster", func() {
+						tableLocator := pgasserts.TableLocator{
+							Namespace:    namespace,
+							ClusterName:  clusterToRestoreName,
+							DatabaseName: postgres.AppDBName,
+							TableName:    tableName,
+						}
+						pgasserts.AssertDataExpectedCount(env, tableLocator, 2)
+					})
+				}
+
+				By("with recovery time as Postgres timestamp")
+				assertRecoveryIsAtExpectedPointInTime(restoreManifest)
+
+				By("with recovery time in RFC3339 format")
+				assertRecoveryIsAtExpectedPointInTime(restoreRFC3339Manifest)
 			})
 		})
 
@@ -353,6 +362,8 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 					case utils.PVCRolePgData:
 						Expect(pvc.Spec.DataSource).ToNot(BeNil(), "PVC %s", pvc.Name)
 						Expect(pvc.Spec.DataSource.Kind).To(Equal(apiv1.VolumeSnapshotKind))
+						Expect(pvc.Spec.DataSourceRef).ToNot(BeNil(), "PVC %s", pvc.Name)
+						Expect(pvc.Spec.DataSourceRef.Kind).To(Equal(apiv1.VolumeSnapshotKind))
 						pgData++
 					case utils.PVCRolePgWal:
 						Expect(pvc.Spec.DataSource).To(BeNil(), "PVC %s", pvc.Name)
@@ -487,6 +498,89 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 							return strings.TrimSpace(stdOut), err
 						}, RetryTimeout).Should(Equal("6"), "replica pod %s did not catch up", pod.Name)
 					}
+				})
+			})
+
+			// A failed volume snapshot backup must not leave the backup
+			// connection to the primary (pg_backup_start) open. Nothing here depends
+			// on the WAL archiver: the backup fails before reaching the object store.
+			It("should clean up unused backup connections", func() {
+				setSnapshotClass := func(className string) {
+					GinkgoHelper()
+					cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+					Expect(err).ToNot(HaveOccurred())
+					updated := cluster.DeepCopy()
+					updated.Spec.Backup.VolumeSnapshot.ClassName = className
+					Expect(objects.Patch(env.Ctx, env.Client, updated, k8client.MergeFrom(cluster))).To(Succeed())
+				}
+
+				cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+				Expect(err).ToNot(HaveOccurred())
+				originalClassName := cluster.Spec.Backup.VolumeSnapshot.ClassName
+				DeferCleanup(func() { setSnapshotClass(originalClassName) })
+
+				By("setting a non-existing snapshotClass", func() {
+					setSnapshotClass("wrongSnapshotClass")
+				})
+
+				backupName := fmt.Sprintf("%s-failed", clusterName)
+				By("starting a new backup that will fail", func() {
+					failedBackup, err := backups.Create(
+						env.Ctx, env.Client,
+						apiv1.Backup{
+							ObjectMeta: metav1.ObjectMeta{
+								Namespace: namespace,
+								Name:      backupName,
+								Annotations: map[string]string{
+									// The backup retries like any other volume snapshot
+									// error, so shorten the deadline to keep the test fast
+									// instead of waiting out the 10-minute default.
+									utils.BackupVolumeSnapshotDeadlineAnnotationName: "1",
+								},
+							},
+							Spec: apiv1.BackupSpec{
+								Target:  apiv1.BackupTargetPrimary,
+								Method:  apiv1.BackupMethodVolumeSnapshot,
+								Cluster: apiv1.LocalObjectReference{Name: clusterName},
+							},
+						},
+					)
+					Expect(err).ToNot(HaveOccurred())
+
+					key := types.NamespacedName{Namespace: namespace, Name: backupName}
+
+					// The 1-minute deadline means the backup should still be
+					// retrying, not failed, for at least the first half of that window.
+					Consistently(func(g Gomega) {
+						g.Expect(env.Client.Get(env.Ctx, key, failedBackup)).To(Succeed())
+						g.Expect(failedBackup.Status.Phase).ToNot(BeEquivalentTo(apiv1.BackupPhaseFailed))
+					}, "30s", "5s").Should(Succeed())
+
+					// Allow extra margin over RetryTimeout for the reconcile polling interval.
+					Eventually(func(g Gomega) {
+						g.Expect(env.Client.Get(env.Ctx, key, failedBackup)).To(Succeed())
+						g.Expect(failedBackup.Status.Phase).To(BeEquivalentTo(apiv1.BackupPhaseFailed))
+						g.Expect(failedBackup.Status.Error).To(ContainSubstring("Failed to get snapshot class"))
+					}, RetryTimeout+90).Should(Succeed())
+				})
+
+				By("verifying that the backup connection is cleaned up", func() {
+					primaryPod, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
+					Expect(err).ToNot(HaveOccurred())
+					query := "SELECT count(*) FROM pg_stat_activity WHERE query ILIKE '%pg_backup_start%' " +
+						"AND application_name = 'cnpg-instance-manager'"
+
+					Eventually(func() (int, error) {
+						stdout, _, err := exec.QueryInInstancePod(
+							env.Ctx, env.Client, env.Interface, env.RestClientConfig,
+							exec.PodLocator{Namespace: primaryPod.Namespace, PodName: primaryPod.Name},
+							postgres.PostgresDBName, query)
+						if err != nil {
+							return -1, err
+						}
+						return strconv.Atoi(strings.TrimSpace(stdout))
+					}, RetryTimeout).Should(BeEquivalentTo(0),
+						"Stale backup connection should have been dropped")
 				})
 			})
 		})
