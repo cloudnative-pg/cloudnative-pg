@@ -26,7 +26,6 @@ import (
 	"sync"
 	"time"
 
-	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -40,6 +39,7 @@ import (
 	objectstoreasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/objectstore"
 	pgasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/postgres"
 	replicationasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/replication"
+	storageasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/storage"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/environment"
@@ -151,18 +151,8 @@ var _ = Describe("plugin-barman-cloud replica cluster from backup",
 			})
 
 			By("fetching the volume snapshots", func() {
-				snapshotList := volumesnapshotv1.VolumeSnapshotList{}
-				err := env.Client.List(env.Ctx, &snapshotList, k8client.InNamespace(namespace),
-					k8client.MatchingLabels{
-						utils.ClusterLabelName:    srcClusterName,
-						utils.BackupNameLabelName: backup.Name,
-					})
-				Expect(err).ToNot(HaveOccurred())
-				Expect(snapshotList.Items).To(HaveLen(len(backup.Status.BackupSnapshotStatus.Elements)))
-
-				err = storage.SetSnapshotTemplateVariables(&snapshotList, backup,
+				storageasserts.AssertSnapshotTemplateVariables(env, namespace, srcClusterName, backup,
 					storage.SnapshotTemplateVariables{DataSnapshot: snapshotDataEnv})
-				Expect(err).ToNot(HaveOccurred())
 			})
 
 			By("creating a replica cluster from the snapshot", func() {

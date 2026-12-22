@@ -37,6 +37,7 @@ import (
 	clusterasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/cluster"
 	objectstoreasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/objectstore"
 	pgasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/postgres"
+	storageasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/storage"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/internal/resources"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
@@ -54,24 +55,6 @@ import (
 // with different storage providers in different k8s environments
 var _ = Describe("Verify Volume Snapshot",
 	Label(tests.LabelBackupRestore, tests.LabelStorage, tests.LabelSnapshot), func() {
-		getSnapshots := func(
-			backupName string,
-			clusterName string,
-			namespace string,
-		) (volumesnapshotv1.VolumeSnapshotList, error) {
-			var snapshotList volumesnapshotv1.VolumeSnapshotList
-			err := env.Client.List(env.Ctx, &snapshotList, k8client.InNamespace(namespace),
-				k8client.MatchingLabels{
-					utils.ClusterLabelName:    clusterName,
-					utils.BackupNameLabelName: backupName,
-				})
-			if err != nil {
-				return snapshotList, err
-			}
-
-			return snapshotList, nil
-		}
-
 		var namespace string
 
 		Context("using the kubectl cnpg plugin", Ordered, func() {
@@ -131,16 +114,7 @@ var _ = Describe("Verify Volume Snapshot",
 				})
 
 				By("checking that volumeSnapshots are properly labeled", func() {
-					Eventually(func(g Gomega) {
-						for _, snapshot := range backupObject.Status.BackupSnapshotStatus.Elements {
-							volumeSnapshot, err := backups.GetVolumeSnapshot(env.Ctx, env.Client, namespace,
-								snapshot.Name)
-							g.Expect(err).ToNot(HaveOccurred())
-							g.Expect(volumeSnapshot.Name).Should(ContainSubstring(clusterName))
-							g.Expect(volumeSnapshot.Labels[utils.BackupNameLabelName]).To(BeEquivalentTo(backupObject.Name))
-							g.Expect(volumeSnapshot.Labels[utils.ClusterLabelName]).To(BeEquivalentTo(clusterName))
-						}
-					}).Should(Succeed())
+					storageasserts.AssertVolumeSnapshotsAreLabeled(env, namespace, clusterName, &backupObject)
 				})
 			})
 		})
@@ -178,10 +152,8 @@ var _ = Describe("Verify Volume Snapshot",
 			) volumesnapshotv1.VolumeSnapshotList {
 				snapshotList := volumesnapshotv1.VolumeSnapshotList{}
 				By("fetching the volume snapshots", func() {
-					var err error
-					snapshotList, err = getSnapshots(backup.Name, clusterToBackup.Name, backup.Namespace)
-					Expect(err).ToNot(HaveOccurred())
-					Expect(snapshotList.Items).To(HaveLen(len(backup.Status.BackupSnapshotStatus.Elements)))
+					snapshotList = storageasserts.AssertBackupSnapshots(env, backup.Namespace,
+						clusterToBackup.Name, &backup)
 				})
 
 				By("ensuring that the additional labels and annotations are present", func() {
