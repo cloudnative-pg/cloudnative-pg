@@ -42,6 +42,56 @@ to the plugin-based architecture before upgrading the operator, as described in
 Refer to the official guide for the transition:
 [Migrating from Built-in CloudNativePG Backup](https://cloudnative-pg.io/plugin-barman-cloud/docs/migration/).
 
+## Controlling WAL archiving
+
+The `.spec.postgresql.walArchive` field controls whether and where PostgreSQL
+archives WAL files, by setting the
+[`archive_mode`](https://www.postgresql.org/docs/current/runtime-config-wal.html#GUC-ARCHIVE-MODE)
+parameter on every instance of the cluster. It accepts the following values:
+
+`auto` (default)
+:   The cluster runs with `archive_mode = always` and the operator decides
+    which instance archives: the primary of a primary cluster, or the
+    designated primary of a replica cluster. Standbys skip archiving silently.
+    If no plugin is enabled in `.spec.plugins`, `archive_mode` is `off`, as
+    there is nothing to consume the WAL files.
+
+`primary`
+:   The cluster runs with `archive_mode = on`: only the primary of the whole
+    topology archives WAL files. The designated primary of a replica cluster
+    never archives. Use this value when a replica cluster shares the object
+    store with its source cluster.
+
+`off`
+:   The cluster runs with `archive_mode = off` and does not archive WAL files.
+    Point-in-time recovery and WAL-based backups cannot work in this case, and
+    the operator warns you if a plugin is enabled.
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-example
+spec:
+  instances: 3
+  postgresql:
+    walArchive: primary
+```
+
+:::info[Important]
+`archive_mode` can only be changed at server start. Changing `walArchive`
+therefore causes a rolling update of the cluster. With `auto`, enabling the
+first plugin or disabling the last one also changes the resulting
+`archive_mode` and causes a rolling update: set `primary` if you want a stable
+value regardless of the plugin configuration.
+:::
+
+:::warning
+The `cnpg.io/skipWalArchiving` annotation is deprecated. While present, it
+behaves like `walArchive: off`, but only if `walArchive` is `auto`. If both are
+set, the field wins and the operator emits a warning.
+:::
+
 ## About the archive timeout
 
 By default, CloudNativePG sets `archive_timeout` to `5min`, ensuring

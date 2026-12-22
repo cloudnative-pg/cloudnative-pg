@@ -659,6 +659,10 @@ VolumeSnapshotClass
 VolumeSnapshotConfiguration
 VolumeSnapshots
 WAL
+WALArchiveMode
+WALArchiveModeAuto
+WALArchiveModeOff
+WALArchiveModePrimary
 WALArchiver
 WALBackupConfiguration
 WALCapabilities
@@ -1791,6 +1795,7 @@ walCapabilities
 walClassName
 walSegmentSize
 walStorage
+walarchivemode
 walbackupconfiguration
 walsender
 webhook

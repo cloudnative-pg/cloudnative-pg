@@ -1833,7 +1833,40 @@ type PostgresConfiguration struct {
 	// +listType=map
 	// +listMapKey=name
 	Extensions []ExtensionConfiguration `json:"extensions,omitempty"`
+
+	// Controls whether and where PostgreSQL archives WAL files, by
+	// driving the `archive_mode` setting on every instance:
+	//
+	// - `auto` (default): the instances run with `archive_mode = always`
+	//   and the operator decides which one actually archives (only the
+	//   primary, or the designated primary of a replica cluster).
+	//   If no WAL archiver is configured, `archive_mode` is set to `off`.
+	// - `primary`: `archive_mode = on`. Only the primary of the whole
+	//   topology archives WAL files, and the designated primary of a
+	//   replica cluster never does. Useful when a replica cluster shares
+	//   the object store with its source cluster.
+	// - `off`: `archive_mode = off`, WAL archiving is disabled.
+	//
+	// Changing this value results in a rolling restart, as `archive_mode`
+	// can only be changed at server start.
+	// +kubebuilder:validation:Enum=auto;primary;off
+	// +optional
+	WALArchive WALArchiveMode `json:"walArchive,omitempty"`
 }
+
+// WALArchiveMode is the WAL archiving policy of a Cluster
+type WALArchiveMode string
+
+const (
+	// WALArchiveModeAuto lets the operator decide which instance archives
+	WALArchiveModeAuto WALArchiveMode = "auto"
+
+	// WALArchiveModePrimary makes only the primary of the topology archive
+	WALArchiveModePrimary WALArchiveMode = "primary"
+
+	// WALArchiveModeOff disables WAL archiving
+	WALArchiveModeOff WALArchiveMode = "off"
+)
 
 // ExtensionConfiguration is the configuration used to add
 // PostgreSQL extensions to the Cluster.

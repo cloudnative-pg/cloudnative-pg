@@ -62,7 +62,8 @@ func NewCmd() *cobra.Command {
 				return fmt.Errorf("failed to get cluster: %w", errCluster)
 			}
 
-			if err := archiver.Run(ctx, podName, pgData, cluster, args[0]); err != nil {
+			skipped, err := archiver.Run(ctx, podName, pgData, cluster, args[0])
+			if err != nil {
 				if errors.Is(err, errSwitchoverInProgress) {
 					contextLog.Warning("Refusing to archive WALs until the switchover is not completed",
 						"err", err)
@@ -73,6 +74,12 @@ func NewCmd() *cobra.Command {
 					contextLog.Error(reqErr, "while invoking the set wal archive condition endpoint")
 				}
 				return err
+			}
+
+			// This instance is not in charge of archiving: the WAL archive
+			// condition is owned by the instance that actually archives
+			if skipped {
+				return nil
 			}
 
 			if err := localClient.Cluster().SetWALArchiveStatusCondition(ctx, ""); err != nil {
