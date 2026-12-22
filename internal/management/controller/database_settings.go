@@ -248,6 +248,12 @@ func reconcileDatabaseSettings(
 	}
 
 	contextLogger := log.FromContext(ctx)
+	if readErr != nil {
+		// Every entry fails for this reason, so it is logged only once
+		contextLogger.Error(readErr, "while reading the settings of the database",
+			"database", databaseName)
+	}
+
 	statuses := make([]apiv1.DatabaseObjectStatus, 0, len(obj.Spec.Settings))
 	for _, setting := range obj.Spec.Settings {
 		err := readErr
@@ -255,6 +261,11 @@ func reconcileDatabaseSettings(
 			if statement := planDatabaseSetting(databaseName, setting, current); statement != "" {
 				if _, err = db.ExecContext(ctx, statement); err == nil {
 					contextLogger.Info("applied database setting",
+						"database", databaseName,
+						"setting", setting.Name,
+						"ensure", setting.Ensure)
+				} else {
+					contextLogger.Error(err, "while applying the database setting",
 						"database", databaseName,
 						"setting", setting.Name,
 						"ensure", setting.Ensure)
