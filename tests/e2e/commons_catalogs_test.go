@@ -20,11 +20,13 @@ SPDX-License-Identifier: Apache-2.0
 package e2e
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
+	corev1 "k8s.io/api/core/v1"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
@@ -60,29 +62,110 @@ func catalogExtensionsSupported() bool {
 	return !semver.MustParse(versions.Version).LessThan(semver.MustParse("1.29.0-0"))
 }
 
+// catalogRequirement says whether selectOfficialCatalog needs the official
+// catalogs to be installed in the test cluster
+type catalogRequirement bool
+
+const (
+	// catalogsRequired makes the spec fail when a catalog isn't installed
+	catalogsRequired catalogRequirement = true
+	// catalogsOptional skips the catalogs that aren't installed
+	catalogsOptional catalogRequirement = false
+)
+
 // selectOfficialCatalog picks the official catalog to create a cluster from,
-// for the PostgreSQL major under test. It returns the minimal catalog, with
-// useExtensionImage true, when it ships the extension for that major, the
-// operator reads extensions from the catalog, and image volumes work. The
-// cluster must then list the extension by name. Otherwise it returns the
-// standard catalog, which bundles the extension. It skips the spec when the
-// catalogs have no entry for the major.
-func selectOfficialCatalog(extension string) (catalogName string, useExtensionImage bool) {
+// for a test that needs the given extension on each of the given PostgreSQL
+// majors (a major upgrade needs both the starting and the target major in
+// the same catalog). It tries, in order:
+//
+//  1. the minimal catalog, when it ships the extension for every major, the
+//     operator supports catalog extensions, and the Kubernetes cluster
+//     supports image volumes. The extension image comes from the catalog;
+//  2. the standard catalog of standardFamily (empty for the PostgreSQL
+//     family), whose images bundle the extension, when it has an image for
+//     every major.
+//
+// It returns the reference to the catalog, for the first of the majors, and
+// the extensions the cluster must list: the given one when it comes from the
+// minimal catalog, none otherwise. The reference is nil when neither catalog
+// applies: the caller then skips the spec, or falls back to its own images.
+func selectOfficialCatalog(
+	extension, standardFamily string, requirement catalogRequirement, majors ...int,
+) (*apiv1.ImageCatalogRef, []apiv1.ExtensionConfiguration) {
+	lookup := func(family, catalogType string) *apiv1.ClusterImageCatalog {
+		catalog, err := env.OfficialCatalog(family, catalogType)
+		if errors.Is(err, environment.ErrOfficialCatalogNotInstalled) {
+			if requirement == catalogsOptional {
+				GinkgoWriter.Printf("Not using the catalog: %v\n", err)
+				return nil
+			}
+			Fail(fmt.Sprintf("%v: is it listed in IMAGE_CATALOGS_URLS?", err))
+		}
+		Expect(err).ToNot(HaveOccurred())
+		return catalog
+	}
+	forEveryMajor := func(check func(major int) bool) bool {
+		for _, major := range majors {
+			if !check(major) {
+				return false
+			}
+		}
+		return true
+	}
+	reference := func(catalog *apiv1.ClusterImageCatalog) *apiv1.ImageCatalogRef {
+		GinkgoWriter.Printf("Using the %s catalog for %s on PostgreSQL %v\n", catalog.Name, extension, majors)
+		return &apiv1.ImageCatalogRef{
+			TypedLocalObjectReference: corev1.TypedLocalObjectReference{
+				APIGroup: &apiv1.SchemeGroupVersion.Group,
+				Name:     catalog.Name,
+				Kind:     "ClusterImageCatalog",
+			},
+			Major: majors[0],
+		}
+	}
+
+	minimalCatalog := lookup("", environment.CatalogTypeMinimal)
+	standardCatalog := lookup(standardFamily, environment.CatalogTypeStandard)
+
+	shipsExtension := func(major int) bool {
+		extensions, _ := minimalCatalog.Spec.FindExtensionsForMajor(major)
+		return slices.ContainsFunc(extensions, func(ext apiv1.ExtensionConfiguration) bool {
+			return ext.Name == extension
+		})
+	}
+	if minimalCatalog != nil && forEveryMajor(shipsExtension) &&
+		catalogExtensionsSupported() && imageVolumesSupported() {
+		return reference(minimalCatalog), []apiv1.ExtensionConfiguration{{Name: extension}}
+	}
+
+	hasImage := func(major int) bool {
+		_, found := standardCatalog.Spec.FindImageForMajor(major)
+		return found
+	}
+	if standardCatalog != nil && forEveryMajor(hasImage) {
+		return reference(standardCatalog), nil
+	}
+
+	GinkgoWriter.Printf("No official catalog has %s for PostgreSQL %v\n", extension, majors)
+	return nil, nil
+}
+
+// requireOfficialCatalog is selectOfficialCatalog for a spec testing the
+// official catalogs on the PostgreSQL major under test:
+//   - the spec fails when the minimal or the standard catalog isn't installed;
+//   - the spec is skipped when both are installed but neither can provide
+//     the extension for the major.
+//
+// It returns the catalog reference for the cluster and the extensions to list
+// in its spec: the extension itself for the minimal catalog, none for the
+// standard one, whose images already include it.
+func requireOfficialCatalog(
+	extension, standardFamily string,
+) (*apiv1.ImageCatalogRef, []apiv1.ExtensionConfiguration) {
 	major := int(env.PostgresVersion) //nolint:gosec // a PostgreSQL major version is a small number
-
-	minimalCatalog, err := env.OfficialCatalog(environment.CatalogTypeMinimal)
-	Expect(err).ToNot(HaveOccurred())
-	minimalExtensions, _ := minimalCatalog.Spec.FindExtensionsForMajor(major)
-	if slices.ContainsFunc(minimalExtensions, func(ext apiv1.ExtensionConfiguration) bool {
-		return ext.Name == extension
-	}) && catalogExtensionsSupported() && imageVolumesSupported() {
-		return minimalCatalog.Name, true
+	catalogRef, extensions := selectOfficialCatalog(extension, standardFamily, catalogsRequired, major)
+	if catalogRef == nil {
+		Skip(fmt.Sprintf("No official catalog has %s for PostgreSQL %d", extension, major))
 	}
-
-	standardCatalog, err := env.OfficialCatalog(environment.CatalogTypeStandard)
-	Expect(err).ToNot(HaveOccurred())
-	if _, found := standardCatalog.Spec.FindImageForMajor(major); !found {
-		Skip(fmt.Sprintf("No official catalog entry for PostgreSQL %d", major))
-	}
-	return standardCatalog.Name, false
+	return catalogRef, extensions
 }

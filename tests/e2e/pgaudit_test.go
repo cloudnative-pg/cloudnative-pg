@@ -23,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -53,29 +52,16 @@ var _ = Describe("PGAudit", Label(tests.LabelPostgresConfiguration), func() {
 			Skip("Test depth is lower than the amount requested for this test")
 		}
 
-		catalogName, useExtensionImage := selectOfficialCatalog("pgaudit")
+		catalogRef, extensions := requireOfficialCatalog("pgaudit", "")
 		namespace, err := env.CreateUniqueTestNamespace(env.Ctx, env.Client, namespacePrefix)
 		Expect(err).ToNot(HaveOccurred())
-
-		var extensions []apiv1.ExtensionConfiguration
-		if useExtensionImage {
-			// The image comes from the catalog entry
-			extensions = []apiv1.ExtensionConfiguration{{Name: "pgaudit"}}
-		}
 
 		storageClass := env.DefaultStorageClass
 		cluster := &apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName},
 			Spec: apiv1.ClusterSpec{
-				Instances: 1,
-				ImageCatalogRef: &apiv1.ImageCatalogRef{
-					TypedLocalObjectReference: corev1.TypedLocalObjectReference{
-						APIGroup: &apiv1.SchemeGroupVersion.Group,
-						Name:     catalogName,
-						Kind:     "ClusterImageCatalog",
-					},
-					Major: int(env.PostgresVersion),
-				},
+				Instances:       1,
+				ImageCatalogRef: catalogRef,
 				PostgresConfiguration: apiv1.PostgresConfiguration{
 					Extensions: extensions,
 					// Setting a pgaudit parameter makes the operator preload
