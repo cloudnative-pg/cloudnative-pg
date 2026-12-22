@@ -25,16 +25,16 @@ import (
 )
 
 func FuzzCreatePostgresqlConfigurationSanitization(f *testing.F) {
-	f.Add(uint8(17), "off", "target_name", "128MB", "internal'value", true, false, false, false, false)
-	f.Add(uint8(14), "on", "", "256MB", "", false, true, true, false, false)
-	f.Add(uint8(16), "off", "restore_target", "512MB", "quoted'value", false, false, false, true, true)
-	f.Add(uint8(15), "on", "", "64MB", "with\nnewline\tand\\backslash", true, false, false, false, true)
+	f.Add(uint8(17), "off", "target_name", "128MB", "internal'value", "always", true, false, false)
+	f.Add(uint8(14), "on", "", "256MB", "", "on", false, true, false)
+	f.Add(uint8(16), "off", "restore_target", "512MB", "quoted'value", "off", false, false, true)
+	f.Add(uint8(15), "on", "", "64MB", "with\nnewline\tand\\backslash", "", true, false, true)
 
 	f.Fuzz(func(
 		t *testing.T,
 		majorSeed uint8,
-		sslValue, recoveryTargetName, sharedBuffers, internalValue string,
-		includingMandatory, preserveFixedSettingsFromUser, isReplicaCluster, isWalArchivingDisabled, alterSystemEnabled bool,
+		sslValue, recoveryTargetName, sharedBuffers, internalValue, archiveMode string,
+		includingMandatory, preserveFixedSettingsFromUser, alterSystemEnabled bool,
 	) {
 		majorVersion := 13 + int(majorSeed%6)
 
@@ -43,8 +43,7 @@ func FuzzCreatePostgresqlConfigurationSanitization(f *testing.F) {
 			MajorVersion:                  majorVersion,
 			IncludingMandatory:            includingMandatory,
 			PreserveFixedSettingsFromUser: preserveFixedSettingsFromUser,
-			IsReplicaCluster:              isReplicaCluster,
-			IsWalArchivingDisabled:        isWalArchivingDisabled,
+			ArchiveMode:                   archiveMode,
 			IsAlterSystemEnabled:          alterSystemEnabled,
 			UserSettings: map[string]string{
 				"ssl":                  sslValue,
@@ -54,7 +53,7 @@ func FuzzCreatePostgresqlConfigurationSanitization(f *testing.F) {
 		})
 
 		checkFixedSettings(t, cfg, sslValue, recoveryTargetName, includingMandatory, preserveFixedSettingsFromUser)
-		checkArchiveMode(t, cfg, isWalArchivingDisabled, isReplicaCluster)
+		checkArchiveMode(t, cfg, archiveMode)
 		checkAlterSystem(t, cfg, majorVersion, includingMandatory, alterSystemEnabled)
 
 		cfg.OverwriteConfig("custom.fuzz_value", internalValue)
@@ -104,14 +103,11 @@ func checkFixedSettings(
 	}
 }
 
-func checkArchiveMode(t *testing.T, cfg *PgConfiguration, isWalArchivingDisabled, isReplicaCluster bool) {
+func checkArchiveMode(t *testing.T, cfg *PgConfiguration, archiveMode string) {
 	t.Helper()
-	want := "on"
-	switch {
-	case isWalArchivingDisabled:
-		want = "off"
-	case isReplicaCluster:
-		want = "always"
+	want := archiveMode
+	if want == "" {
+		want = ArchiveModeOff
 	}
 	if got := cfg.GetConfig("archive_mode"); got != want {
 		t.Fatalf("archive_mode mismatch: got %q want %q", got, want)

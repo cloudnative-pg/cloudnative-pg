@@ -344,6 +344,27 @@ prevent the operator from reconciling the cluster. It is reported by a warning
 when the cluster is created or updated.
 :::
 
+#### Change of the default `archive_mode`
+
+CloudNativePG 1.32.0 introduces the `.spec.postgresql.walArchive` field, which
+controls WAL archiving and the PostgreSQL `archive_mode` setting. The new
+default, `auto`, sets `archive_mode` to `always` on every instance when a plugin
+is enabled in `.spec.plugins`, and to `off` otherwise. Before, `archive_mode`
+was `on` on the instances of a primary cluster and `always` on those of a
+replica cluster. The operator, not PostgreSQL, now decides which instance
+archives, so promoting a replica cluster no longer requires a restart.
+
+Since `archive_mode` can only be changed at server start, this change triggers
+a **one-time rolling update** of every cluster as part of the upgrade. The
+field does not exist in the previous versions, so it cannot be set before
+upgrading to avoid the restart. Setting `.spec.postgresql.walArchive` to
+`primary` afterwards restores the previous value on a primary cluster, but
+changing `archive_mode` again triggers another rolling update.
+See ["WAL archiving"](wal_archiving.md#controlling-wal-archiving) for details.
+
+The `cnpg.io/skipWalArchiving` annotation is deprecated in favor of
+`.spec.postgresql.walArchive: off`.
+
 ### Upgrading to 1.31.0
 
 :::warning

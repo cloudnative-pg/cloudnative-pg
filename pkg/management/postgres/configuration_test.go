@@ -211,6 +211,32 @@ var _ = Describe("Test building of the list of temporary tablespaces", func() {
 	})
 })
 
+var _ = Describe("archive_mode", func() {
+	// The defaulting stores the archive_mode that previous releases compute,
+	// which differs from the effective one: the effective one must win.
+	DescribeTable("uses the effective value, not the stored one",
+		func(ctx SpecContext, preserveUserSettings bool) {
+			cluster := &apiv1.Cluster{
+				ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
+				Spec: apiv1.ClusterSpec{
+					Plugins: []apiv1.PluginConfiguration{{Name: "any.plugin", Enabled: ptr.To(true)}},
+				},
+			}
+			cluster.Default()
+			Expect(cluster.Spec.PostgresConfiguration.Parameters).To(HaveKeyWithValue("archive_mode", "on"))
+
+			config, _, err := createPostgresqlConfiguration(
+				ctx, cluster, preserveUserSettings, 17,
+				postgres.OperationType_TYPE_UNSPECIFIED,
+			)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(config).To(ContainSubstring("archive_mode = 'always'"))
+		},
+		Entry("when the user settings are preserved", true),
+		Entry("when the mandatory settings are applied", false),
+	)
+})
+
 var _ = Describe("recovery_min_apply_delay", func() {
 	defaultVersion, err := version.FromTag(reference.New(versions.DefaultImageName).Tag)
 	Expect(err).ToNot(HaveOccurred())

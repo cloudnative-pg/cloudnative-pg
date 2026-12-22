@@ -289,7 +289,10 @@ CloudNativePG manages the following predefined annotations:
     check enabled, and creating or updating the `Cluster` returns a warning.
 
 `cnpg.io/skipWalArchiving`
-:   When set to `enabled` on a `Cluster` resource, the operator disables WAL archiving.
+:   **Deprecated**: use `.spec.postgresql.walArchive: off` instead, see
+    ["WAL archiving"](wal_archiving.md#controlling-wal-archiving).
+    When set to `enabled` on a `Cluster` resource, and `.spec.postgresql.walArchive`
+    is `auto`, the operator disables WAL archiving.
     This will set `archive_mode` to `off` and require a restart of all PostgreSQL
     instances. Use at your own risk.
 
