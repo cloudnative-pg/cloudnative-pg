@@ -115,6 +115,10 @@ In case continuous backup is configured in the cluster, CloudNativePG
 transparently configures replicas to take advantage of `restore_command` when in
 continuous recovery. As a result, PostgreSQL can use the WAL archive as a
 fallback option whenever pulling WALs via streaming replication fails.
+When there is nothing to restore from (no object store, no plugin, and no
+replica cluster source with an object store), replicas are configured without
+a `restore_command` and rely on streaming replication alone, so recovery does
+not pay a failed restore attempt for every WAL segment.
 
 PostgreSQL switches a standby from the WAL archive back to streaming
 replication only when `restore_command` fails. While the archive keeps up with

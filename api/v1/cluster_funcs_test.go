@@ -71,6 +71,71 @@ var _ = Describe("PostgreSQL cluster type", func() {
 	})
 })
 
+var _ = Describe("HasWALRestoreSource", func() {
+	var cluster *Cluster
+
+	BeforeEach(func() {
+		cluster = &Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example"},
+			Status:     ClusterStatus{CurrentPrimary: "cluster-example-1"},
+		}
+	})
+
+	It("is false with no backup, no plugins and no replica source", func() {
+		Expect(cluster.HasWALRestoreSource()).To(BeFalse())
+	})
+
+	It("is false when backup is set without an object store", func() {
+		cluster.Spec.Backup = &BackupConfiguration{}
+		Expect(cluster.HasWALRestoreSource()).To(BeFalse())
+	})
+
+	It("is true before a primary is elected", func() {
+		cluster.Status.CurrentPrimary = ""
+		Expect(cluster.HasWALRestoreSource()).To(BeTrue())
+	})
+
+	It("is true with an in-tree object store", func() {
+		cluster.Spec.Backup = &BackupConfiguration{
+			BarmanObjectStore: &BarmanObjectStoreConfiguration{},
+		}
+		Expect(cluster.HasWALRestoreSource()).To(BeTrue())
+	})
+
+	It("is true with an enabled plugin", func() {
+		cluster.Spec.Plugins = []PluginConfiguration{{Name: "barman-cloud.cloudnative-pg.io"}}
+		Expect(cluster.HasWALRestoreSource()).To(BeTrue())
+	})
+
+	It("is false with only a disabled plugin", func() {
+		cluster.Spec.Plugins = []PluginConfiguration{
+			{Name: "barman-cloud.cloudnative-pg.io", Enabled: ptr.To(false)},
+		}
+		Expect(cluster.HasWALRestoreSource()).To(BeFalse())
+	})
+
+	It("is true for a replica cluster whose source has an object store", func() {
+		cluster.Spec.ReplicaCluster = &ReplicaClusterConfiguration{
+			Enabled: ptr.To(true),
+			Source:  "origin",
+		}
+		cluster.Spec.ExternalClusters = []ExternalCluster{{
+			Name:              "origin",
+			BarmanObjectStore: &BarmanObjectStoreConfiguration{},
+		}}
+		Expect(cluster.HasWALRestoreSource()).To(BeTrue())
+	})
+
+	It("is false for a streaming-only replica cluster", func() {
+		cluster.Spec.ReplicaCluster = &ReplicaClusterConfiguration{
+			Enabled: ptr.To(true),
+			Source:  "origin",
+		}
+		cluster.Spec.ExternalClusters = []ExternalCluster{{Name: "origin"}}
+		Expect(cluster.HasWALRestoreSource()).To(BeFalse())
+	})
+})
+
 var _ = Describe("Smart shutdown timeout", func() {
 	It("defaults to 0 when unset", func() {
 		cluster := Cluster{}
