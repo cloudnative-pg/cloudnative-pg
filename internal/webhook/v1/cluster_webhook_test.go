@@ -529,6 +529,7 @@ var _ = Describe("configuration change validation", func() {
 						"work_mem":                      "16MB",
 						"auto_explain.log_min_duration": "100ms",
 						"some$ext.param$1":              "value",
+						"DateStyle":                     "ISO, DMY",
 					},
 				},
 				StorageConfiguration: apiv1.StorageConfiguration{
@@ -563,6 +564,27 @@ var _ = Describe("configuration change validation", func() {
 		Entry("with PostgreSQL 17, which has the parameter", "ghcr.io/cloudnative-pg/postgresql:17.0"),
 		Entry("with PostgreSQL 16, which doesn't", "ghcr.io/cloudnative-pg/postgresql:16.0"),
 	)
+
+	It("ignores the case of the name when looking for fixed parameters", func() {
+		clusterNew := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Parameters: map[string]string{
+						"Archive_Command": "/bin/true",
+						// same value the operator sets, accepted as `archive_mode` is
+						"Archive_Mode": "on",
+					},
+				},
+				StorageConfiguration: apiv1.StorageConfiguration{
+					Size: "10Gi",
+				},
+			},
+		}
+		errs := v.validateConfiguration(clusterNew)
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Field).To(Equal("spec.postgresql.parameters.Archive_Command"))
+		Expect(errs[0].Detail).To(ContainSubstring("Can't set fixed configuration parameter"))
+	})
 
 	DescribeTable("rejects a parameter name that could inject a directive",
 		func(key string) {

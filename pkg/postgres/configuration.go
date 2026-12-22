@@ -691,7 +691,8 @@ func CreatePostgresqlConfiguration(info ConfigurationInfo) *PgConfiguration {
 	// Apply all the values from the user, overriding defaults,
 	// ignoring those which are fixed if ignoreFixedSettingsFromUser is true
 	for key, value := range info.UserSettings {
-		_, isFixed := FixedConfigurationParameters[key]
+		// PostgreSQL ignores the case of the parameter names
+		_, isFixed := FixedConfigurationParameters[strings.ToLower(key)]
 		if isFixed && ignoreFixedSettingsFromUser {
 			continue
 		}
