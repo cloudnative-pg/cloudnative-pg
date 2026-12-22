@@ -587,3 +587,52 @@ var _ = Describe("ensureServiceAccountPullSecret", func() {
 		Expect(remoteSecret).ToNot(BeEquivalentTo(remoteSecretAfter))
 	})
 })
+
+var _ = Describe("pooler update preserves rollout restart annotation", func() {
+	var env *testingEnvironment
+
+	AfterEach(func() {
+		configuration.Current = configuration.NewConfiguration()
+	})
+
+	BeforeEach(func() {
+		env = buildTestEnvironment()
+		configuration.Current = configuration.NewConfiguration()
+	})
+
+	It("keeps kubectl.kubernetes.io/restartedAt on the pod template across a pooler change", func() {
+		ctx := context.Background()
+		namespace := newFakeNamespace(env.client)
+		cluster := newFakeCNPGCluster(env.client, namespace)
+		pooler := newFakePooler(env.client, cluster)
+		res := &poolerManagedResources{Deployment: nil, Cluster: cluster}
+
+		By("creating the deployment", func() {
+			err := env.poolerReconciler.updateDeployment(ctx, pooler, res)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		By("simulating kubectl rollout restart on the live deployment", func() {
+			deployment := getPoolerDeployment(ctx, env.client, pooler)
+			if deployment.Spec.Template.Annotations == nil {
+				deployment.Spec.Template.Annotations = map[string]string{}
+			}
+			deployment.Spec.Template.Annotations[utils.ClusterRestartAnnotationName] = "2026-12-10T00:00:00Z"
+			err := env.client.Update(ctx, deployment)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		By("changing the pooler spec and reconciling", func() {
+			poolerUpdate := pooler.DeepCopy()
+			poolerUpdate.Spec.Instances = ptr.To(int32(3))
+			err := env.poolerReconciler.updateDeployment(ctx, poolerUpdate, res)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		By("keeping the restartedAt annotation on the pod template", func() {
+			afterDep := getPoolerDeployment(ctx, env.client, pooler)
+			Expect(afterDep.Spec.Template.Annotations[utils.ClusterRestartAnnotationName]).
+				To(Equal("2026-12-10T00:00:00Z"))
+		})
+	})
+})
