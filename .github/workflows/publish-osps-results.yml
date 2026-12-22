@@ -41,12 +41,9 @@ jobs:
     permissions:
       contents: read # The scanner reads this repository through the job token
       id-token: write # Trusted publishing to the hub and the Sigstore signing identity
-      # The called workflow's report job declares it, and GitHub checks every
-      # called job at startup, even one that upload-sarif: false skips.
-      security-events: write
     # By tag, not SHA, on purpose: the hub compares the signing certificate's
     # workflow ref to this exact tag and rejects a SHA-pinned call.
-    uses: revanite-io/pvtr-publish-results/.github/workflows/publish.yml@v1 # zizmor: ignore[unpinned-uses] the hub requires the tag
+    uses: revanite-io/pvtr-publish-results/.github/workflows/publish.yml@v2 # zizmor: ignore[unpinned-uses] the hub requires the tag
     with:
       target: cloudnative-pg/cloudnative-pg@${{ needs.version.outputs.version }}
       license: CC0-1.0 # SPDX expression the result is published under
