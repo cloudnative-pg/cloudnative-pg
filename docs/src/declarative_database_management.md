@@ -368,7 +368,7 @@ following example:
 spec:
   settings:
     - name: search_path
-      value: app, public
+      value: app
     - name: statement_timeout
       value: 30s
     - name: work_mem
@@ -390,11 +390,11 @@ Each setting entry supports the following properties:
 
 The value of `search_path`, `session_preload_libraries`,
 `local_preload_libraries` and `output_plugin_libraries` is a list of elements
-separated by commas, such as `app, public`. Enclose in double quotes an element
-that contains a comma or, for `search_path`, upper case letters to preserve, as
-in `"MySchema", public`. For these parameters an empty value sets the empty
-list, while for any other parameter it is passed to PostgreSQL as an empty
-string.
+separated by commas, such as `app, extensions`. Enclose in double quotes an
+element that contains a comma or, for `search_path`, upper case letters to
+preserve, as in `"MySchema", extensions`. For these parameters an empty value
+sets the empty list, while for any other parameter it is passed to PostgreSQL
+as an empty string.
 
 CloudNativePG reads the settings currently stored for the database in the
 `pg_db_role_setting` catalog and runs `ALTER DATABASE` only when it is needed.
