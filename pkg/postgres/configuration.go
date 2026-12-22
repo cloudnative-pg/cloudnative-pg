@@ -496,6 +496,7 @@ var (
 		"unix_socket_permissions":   blockedConfigurationParameter,
 
 		// The following parameters need a reload to be applied
+		"allow_alter_system":                     fixedConfigurationParameter,
 		"archive_cleanup_command":                blockedConfigurationParameter,
 		"archive_command":                        fixedConfigurationParameter,
 		"log_destination":                        blockedConfigurationParameter,

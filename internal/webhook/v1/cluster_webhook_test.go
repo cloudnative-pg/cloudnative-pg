@@ -539,6 +539,31 @@ var _ = Describe("configuration change validation", func() {
 		Expect(v.validateConfiguration(clusterNew)).To(BeEmpty())
 	})
 
+	DescribeTable("rejects allow_alter_system, which is controlled by enableAlterSystem",
+		func(image string) {
+			clusterNew := &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					ImageName: image,
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Parameters: map[string]string{
+							"allow_alter_system": "on",
+						},
+					},
+					StorageConfiguration: apiv1.StorageConfiguration{
+						Size: "10Gi",
+					},
+				},
+			}
+			errs := v.validateConfiguration(clusterNew)
+			Expect(errs).To(HaveLen(1))
+			Expect(errs[0].Type).To(Equal(field.ErrorTypeInvalid))
+			Expect(errs[0].Field).To(Equal("spec.postgresql.parameters.allow_alter_system"))
+			Expect(errs[0].Detail).To(ContainSubstring("Can't set fixed configuration parameter"))
+		},
+		Entry("with PostgreSQL 17, which has the parameter", "ghcr.io/cloudnative-pg/postgresql:17.0"),
+		Entry("with PostgreSQL 16, which doesn't", "ghcr.io/cloudnative-pg/postgresql:16.0"),
+	)
+
 	DescribeTable("rejects a parameter name that could inject a directive",
 		func(key string) {
 			clusterNew := &apiv1.Cluster{
