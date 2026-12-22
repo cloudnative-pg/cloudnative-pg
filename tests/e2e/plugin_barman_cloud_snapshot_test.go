@@ -25,7 +25,6 @@ import (
 	"strings"
 	"time"
 
-	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	k8client "sigs.k8s.io/controller-runtime/pkg/client"
@@ -39,6 +38,7 @@ import (
 	clusterasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/cluster"
 	objectstoreasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/objectstore"
 	pgasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/postgres"
+	storageasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/storage"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/exec"
@@ -65,26 +65,6 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 				Skip("Test depth is lower than the amount requested for this test")
 			}
 		})
-
-		// getSnapshots lists the VolumeSnapshots produced by a given backup of a
-		// cluster, so their names can be fed to the recovery manifests.
-		getSnapshots := func(
-			backupName string,
-			clusterName string,
-			namespace string,
-		) (volumesnapshotv1.VolumeSnapshotList, error) {
-			var snapshotList volumesnapshotv1.VolumeSnapshotList
-			err := env.Client.List(env.Ctx, &snapshotList, k8client.InNamespace(namespace),
-				k8client.MatchingLabels{
-					utils.ClusterLabelName:    clusterName,
-					utils.BackupNameLabelName: backupName,
-				})
-			if err != nil {
-				return snapshotList, err
-			}
-
-			return snapshotList, nil
-		}
 
 		// takeVolumeSnapshotBackup creates a volumeSnapshot-method backup of the
 		// cluster on the given target and waits for it to complete with the given
@@ -136,14 +116,8 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 		// them through template substitution.
 		captureSnapshotNames := func(backup *apiv1.Backup, clusterName, namespace, dataEnv, walEnv string) {
 			GinkgoHelper()
-			snapshotList, err := getSnapshots(backup.Name, clusterName, namespace)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(snapshotList.Items).To(HaveLen(len(backup.Status.BackupSnapshotStatus.Elements)))
-
-			Expect(storage.SetSnapshotTemplateVariables(&snapshotList, backup, storage.SnapshotTemplateVariables{
-				DataSnapshot: dataEnv,
-				WalSnapshot:  walEnv,
-			})).To(Succeed())
+			storageasserts.AssertSnapshotTemplateVariables(env, namespace, clusterName, backup,
+				storage.SnapshotTemplateVariables{DataSnapshot: dataEnv, WalSnapshot: walEnv})
 		}
 
 		// insertDataAndArchiveWAL writes rows into tableName (optionally creating it
@@ -423,8 +397,7 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 
 				By("fetching the volume snapshots", func() {
 					captureSnapshotNames(backupTaken, clusterName, namespace, snapshotDataEnv, snapshotWalEnv)
-					snapshotList, err := getSnapshots(backupTaken.Name, clusterName, namespace)
-					Expect(err).ToNot(HaveOccurred())
+					snapshotList := storageasserts.AssertBackupSnapshots(env, namespace, clusterName, backupTaken)
 					Expect(snapshotList.Items).To(HaveLen(1))
 					Expect(snapshotList.Items[0].Annotations).To(
 						HaveKeyWithValue(utils.IsOnlineBackupLabelName, "true"))

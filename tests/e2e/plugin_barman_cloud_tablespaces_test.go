@@ -24,18 +24,16 @@ import (
 	"time"
 
 	pgTime "github.com/cloudnative-pg/machinery/pkg/postgres/time"
-	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
-	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/config"
 	backupasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/backup"
 	clusterasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/cluster"
 	objectstoreasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/objectstore"
 	pgasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/postgres"
+	storageasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/storage"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/internal/resources"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
@@ -271,7 +269,7 @@ var _ = Describe("plugin-barman-cloud tablespaces volume snapshot backup and res
 			backupasserts.AssertBackupConditionInClusterStatus(env, namespace, clusterName)
 
 			By("checking that volumeSnapshots are properly labeled", func() {
-				assertVolumeSnapshotsAreLabeled(namespace, clusterName, backupObject)
+				storageasserts.AssertVolumeSnapshotsAreLabeled(env, namespace, clusterName, backupObject)
 				// 3 snapshots: PGDATA and the 2 tablespaces, the WAL volume is skipped.
 				Expect(backupObject.Status.BackupSnapshotStatus.Elements).To(HaveLen(3))
 			})
@@ -313,7 +311,7 @@ var _ = Describe("plugin-barman-cloud tablespaces volume snapshot backup and res
 				}, testTimeouts[timeouts.VolumeSnapshotIsReady]).Should(Succeed())
 			})
 
-			assertVolumeSnapshotsAreLabeled(namespace, clusterName, standbyBackup)
+			storageasserts.AssertVolumeSnapshotsAreLabeled(env, namespace, clusterName, standbyBackup)
 		})
 
 		It("restores a cluster from the volume snapshot backup", func() {
@@ -368,15 +366,12 @@ var _ = Describe("plugin-barman-cloud tablespaces volume snapshot backup and res
 			})
 
 			By("exporting the volume snapshot names to the recovery manifest", func() {
-				snapshotList, err := getSnapshots(backupName, clusterName, namespace)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(snapshotList.Items).To(HaveLen(len(backupObject.Status.BackupSnapshotStatus.Elements)))
-				Expect(storage.SetSnapshotTemplateVariables(&snapshotList, backupObject,
+				storageasserts.AssertSnapshotTemplateVariables(env, namespace, clusterName, backupObject,
 					storage.SnapshotTemplateVariables{
 						DataSnapshot:             snapshotDataEnv,
 						WalSnapshot:              snapshotWalEnv,
 						TablespaceSnapshotPrefix: snapshotTbsEnv,
-					})).To(Succeed())
+					})
 			})
 
 			pitrClusterName, err := yaml.GetResourceNameFromYAML(env.Scheme, pitrManifest)
@@ -391,22 +386,6 @@ var _ = Describe("plugin-barman-cloud tablespaces volume snapshot backup and res
 			assertTablespacesRestoredCluster(namespace, pitrClusterName, 4, table1, table2)
 		})
 	})
-
-// assertVolumeSnapshotsAreLabeled verifies that every volume snapshot produced
-// by the given backup is named after the cluster and carries the cluster and
-// backup labels.
-func assertVolumeSnapshotsAreLabeled(namespace, clusterName string, backup *apiv1.Backup) {
-	GinkgoHelper()
-	Eventually(func(g Gomega) {
-		for _, snapshot := range backup.Status.BackupSnapshotStatus.Elements {
-			volumeSnapshot, err := backups.GetVolumeSnapshot(env.Ctx, env.Client, namespace, snapshot.Name)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(volumeSnapshot.Name).Should(ContainSubstring(clusterName))
-			g.Expect(volumeSnapshot.Labels[utils.BackupNameLabelName]).To(BeEquivalentTo(backup.Name))
-			g.Expect(volumeSnapshot.Labels[utils.ClusterLabelName]).To(BeEquivalentTo(clusterName))
-		}
-	}).Should(Succeed())
-}
 
 // assertTablespacesRestoredCluster verifies that a cluster restored from a
 // backup has the tablespaces mounted, their PVCs and data directories in place,
@@ -430,22 +409,4 @@ func assertTablespacesRestoredCluster(namespace, clusterName string, expectedRow
 			}, expectedRows)
 		}
 	})
-}
-
-func getSnapshots(
-	backupName string,
-	clusterName string,
-	namespace string,
-) (volumesnapshotv1.VolumeSnapshotList, error) {
-	var snapshotList volumesnapshotv1.VolumeSnapshotList
-	err := env.Client.List(env.Ctx, &snapshotList, client.InNamespace(namespace),
-		client.MatchingLabels{
-			utils.ClusterLabelName:    clusterName,
-			utils.BackupNameLabelName: backupName,
-		})
-	if err != nil {
-		return snapshotList, err
-	}
-
-	return snapshotList, nil
 }

@@ -147,6 +147,22 @@ func SetSnapshotTemplateVariables(
 	return nil
 }
 
+// GetBackupSnapshots lists the VolumeSnapshots produced by the given backup
+// of the given cluster
+func GetBackupSnapshots(
+	ctx context.Context,
+	crudClient client.Client,
+	namespace, clusterName, backupName string,
+) (volumesnapshotv1.VolumeSnapshotList, error) {
+	var snapshotList volumesnapshotv1.VolumeSnapshotList
+	err := crudClient.List(ctx, &snapshotList, client.InNamespace(namespace),
+		client.MatchingLabels{
+			utils.ClusterLabelName:    clusterName,
+			utils.BackupNameLabelName: backupName,
+		})
+	return snapshotList, err
+}
+
 // GetPVCList gathers the current list of PVCs in a namespace
 func GetPVCList(
 	ctx context.Context,
