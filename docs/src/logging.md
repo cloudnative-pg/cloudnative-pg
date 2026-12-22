@@ -130,8 +130,15 @@ extension across all databases within the cluster.
     in all databases within the cluster that accept connections.
 :::
 
+The default `minimal` image does not include PGAudit. Add it as an
+[image volume extension](imagevolume_extensions.md), or use an operand image
+that bundles it.
+
 The following example demonstrates a PostgreSQL `Cluster` deployment with
-PGAudit enabled and configured:
+PGAudit enabled and configured. It takes the operand image and the `pgaudit`
+extension image from the official `postgresql-minimal-trixie` catalog, which
+must be installed from the
+[`image-catalogs-extensions` directory](image_catalog.md#cloudnativepg-catalogs):
 
 ```yaml
 apiVersion: postgresql.cnpg.io/v1
@@ -141,7 +148,15 @@ metadata:
 spec:
   instances: 3
 
+  imageCatalogRef:
+    apiGroup: postgresql.cnpg.io
+    kind: ClusterImageCatalog
+    name: postgresql-minimal-trixie
+    major: 19
+
   postgresql:
+    extensions:
+      - name: pgaudit
     parameters:
       "pgaudit.log": "all, -misc"
       "pgaudit.log_catalog": "off"

@@ -177,7 +177,13 @@ The script can be configured through the following environment variables:
 - `POSTGRES_IMG`: the PostgreSQL image used by default in the clusters, i.e.
   the image actually under test
 - `E2E_PRE_ROLLING_UPDATE_IMG`: test a rolling upgrade from this version to the
-  latest minor
+  latest minor. Defaults to the same major and flavor as `POSTGRES_IMG`,
+  without the minor and the build timestamp (e.g. `19-minimal-trixie`). A
+  prerelease keeps its marker (e.g. `19beta1-minimal-trixie`). Set it
+  explicitly when the default is the same as `POSTGRES_IMG` (bare major tag,
+  prerelease without timestamp): the rolling update specs then have nothing to
+  roll. When unset, local runs do not preload this image into the cluster:
+  the nodes pull it on demand
 - `POSTGRES_IMG_REPOSITORY`: repository used to build the PostgreSQL images
   the suite needs but is not testing — currently only the major upgrade
   tests' starting-version images (see `env.OfficialStandardImageName` and
@@ -309,8 +315,8 @@ the file. All fields are optional:
 
 ``` yaml
 postgres:
-  image: ghcr.io/cloudnative-pg/postgresql:18.1-standard-trixie
-  preRollingUpdateImage: ghcr.io/cloudnative-pg/postgresql:18
+  image: ghcr.io/cloudnative-pg/postgresql:18.1-minimal-trixie
+  preRollingUpdateImage: ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie
   imageRepository: ghcr.io/cloudnative-pg/postgresql
   postgisImageRepository: ghcr.io/cloudnative-pg/postgis
 imageCatalogs:

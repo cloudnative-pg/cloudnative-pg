@@ -231,7 +231,7 @@ case "$ACTION" in
         echo "--- IMAGE & BUILD ARTIFACTS ---"
         echo "CONTROLLER_IMG (default):   $(print_image)"
         echo "POSTGRES_IMG:               ${POSTGRES_IMG}"
-        echo "E2E_PRE_ROLLING_UPDATE_IMG: ${E2E_PRE_ROLLING_UPDATE_IMG}"
+        echo "E2E_PRE_ROLLING_UPDATE_IMG: ${E2E_PRE_ROLLING_UPDATE_IMG:-}"
         echo "RUSTFS_IMG:                 ${RUSTFS_IMG}"
         echo "AWSCLI_IMG:                 ${AWSCLI_IMG}"
         echo "HELPER_IMGS count:          ${#HELPER_IMGS[@]}"

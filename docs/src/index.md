@@ -99,7 +99,10 @@ Three image flavors are available, each extending the previous one:
     images with the Barman Cloud plugin, or another supported backup solution.
 :::
 
-By default, this version of CloudNativePG deploys `ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie`.
+By default, this version of CloudNativePG deploys `ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie`.
+The `minimal` images ship only the `C`, `C.UTF-8` and `POSIX` locales and no
+third-party extensions, which you can add as
+[image volume extensions](imagevolume_extensions.md).
 
 All images are signed and shipped with SBOM and provenance attestations.
 Weekly automated builds ensure that critical vulnerabilities (CVEs) are promptly fixed.

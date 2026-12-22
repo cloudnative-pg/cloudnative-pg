@@ -34,7 +34,6 @@ export CLUSTER_NAME=${CLUSTER_NAME:-pg-operator-e2e-${K8S_VERSION//./-}}
 # Postgres Image
 # Uses awk and tr to ensure clean string extraction, avoiding whitespace/CR issues.
 export POSTGRES_IMG=${POSTGRES_IMG:-$(grep 'DefaultImageName.*=' "${ROOT_DIR}/pkg/versions/versions.go" | awk -F '"' '{print $2}' | tr -d '[:space:]')}
-export E2E_PRE_ROLLING_UPDATE_IMG=${E2E_PRE_ROLLING_UPDATE_IMG:-${POSTGRES_IMG%.*}}
 
 # PGBouncer Image
 export PGBOUNCER_IMG=${PGBOUNCER_IMG:-$(grep 'DefaultPgbouncerImage.*=' "${ROOT_DIR}/pkg/versions/versions.go" | awk -F '"' '{print $2}' | tr -d '[:space:]')}
@@ -81,7 +80,7 @@ if [ -z "${BUSYBOX_IMG}" ]; then
 fi
 
 # Define the full array of helper images used by load-helper-images
-HELPER_IMGS=("$POSTGRES_IMG" "$E2E_PRE_ROLLING_UPDATE_IMG" "$PGBOUNCER_IMG" "$RUSTFS_IMG" "$AWSCLI_IMG" "$BUSYBOX_IMG" "$APACHE_IMG")
+HELPER_IMGS=("$POSTGRES_IMG" ${E2E_PRE_ROLLING_UPDATE_IMG:+"$E2E_PRE_ROLLING_UPDATE_IMG"} "$PGBOUNCER_IMG" "$RUSTFS_IMG" "$AWSCLI_IMG" "$BUSYBOX_IMG" "$APACHE_IMG")
 export HELPER_IMGS
 
 # Testing the upgrade will require generating a second operator image, `-prime`

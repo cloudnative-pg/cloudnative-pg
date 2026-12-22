@@ -25,8 +25,12 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 
+	"github.com/cloudnative-pg/machinery/pkg/image/reference"
+	"github.com/cloudnative-pg/machinery/pkg/postgres/version"
 	"sigs.k8s.io/yaml"
 
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
@@ -107,8 +111,9 @@ type PostgresConfiguration struct {
 	Image string `json:"image,omitempty"`
 
 	// PreRollingUpdateImage is the image the rolling update tests start
-	// from before updating to Image. When empty, tests exercising a
-	// rolling update fall back to Image.
+	// from before updating to Image. Defaults to the same repository,
+	// major version and flavor as Image (e.g. 19-minimal-trixie). It stays
+	// empty when the tag of Image has no version.
 	PreRollingUpdateImage string `json:"preRollingUpdateImage,omitempty"`
 
 	// ImageRepository is the repository the official PostgreSQL images are
@@ -241,6 +246,9 @@ func (c *Config) setDefaults() {
 	if c.Postgres.Image == "" {
 		c.Postgres.Image = versions.DefaultImageName
 	}
+	if c.Postgres.PreRollingUpdateImage == "" {
+		c.Postgres.PreRollingUpdateImage = preRollingUpdateImage(c.Postgres.Image)
+	}
 	if c.Postgres.ImageRepository == "" {
 		c.Postgres.ImageRepository = "ghcr.io/cloudnative-pg/postgresql"
 	}
@@ -259,6 +267,33 @@ func (c *Config) setDefaults() {
 	if c.CloudVendor == "" {
 		c.CloudVendor = VendorKind
 	}
+}
+
+// preRollingUpdateImage returns the image with the same repository, major
+// version and flavor as image, without minor version, build timestamp and
+// digest. A prerelease keeps its marker, because the bare major tag does not
+// exist until the first release (19beta1-minimal-trixie, not
+// 19-minimal-trixie). It returns "" when the tag of image has no version.
+//
+// It is meant for the tags of the PostgreSQL images. Other tags may have
+// numeric parts with a different meaning, like the PostGIS version in
+// postgis:18-3-system-trixie, which it drops as well.
+func preRollingUpdateImage(image string) string {
+	ref := reference.New(image)
+	if _, err := version.FromTag(ref.Tag); err != nil {
+		return ""
+	}
+
+	pgVersion, variant, _ := strings.Cut(ref.Tag, "-")
+	tag, _, _ := strings.Cut(pgVersion, ".")
+	for part := range strings.SplitSeq(variant, "-") {
+		// In a PostgreSQL image tag a numeric part is a build timestamp
+		if _, err := strconv.ParseUint(part, 10, 64); part != "" && err != nil {
+			tag += "-" + part
+		}
+	}
+
+	return ref.Name + ":" + tag
 }
 
 // Set installs cfg as the configuration returned by Current
