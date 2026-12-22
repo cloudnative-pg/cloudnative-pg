@@ -95,6 +95,10 @@ func (r *Cluster) setDefaults(preserveUserSettings bool) {
 		r.Spec.Backup.Target = DefaultBackupTarget
 	}
 
+	if r.Spec.PostgresConfiguration.WALArchive == "" {
+		r.Spec.PostgresConfiguration.WALArchive = WALArchiveModeAuto
+	}
+
 	psqlVersion, err := r.GetPostgresqlMajorVersion()
 	if err == nil {
 		// The validation error will be already raised by the
@@ -103,9 +107,8 @@ func (r *Cluster) setDefaults(preserveUserSettings bool) {
 			Settings:                      postgres.CnpgConfigurationSettings,
 			MajorVersion:                  psqlVersion,
 			UserSettings:                  r.Spec.PostgresConfiguration.Parameters,
-			IsReplicaCluster:              r.IsReplica(),
 			PreserveFixedSettingsFromUser: preserveUserSettings,
-			IsWalArchivingDisabled:        utils.IsWalArchivingDisabled(&r.ObjectMeta),
+			ArchiveMode:                   r.GetStoredArchiveMode(),
 			IsAlterSystemEnabled:          r.Spec.PostgresConfiguration.EnableAlterSystem,
 		}
 		sanitizedParameters := postgres.CreatePostgresqlConfiguration(info).GetConfigurationParameters()

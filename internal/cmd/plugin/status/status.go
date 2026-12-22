@@ -686,7 +686,7 @@ func (fullStatus *PostgresqlStatus) printWALArchivingStatus(status *tabby.Tabby)
 		return
 	}
 	isWalArchivingDisabled := fullStatus.Cluster != nil &&
-		utils.IsWalArchivingDisabled(&fullStatus.Cluster.ObjectMeta)
+		fullStatus.Cluster.GetPostgresArchiveMode() == postgres.ArchiveModeOff
 
 	status.AddLine("Working WAL archiving:",
 		getWalArchivingStatus(
