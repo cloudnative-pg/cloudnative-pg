@@ -226,6 +226,15 @@ The script can be configured through the following environment variables:
   as `v0.12.0`, `pr-<number>` to install the testing images its CI publishes
   for a pull request, or the name of a `plugin-barman-cloud` branch to install
   the testing images its CI publishes for that branch.
+- `IMAGE_CATALOGS_URLS`: the whitespace-separated list of the URLs of the
+  catalogs to install. Defaults to the minimal and standard catalogs of
+  `cloudnative-pg/artifacts`, and the PostGIS standard catalog of
+  `cloudnative-pg/postgis-containers`, matching `IMAGE_CATALOGS_OS`. Change the
+  list to install them from other places, for example a local `file://` path
+  to try a catalog change before it is merged.
+- `IMAGE_CATALOGS_BASE_URL`: the root of the `cloudnative-pg/artifacts`
+  repository the default minimal and standard catalog URLs are built from,
+  which can be a mirror.
 - `BARMAN_PLUGIN_VERSION_RESOLVED`: the `plugin-barman-cloud` version that was
   actually installed once `BARMAN_PLUGIN_VERSION` has been resolved to a
   concrete tag (e.g. `release`/`main`/`pr-<number>` resolve to a version
