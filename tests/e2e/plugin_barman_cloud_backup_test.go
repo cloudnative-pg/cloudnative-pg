@@ -204,11 +204,11 @@ var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR
 						env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 						namespace, replicaName, postgres.AppDBName, appUser, appUserPass,
 					)
+					Expect(err).ToNot(HaveOccurred())
 					defer func() {
 						_ = conn.Close()
 						forward.Close()
 					}()
-					Expect(err).ToNot(HaveOccurred())
 					var count int
 					Expect(conn.QueryRow("SELECT count(*) FROM " + replTable).Scan(&count)).To(Succeed())
 					Expect(count).To(Equal(2))
@@ -219,11 +219,11 @@ var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR
 						env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 						namespace, clusterName, postgres.AppDBName, apiv1.ApplicationUserSecretSuffix,
 					)
+					Expect(err).ToNot(HaveOccurred())
 					defer func() {
 						_ = conn.Close()
 						forward.Close()
 					}()
-					Expect(err).ToNot(HaveOccurred())
 					pgasserts.InsertRecordIntoTable(replTable, 3, conn)
 					objectstoreasserts.AssertArchiveWalOnObjectStore(env, testTimeouts, objectStoreEnv,
 						namespace, clusterName, clusterName)
