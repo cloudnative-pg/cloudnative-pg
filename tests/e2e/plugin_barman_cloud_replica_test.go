@@ -60,7 +60,7 @@ import (
 // bootstrapped from either a plugin backup (via externalClusters[].plugin) or a
 // volume snapshot (fetching the WAL files through the plugin), and streams from
 // the source.
-var _ = Describe("plugin-barman-cloud replica cluster from backup",
+var _ = Describe("plugin-barman-cloud replica cluster from a backup or a volume snapshot",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelReplication, tests.LabelBackupRestore), Ordered, func() {
 		const (
 			srcManifest             = fixturesDir + "/replica_mode_cluster/cluster-replica-src-with-plugin.yaml.template"

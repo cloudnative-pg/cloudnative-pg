@@ -51,10 +51,10 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Tablespaces backup/restore scenario: a cluster with tablespaces archives through plugin-barman-cloud, is backed up
-// through the plugin, and is restored into a new cluster whose tablespaces are
-// recreated from the backup. It verifies tablespaces survive a plugin
-// backup/restore round-trip.
+// Tablespaces backup/restore scenario: a cluster with tablespaces archives
+// through plugin-barman-cloud, is backed up through the plugin, and is restored
+// into a new cluster whose tablespaces are recreated from the backup. It
+// verifies tablespaces survive a plugin backup/restore round-trip.
 var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelTablespaces, tests.LabelBackupRestore), func() {
 		const (
@@ -207,9 +207,10 @@ var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 		})
 	})
 
-// Tablespaces and volume snapshot support: an online volume snapshot backup of a cluster with tablespaces,
-// whose WALs are archived (and fetched during recovery) through
-// plugin-barman-cloud, is restored both as-is and with point-in-time recovery.
+// Tablespaces and volume snapshot support: an online volume snapshot backup of
+// a cluster with tablespaces, whose WALs are archived (and fetched during
+// recovery) through plugin-barman-cloud, is restored both as-is and with
+// point-in-time recovery.
 var _ = Describe("plugin-barman-cloud tablespaces volume snapshot backup and restore",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelTablespaces, tests.LabelSnapshot, tests.LabelBackupRestore),
 	Ordered, func() {
