@@ -28,8 +28,10 @@ import (
 	pgasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/internal/resources"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objectstore"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/secrets"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/timeouts"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/yaml"
 
@@ -44,10 +46,12 @@ import (
 var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelBackupRestore), func() {
 		const (
-			clusterManifest                = fixturesDir + "/plugin_barman_cloud/cluster-plugin-backup-features.yaml.template"
-			scheduledManifest              = fixturesDir + "/plugin_barman_cloud/scheduled-backup-immediate-plugin.yaml"
-			standbyBackupManifest          = fixturesDir + "/plugin_barman_cloud/backup-plugin-standby.yaml"
-			suspendManifest                = fixturesDir + "/plugin_barman_cloud/scheduled-backup-suspend-plugin.yaml"
+			clusterManifest            = fixturesDir + "/plugin_barman_cloud/cluster-plugin-backup-features.yaml.template"
+			scheduledManifest          = fixturesDir + "/plugin_barman_cloud/scheduled-backup-immediate-plugin.yaml"
+			standbyBackupManifest      = fixturesDir + "/plugin_barman_cloud/backup-plugin-standby.yaml"
+			suspendManifest            = fixturesDir + "/plugin_barman_cloud/scheduled-backup-suspend-plugin.yaml"
+			archiveOnlyReplicaManifest = fixturesDir +
+				"/plugin_barman_cloud/cluster-archive-only-replica-plugin.yaml.template"
 			restoreAfterSwitchoverManifest = fixturesDir +
 				"/plugin_barman_cloud/cluster-restore-after-switchover-plugin.yaml.template"
 			suspendBackupName = "scheduled-backup-plugin-suspend"
@@ -167,6 +171,73 @@ var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR
 
 				backupasserts.AssertClusterWasRestoredWithPITRAndApplicationDB(env, testTimeouts,
 					namespace, pitrRestoredCluster, pitrTable, "00000002")
+			})
+
+			It("feeds a replica cluster only from the object store", func() {
+				const replTable = "for_restore_repl"
+				tableLocator := pgasserts.TableLocator{
+					Namespace:    namespace,
+					ClusterName:  clusterName,
+					DatabaseName: postgres.AppDBName,
+					TableName:    replTable,
+				}
+				pgasserts.AssertCreateTestData(env, tableLocator)
+				objectstoreasserts.AssertArchiveWalOnObjectStore(env, testTimeouts, objectStoreEnv,
+					namespace, clusterName, clusterName)
+
+				replicaName, err := yaml.GetResourceNameFromYAML(env.Scheme, archiveOnlyReplicaManifest)
+				Expect(err).ToNot(HaveOccurred())
+				By("creating a replica cluster with no connection to the source", func() {
+					resources.CreateResourceFromFile(env, namespace, archiveOnlyReplicaManifest)
+					// We give more time than the usual, since the recovery is slower
+					clusterasserts.AssertClusterIsReady(env, namespace, replicaName,
+						testTimeouts[timeouts.ClusterIsReadySlow])
+				})
+
+				By("verifying the replica has the data written before the backup", func() {
+					// A replica cluster doesn't create its own credentials: use the source's
+					appUser, appUserPass, err := secrets.GetCredentials(env.Ctx, env.Client,
+						clusterName, namespace, apiv1.ApplicationUserSecretSuffix)
+					Expect(err).ToNot(HaveOccurred())
+					forward, conn, err := postgres.ForwardPSQLConnectionWithCreds(
+						env.Ctx, env.Client, env.Interface, env.RestClientConfig,
+						namespace, replicaName, postgres.AppDBName, appUser, appUserPass,
+					)
+					defer func() {
+						_ = conn.Close()
+						forward.Close()
+					}()
+					Expect(err).ToNot(HaveOccurred())
+					var count int
+					Expect(conn.QueryRow("SELECT count(*) FROM " + replTable).Scan(&count)).To(Succeed())
+					Expect(count).To(Equal(2))
+				})
+
+				By("writing on the source and archiving the WAL", func() {
+					forward, conn, err := postgres.ForwardPSQLConnection(
+						env.Ctx, env.Client, env.Interface, env.RestClientConfig,
+						namespace, clusterName, postgres.AppDBName, apiv1.ApplicationUserSecretSuffix,
+					)
+					defer func() {
+						_ = conn.Close()
+						forward.Close()
+					}()
+					Expect(err).ToNot(HaveOccurred())
+					pgasserts.InsertRecordIntoTable(replTable, 3, conn)
+					objectstoreasserts.AssertArchiveWalOnObjectStore(env, testTimeouts, objectStoreEnv,
+						namespace, clusterName, clusterName)
+					pgasserts.AssertDataExpectedCount(env, tableLocator, 3)
+				})
+
+				By("verifying the designated primary has its replica attached", func() {
+					replica, err := clusterutils.Get(env.Ctx, env.Client, namespace, replicaName)
+					Expect(err).ToNot(HaveOccurred())
+					primary, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, replicaName)
+					Expect(err).ToNot(HaveOccurred())
+					connected, err := postgres.CountReplicas(env.Ctx, env.Client, env.Interface,
+						env.RestClientConfig, primary, RetryTimeout)
+					Expect(connected, err).To(BeEquivalentTo(replica.Spec.Instances - 1))
+				})
 			})
 
 			It("restores a cluster whose source switched over, with data written after the switchover", func() {
