@@ -250,6 +250,17 @@ var _ = Describe("plugin-barman-cloud tablespaces volume snapshot backup and res
 			namespace, err = env.CreateUniqueTestNamespace(env.Ctx, env.Client, "plugin-tablespaces-snapshot")
 			Expect(err).ToNot(HaveOccurred())
 
+			// The template variables are global: don't leak them to other specs.
+			DeferCleanup(func() {
+				config.UnsetTemplateVariable("BACKUP_NAME")
+				config.UnsetTemplateVariable(recoveryTargetTimeEnv)
+				config.UnsetTemplateVariable(snapshotDataEnv)
+				config.UnsetTemplateVariable(snapshotWalEnv)
+				for _, tablespace := range []string{tablespace1, tablespace2} {
+					config.UnsetTemplateVariable(snapshotTbsEnv + "_" + tablespace)
+				}
+			})
+
 			setupPluginObjectStore(namespace, clusterName)
 
 			By("creating the source cluster with tablespaces archiving through the plugin", func() {
