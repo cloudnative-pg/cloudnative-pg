@@ -339,6 +339,10 @@ postgresql:
 #
 ```
 
+The default `minimal` image does not include `pgaudit`: see the
+["PGAudit" logs section](logging.md#pgaudit-logs) for a complete example that
+adds it as an image volume extension.
+
 #### Enabling `pg_failover_slots`
 
 The [`pg_failover_slots`](https://github.com/EnterpriseDB/pg_failover_slots)

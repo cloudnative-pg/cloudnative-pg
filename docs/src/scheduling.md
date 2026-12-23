@@ -48,7 +48,7 @@ metadata:
   name: cluster-example
 spec:
   instances: 3
-  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
 
   affinity:
     enablePodAntiAffinity: true # Default value

@@ -452,8 +452,8 @@ spec:
       database: app
       owner: app
       dataChecksums: true
-      localeCollate: 'en_US'
-      localeCType: 'en_US'
+      localeCollate: 'C.UTF-8'
+      localeCType: 'C.UTF-8'
       postInitSQL:
         - CREATE DATABASE angus
   storage:
@@ -679,7 +679,7 @@ metadata:
   name: target-db
 spec:
   instances: 3
-  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
 
   bootstrap:
     pg_basebackup:
@@ -730,7 +730,7 @@ metadata:
   name: cluster-clone-tls
 spec:
   instances: 3
-  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
 
   bootstrap:
     pg_basebackup:

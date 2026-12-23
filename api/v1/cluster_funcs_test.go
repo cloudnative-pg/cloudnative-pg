@@ -773,12 +773,12 @@ var _ = Describe("PostgreSQL version detection", func() {
 		postgresMajorVersion int
 	}{
 		{
-			"ghcr.io/cloudnative-pg/postgresql:14.0",
-			14,
+			"ghcr.io/cloudnative-pg/postgresql:18.7",
+			18,
 		},
 		{
-			"ghcr.io/cloudnative-pg/postgresql:17.4",
-			17,
+			"ghcr.io/cloudnative-pg/postgresql:19.0",
+			19,
 		},
 	}
 
@@ -804,26 +804,26 @@ var _ = Describe("PostgreSQL version detection", func() {
 	It("correctly prioritizes ImageCatalogRef over Status.Image and Spec.ImageName", func() {
 		cluster := Cluster{
 			Spec: ClusterSpec{
-				ImageName: "ghcr.io/cloudnative-pg/postgresql:14.1",
+				ImageName: "ghcr.io/cloudnative-pg/postgresql:17.12",
 				ImageCatalogRef: &ImageCatalogRef{
 					TypedLocalObjectReference: corev1.TypedLocalObjectReference{
 						Name: "test-catalog",
 						Kind: "ImageCatalog",
 					},
-					Major: 16,
+					Major: 19,
 				},
 			},
 			Status: ClusterStatus{
-				Image: "ghcr.io/cloudnative-pg/postgresql:15.2",
+				Image: "ghcr.io/cloudnative-pg/postgresql:18.7",
 			},
 		}
 
 		// ImageCatalogRef should take precedence
-		Expect(cluster.GetPostgresqlMajorVersion()).To(Equal(16))
+		Expect(cluster.GetPostgresqlMajorVersion()).To(Equal(19))
 
 		// Remove Status.Image, Spec.ImageName should be used
 		cluster.Spec.ImageCatalogRef = nil
-		Expect(cluster.GetPostgresqlMajorVersion()).To(Equal(14))
+		Expect(cluster.GetPostgresqlMajorVersion()).To(Equal(17))
 	})
 })
 

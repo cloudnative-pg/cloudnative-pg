@@ -78,7 +78,6 @@ ensure_image_pull_secret() {
 }
 
 # Process the e2e templates
-export E2E_PRE_ROLLING_UPDATE_IMG=${E2E_PRE_ROLLING_UPDATE_IMG:-${POSTGRES_IMG%.*}}
 export AZURE_STORAGE_ACCOUNT=${AZURE_STORAGE_ACCOUNT:-''}
 
 go_bin="$(go env GOPATH)/bin"

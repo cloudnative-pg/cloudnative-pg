@@ -40,8 +40,8 @@ var _ = Describe("Load", func() {
 	It("loads every section of a full configuration file", func() {
 		cfg, err := Load(writeConfigFile(`
 postgres:
-  image: registry.example.com/postgresql:18.1
-  preRollingUpdateImage: registry.example.com/postgresql:18.0
+  image: registry.example.com/postgresql:18.7
+  preRollingUpdateImage: registry.example.com/postgresql:18.6
   imageRepository: registry.example.com/postgresql
   postgisImageRepository: registry.example.com/postgis
 imageCatalogs:
@@ -83,8 +83,8 @@ majorUpgrade:
 `))
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(cfg.Postgres.Image).To(Equal("registry.example.com/postgresql:18.1"))
-		Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal("registry.example.com/postgresql:18.0"))
+		Expect(cfg.Postgres.Image).To(Equal("registry.example.com/postgresql:18.7"))
+		Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal("registry.example.com/postgresql:18.6"))
 		Expect(cfg.Postgres.ImageRepository).To(Equal("registry.example.com/postgresql"))
 		Expect(cfg.Postgres.PostGISImageRepository).To(Equal("registry.example.com/postgis"))
 		Expect(cfg.ImageCatalogs.OS).To(Equal("other-os"))
@@ -114,12 +114,59 @@ majorUpgrade:
 		Expect(cfg.MajorUpgrade.SkipArchiveScenario).To(BeTrue())
 	})
 
+	It("keeps an explicit pre rolling update image", func() {
+		cfg, err := Load(writeConfigFile(`
+postgres:
+  image: registry.example.com/postgresql:18.7-minimal-trixie
+  preRollingUpdateImage: registry.example.com/postgresql:18.6-minimal-trixie
+`))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal("registry.example.com/postgresql:18.6-minimal-trixie"))
+	})
+
+	DescribeTable("derives the pre rolling update image from the image",
+		func(image, expected string) {
+			cfg, err := Load(writeConfigFile("postgres:\n  image: " + image + "\n"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal(expected))
+		},
+		Entry("minor and flavor",
+			"ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie",
+			"ghcr.io/cloudnative-pg/postgresql:19-minimal-trixie"),
+		Entry("build timestamp",
+			"ghcr.io/cloudnative-pg/postgresql:19.0-202611300810-minimal-trixie",
+			"ghcr.io/cloudnative-pg/postgresql:19-minimal-trixie"),
+		Entry("no flavor",
+			"ghcr.io/cloudnative-pg/postgresql:18.7",
+			"ghcr.io/cloudnative-pg/postgresql:18"),
+		Entry("major only",
+			"ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie",
+			"ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie"),
+		Entry("registry port and digest",
+			"localhost:5000/pg:17.12-minimal-trixie@sha256:abc",
+			"localhost:5000/pg:17-minimal-trixie"),
+		// Prereleases keep their marker: the bare major tag does not exist yet
+		Entry("beta",
+			"ghcr.io/cloudnative-pg/postgresql:19beta1-minimal-trixie",
+			"ghcr.io/cloudnative-pg/postgresql:19beta1-minimal-trixie"),
+		Entry("beta with build timestamp",
+			"ghcr.io/cloudnative-pg/postgresql:19beta1-202611300810-minimal-trixie",
+			"ghcr.io/cloudnative-pg/postgresql:19beta1-minimal-trixie"),
+		Entry("release candidate",
+			"ghcr.io/cloudnative-pg/postgresql:19rc1-minimal-trixie",
+			"ghcr.io/cloudnative-pg/postgresql:19rc1-minimal-trixie"),
+		Entry("tag without a version",
+			"ghcr.io/cloudnative-pg/postgresql:latest", ""),
+		Entry("digest only",
+			"ghcr.io/cloudnative-pg/postgresql@sha256:abc", ""),
+	)
+
 	It("applies the defaults to an empty file", func() {
 		cfg, err := Load(writeConfigFile(""))
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(cfg.Postgres.Image).To(Equal(versions.DefaultImageName))
-		Expect(cfg.Postgres.PreRollingUpdateImage).To(BeEmpty())
+		Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal(preRollingUpdateImage(versions.DefaultImageName)))
 		Expect(cfg.Postgres.ImageRepository).To(Equal("ghcr.io/cloudnative-pg/postgresql"))
 		Expect(cfg.Postgres.PostGISImageRepository).To(Equal("ghcr.io/cloudnative-pg/postgis"))
 		Expect(cfg.ImageCatalogs.OS).To(Equal("trixie"))

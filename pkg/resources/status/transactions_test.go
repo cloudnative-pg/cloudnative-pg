@@ -126,9 +126,9 @@ var _ = Describe("Status transactions", func() {
 		It("sets the cluster image", func() {
 			cluster := &apiv1.Cluster{}
 
-			SetImage("ghcr.io/cloudnative-pg/postgresql:17.2")(cluster)
+			SetImage("ghcr.io/cloudnative-pg/postgresql:19.0")(cluster)
 
-			Expect(cluster.Status.Image).To(Equal("ghcr.io/cloudnative-pg/postgresql:17.2"))
+			Expect(cluster.Status.Image).To(Equal("ghcr.io/cloudnative-pg/postgresql:19.0"))
 		})
 	})
 
@@ -136,15 +136,15 @@ var _ = Describe("Status transactions", func() {
 		It("sets the PGData image info", func() {
 			cluster := &apiv1.Cluster{}
 			imageInfo := &apiv1.ImageInfo{
-				Image:        "ghcr.io/cloudnative-pg/postgresql:17.2",
-				MajorVersion: 17,
+				Image:        "ghcr.io/cloudnative-pg/postgresql:19.0",
+				MajorVersion: 19,
 			}
 
 			SetPGDataImageInfo(imageInfo)(cluster)
 
 			Expect(cluster.Status.PGDataImageInfo).ToNot(BeNil())
-			Expect(cluster.Status.PGDataImageInfo.Image).To(Equal("ghcr.io/cloudnative-pg/postgresql:17.2"))
-			Expect(cluster.Status.PGDataImageInfo.MajorVersion).To(Equal(17))
+			Expect(cluster.Status.PGDataImageInfo.Image).To(Equal("ghcr.io/cloudnative-pg/postgresql:19.0"))
+			Expect(cluster.Status.PGDataImageInfo.MajorVersion).To(Equal(19))
 		})
 	})
 
@@ -152,23 +152,23 @@ var _ = Describe("Status transactions", func() {
 		It("sets the target image info during an upgrade", func() {
 			cluster := &apiv1.Cluster{}
 			imageInfo := &apiv1.ImageInfo{
-				Image:        "ghcr.io/cloudnative-pg/postgresql:17.2",
-				MajorVersion: 17,
+				Image:        "ghcr.io/cloudnative-pg/postgresql:19.0",
+				MajorVersion: 19,
 			}
 
 			SetTargetPGDataImageInfo(imageInfo)(cluster)
 
 			Expect(cluster.Status.TargetPGDataImageInfo).ToNot(BeNil())
-			Expect(cluster.Status.TargetPGDataImageInfo.Image).To(Equal("ghcr.io/cloudnative-pg/postgresql:17.2"))
-			Expect(cluster.Status.TargetPGDataImageInfo.MajorVersion).To(Equal(17))
+			Expect(cluster.Status.TargetPGDataImageInfo.Image).To(Equal("ghcr.io/cloudnative-pg/postgresql:19.0"))
+			Expect(cluster.Status.TargetPGDataImageInfo.MajorVersion).To(Equal(19))
 		})
 
 		It("clears the target image info when passed nil", func() {
 			cluster := &apiv1.Cluster{
 				Status: apiv1.ClusterStatus{
 					TargetPGDataImageInfo: &apiv1.ImageInfo{
-						Image:        "ghcr.io/cloudnative-pg/postgresql:17.2",
-						MajorVersion: 17,
+						Image:        "ghcr.io/cloudnative-pg/postgresql:19.0",
+						MajorVersion: 19,
 					},
 				},
 			}
