@@ -23,6 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 package objectstore
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -78,6 +79,50 @@ func AssertArchiveWalOnObjectStore(
 			return objectstoreutils.CountFiles(storeEnv, latestWALPath)
 		}, testTimeouts[timeouts.WalsInObjectStore]).Should(BeEquivalentTo(1))
 	})
+}
+
+// KeepSwitchingWalOnPrimary emits a WAL record and switches WAL on the primary
+// every few seconds in the background, until the returned function is called.
+//
+// A backup taken from a standby ends with pg_backup_stop(wait_for_archive),
+// which waits for the segment holding the stop point to be archived. The
+// standby cannot switch WAL itself and an idle primary never closes that
+// segment, so the backup would never complete. Errors are ignored on purpose:
+// this is best-effort load and the caller asserts on the backup outcome.
+func KeepSwitchingWalOnPrimary(
+	env *environment.TestingEnvironment,
+	namespace, clusterName string,
+) (stop func()) {
+	ctx, cancel := context.WithCancel(env.Ctx)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			pod, err := clusterutils.GetPrimary(ctx, env.Client, namespace, clusterName)
+			if err != nil {
+				continue
+			}
+			_, _, _ = exec.QueryInInstancePod(
+				ctx, env.Client, env.Interface, env.RestClientConfig,
+				exec.PodLocator{Namespace: namespace, PodName: pod.GetName()},
+				pgutils.PostgresDBName,
+				"SELECT pg_catalog.pg_logical_emit_message(true, 'e2e', 'switch'), pg_catalog.pg_switch_wal()",
+			)
+		}
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // SwitchWalAndGetLatestArchive triggers a new WAL and returns the name of
