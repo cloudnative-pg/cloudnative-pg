@@ -571,7 +571,7 @@ var _ = Describe("configuration change validation", func() {
 				PostgresConfiguration: apiv1.PostgresConfiguration{
 					Parameters: map[string]string{
 						"Archive_Command": "/bin/true",
-						// same value the operator sets, accepted as `archive_mode` is
+						// same value as the operator's, so accepted
 						"Archive_Mode": "on",
 					},
 				},
