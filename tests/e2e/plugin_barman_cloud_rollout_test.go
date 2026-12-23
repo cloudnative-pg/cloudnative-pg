@@ -95,10 +95,8 @@ var _ = Describe("plugin-barman-cloud sidecar rollout", Label(tests.LabelPluginB
 						IsWALArchiver: ptr.To(isWALArchiver),
 						Parameters: map[string]string{
 							"barmanObjectName": clusterName,
-							// Every entry uses the same cluster and object store
-							// names and runs in parallel: without a distinct server
-							// name they would share one WAL archive and pick up
-							// each other's WAL files and timeline history.
+							// Entries run in parallel: a distinct server name keeps
+							// their WAL archives apart.
 							"serverName": namespace,
 						},
 					},
