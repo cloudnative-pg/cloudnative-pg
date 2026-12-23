@@ -198,7 +198,7 @@ var _ = Describe("plugin-barman-cloud across a Postgres major upgrade",
 					cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
 					g.Expect(err).ToNot(HaveOccurred())
 					g.Expect(cluster.Status.Phase).To(Equal(apiv1.PhaseMajorUpgrade))
-				}).WithTimeout(1 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
+				}).WithTimeout(1 * time.Minute).WithPolling(1 * time.Second).Should(Succeed())
 			})
 
 			By("waiting for the upgraded cluster to become ready", func() {
