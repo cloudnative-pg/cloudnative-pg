@@ -1314,8 +1314,10 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 			continue
 		}
 
-		_, isFixed := postgres.FixedConfigurationParameters[key]
-		sanitizedValue, presentInSanitizedConfiguration := sanitizedParameters[key]
+		// PostgreSQL ignores the case of the parameter names
+		name := strings.ToLower(key)
+		_, isFixed := postgres.FixedConfigurationParameters[name]
+		sanitizedValue, presentInSanitizedConfiguration := sanitizedParameters[name]
 		if isFixed && (!presentInSanitizedConfiguration || value != sanitizedValue) {
 			result = append(
 				result,
