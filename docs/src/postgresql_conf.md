@@ -634,6 +634,12 @@ error message might look like this:
 ERROR:  could not open file "postgresql.auto.conf": Permission denied
 ```
 
+:::note
+    The `allow_alter_system` parameter is a [fixed parameter](#fixed-parameters):
+    you can't set it in `.spec.postgresql.parameters`, and `enableAlterSystem`
+    is the only way to control it.
+:::
+
 ## Dynamic Shared Memory settings
 
 PostgreSQL supports a few implementations for dynamic shared memory
