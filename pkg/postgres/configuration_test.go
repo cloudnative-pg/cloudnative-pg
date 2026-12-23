@@ -204,8 +204,9 @@ var _ = Describe("PostgreSQL configuration creation", func() {
 			Settings:     CnpgConfigurationSettings,
 			MajorVersion: 13,
 			UserSettings: map[string]string{
-				"ssl":                  "off",
-				"recovery_target_name": "test",
+				"ssl":                     "off",
+				"recovery_target_name":    "test",
+				"Archive_Cleanup_Command": "/bin/true",
 			},
 		}
 		By("making sure it enforces fixed parameters if false", func() {
@@ -214,6 +215,7 @@ var _ = Describe("PostgreSQL configuration creation", func() {
 			config := CreatePostgresqlConfiguration(info)
 			Expect(config.GetConfig("ssl")).To(Equal(""))
 			Expect(config.GetConfig("recovery_target_name")).To(Equal(""))
+			Expect(config.GetConfig("Archive_Cleanup_Command")).To(Equal(""))
 		})
 
 		By("making sure it doesn't enforce fixed parameters if true", func() {
