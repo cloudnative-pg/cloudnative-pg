@@ -28,6 +28,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -53,7 +54,7 @@ var _ = Describe("Get", func() {
 						Kind:     "ImageCatalog",
 						APIGroup: &apiv1.SchemeGroupVersion.Group,
 					},
-					Major: 16,
+					Major: pgversions.CurrentMajor,
 				},
 			},
 		}
@@ -67,7 +68,7 @@ var _ = Describe("Get", func() {
 			},
 			Spec: apiv1.ImageCatalogSpec{
 				Images: []apiv1.CatalogImage{
-					{Image: "postgres:16", Major: 16},
+					{Image: pgversions.CurrentMajorImage, Major: pgversions.CurrentMajor},
 				},
 			},
 		}
@@ -94,7 +95,7 @@ var _ = Describe("Get", func() {
 			},
 			Spec: apiv1.ImageCatalogSpec{
 				Images: []apiv1.CatalogImage{
-					{Image: "postgres:16", Major: 16},
+					{Image: pgversions.CurrentMajorImage, Major: pgversions.CurrentMajor},
 				},
 			},
 		}

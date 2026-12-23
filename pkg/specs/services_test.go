@@ -20,11 +20,14 @@ SPDX-License-Identifier: Apache-2.0
 package specs
 
 import (
+	"strconv"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
@@ -38,7 +41,7 @@ var _ = Describe("Services specification", func() {
 			Name: "clusterName",
 		},
 		Spec: apiv1.ClusterSpec{
-			ImageName: "postgres:18.0",
+			ImageName: pgversions.CurrentImage,
 		},
 	}
 	expectedPort := corev1.ServicePort{
@@ -53,7 +56,7 @@ var _ = Describe("Services specification", func() {
 		utils.ClusterLabelName:                cluster.Name,
 		utils.KubernetesAppLabelName:          utils.AppName,
 		utils.KubernetesAppInstanceLabelName:  cluster.Name,
-		utils.KubernetesAppVersionLabelName:   "18",
+		utils.KubernetesAppVersionLabelName:   strconv.Itoa(pgversions.CurrentMajor),
 		utils.KubernetesAppComponentLabelName: utils.DatabaseComponentName,
 		utils.KubernetesAppManagedByLabelName: utils.ManagerName,
 	}

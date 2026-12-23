@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -58,7 +59,7 @@ var _ = Describe("ResizePod", func() {
 	makeSpec := func(resources corev1.ResourceRequirements) *corev1.PodSpec {
 		return &corev1.PodSpec{
 			Containers: []corev1.Container{
-				{Name: PostgresContainerName, Image: "postgres:17.0", Resources: resources},
+				{Name: PostgresContainerName, Image: pgversions.CurrentImage, Resources: resources},
 			},
 		}
 	}

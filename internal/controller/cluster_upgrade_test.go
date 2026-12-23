@@ -39,6 +39,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
 	rolloutManager "github.com/cloudnative-pg/cloudnative-pg/internal/controller/rollout"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
@@ -60,10 +61,10 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 				Name: "test",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:13.11",
+				ImageName: pgversions.PreviousImage,
 			},
 			Status: apiv1.ClusterStatus{
-				Image: "postgres:13.11",
+				Image: pgversions.PreviousImage,
 			},
 		}
 		configuration.Current = configuration.NewConfiguration()
@@ -91,8 +92,8 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 	It("requires rollout when running a different image name", func(ctx SpecContext) {
 		// Render the Pod from the old image: the recorded podSpec carries it.
 		oldCluster := cluster.DeepCopy()
-		oldCluster.Spec.ImageName = "postgres:13.10"
-		oldCluster.Status.Image = "postgres:13.10"
+		oldCluster.Spec.ImageName = pgversions.PreviousOlderImage
+		oldCluster.Status.Image = pgversions.PreviousOlderImage
 		pod, err := specs.NewInstance(ctx, *oldCluster, 1)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -103,7 +104,8 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 		}
 		rollout := isInstanceNeedingRollout(ctx, status, &cluster)
 		Expect(rollout.required).To(BeTrue())
-		Expect(rollout.reason).To(BeEquivalentTo("the instance is using a different image: postgres:13.10 -> postgres:13.11"))
+		Expect(rollout.reason).To(BeEquivalentTo("the instance is using a different image: " +
+			pgversions.PreviousOlderImage + " -> " + pgversions.PreviousImage))
 		Expect(rollout.needsToChangeOperandImage).To(BeTrue())
 		Expect(rollout.needsToChangeOperatorImage).To(BeFalse())
 	})
@@ -149,8 +151,8 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 
 		// Render the Pod from the old image: the recorded podSpec carries it.
 		oldCluster := cluster.DeepCopy()
-		oldCluster.Spec.ImageName = "postgres:13.10"
-		oldCluster.Status.Image = "postgres:13.10"
+		oldCluster.Spec.ImageName = pgversions.PreviousOlderImage
+		oldCluster.Status.Image = pgversions.PreviousOlderImage
 		pod, err = specs.NewInstance(ctx, *oldCluster, 1)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -165,7 +167,8 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 		rollout = isInstanceNeedingRollout(ctx, status, &cluster)
 		Expect(rollout.required).To(BeTrue())
 		Expect(rollout.canBeInPlace).To(BeFalse())
-		Expect(rollout.reason).To(Equal("the instance is using a different image: postgres:13.10 -> postgres:13.11"))
+		Expect(rollout.reason).To(Equal("the instance is using a different image: " +
+			pgversions.PreviousOlderImage + " -> " + pgversions.PreviousImage))
 	})
 
 	It("requires rollout when PostgreSQL needs to be restarted", func(ctx SpecContext) {
@@ -272,7 +275,7 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 	It("should trigger a rollout when the scheduler changes", func(ctx SpecContext) {
 		cluster := apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:13.11",
+				ImageName: pgversions.PreviousImage,
 			},
 		}
 		pod, err := specs.NewInstance(ctx, cluster, 1)
@@ -296,7 +299,7 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 	When("cluster has resources specified", func() {
 		clusterWithResources := apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:13.0",
+				ImageName: pgversions.CurrentImage,
 				Resources: corev1.ResourceRequirements{
 					Requests: corev1.ResourceList{"storage": resource.MustParse("1Gi")},
 					Limits: corev1.ResourceList{
@@ -415,7 +418,7 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 		It("should not trigger a rollout on operator changes with inplace upgrades", func(ctx SpecContext) {
 			cluster := apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:13.11",
+					ImageName: pgversions.PreviousImage,
 				},
 			}
 			pod, err := specs.NewInstance(ctx, cluster, 1)
@@ -440,7 +443,7 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 		It("should trigger an explicit rollout if operator changes without inplace upgrades", func(ctx SpecContext) {
 			cluster := apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:13.11",
+					ImageName: pgversions.PreviousImage,
 				},
 			}
 			pod, err := specs.NewInstance(ctx, cluster, 1)
@@ -495,7 +498,7 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 		It("should not trigger a rollout on operator changes with inplace upgrades", func(ctx SpecContext) {
 			cluster := apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:13.11",
+					ImageName: pgversions.PreviousImage,
 				},
 			}
 			pod, err := specs.NewInstance(ctx, cluster, 1)
@@ -519,7 +522,7 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 		It("should trigger an explicit rollout if operator changes without inplace upgrades", func(ctx SpecContext) {
 			cluster := apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:13.11",
+					ImageName: pgversions.PreviousImage,
 				},
 			}
 			pod, err := specs.NewInstance(ctx, cluster, 1)
@@ -839,10 +842,10 @@ var _ = Describe("Pod image mutated by an admission webhook", func() {
 				Namespace: "default",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:13.11",
+				ImageName: pgversions.PreviousImage,
 			},
 			Status: apiv1.ClusterStatus{
-				Image: "postgres:13.11",
+				Image: pgversions.PreviousImage,
 			},
 		}
 		configuration.Current = configuration.NewConfiguration()
@@ -879,8 +882,8 @@ var _ = Describe("Pod image mutated by an admission webhook", func() {
 		rewriteImages(pod)
 
 		cluster := cluster.DeepCopy()
-		cluster.Spec.ImageName = "postgres:13.12"
-		cluster.Status.Image = "postgres:13.12"
+		cluster.Spec.ImageName = pgversions.PreviousOlderImage
+		cluster.Status.Image = pgversions.PreviousOlderImage
 
 		status := postgres.PostgresqlStatus{
 			Pod:            pod,
@@ -918,7 +921,7 @@ var _ = Describe("Pod image mutated by an admission webhook", func() {
 		pod, err := specs.NewInstance(ctx, cluster, 1)
 		Expect(err).ToNot(HaveOccurred())
 		delete(pod.Annotations, utils.PodSpecAnnotationName)
-		pod.Spec.Containers[0].Image = "postgres:13.10"
+		pod.Spec.Containers[0].Image = pgversions.PreviousOlderImage
 
 		status := postgres.PostgresqlStatus{
 			Pod:            pod,
@@ -943,7 +946,7 @@ var _ = Describe("Cluster upgrade with podSpec reconciliation disabled", func() 
 				Labels:      map[string]string{},
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:13.11",
+				ImageName: pgversions.PreviousImage,
 			},
 		}
 		configuration.Current = configuration.NewConfiguration()
@@ -1130,7 +1133,7 @@ var _ = Describe("checkPodSpec with plugins", Ordered, func() {
 				Name: "test",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:13.11",
+				ImageName: pgversions.PreviousImage,
 			},
 		}
 		configuration.Current = configuration.NewConfiguration()
@@ -1146,7 +1149,7 @@ var _ = Describe("checkPodSpec with plugins", Ordered, func() {
 
 		podModifiedByPlugins := pod.DeepCopy()
 
-		podModifiedByPlugins.Spec.Containers[0].Image = "postgres:19.0"
+		podModifiedByPlugins.Spec.Containers[0].Image = pgversions.CurrentImage
 
 		pluginCli := fakePluginClientRollout{
 			returnedPod: podModifiedByPlugins,
@@ -1170,7 +1173,7 @@ var _ = Describe("checkPodSpec with plugins", Ordered, func() {
 		podModifiedByPlugins.Spec.InitContainers = []corev1.Container{
 			{
 				Name:  "new-init-container",
-				Image: "postgres:19.0",
+				Image: pgversions.CurrentImage,
 			},
 		}
 
@@ -1255,7 +1258,7 @@ var _ = Describe("Supervised primary update strategy and rollout slots", func() 
 			},
 			Spec: apiv1.ClusterSpec{
 				Instances:             1,
-				ImageName:             "postgres:16.0",
+				ImageName:             pgversions.PreviousOlderImage,
 				PrimaryUpdateStrategy: strategy,
 				PrimaryUpdateMethod:   apiv1.PrimaryUpdateMethodRestart,
 				StorageConfiguration:  apiv1.StorageConfiguration{Size: "1Gi"},
@@ -1264,7 +1267,7 @@ var _ = Describe("Supervised primary update strategy and rollout slots", func() 
 		cluster.SetDefaults()
 		// Set status fields after SetDefaults() since it may clear them
 		cluster.Status.CurrentPrimary = "test-cluster-1"
-		cluster.Status.Image = "postgres:16.1"
+		cluster.Status.Image = pgversions.PreviousImage
 		cluster.Status.Instances = 1
 		Expect(k8sClient.Create(context.Background(), cluster)).To(Succeed())
 		Expect(k8sClient.Status().Update(context.Background(), cluster)).To(Succeed())
@@ -1285,7 +1288,7 @@ var _ = Describe("Supervised primary update strategy and rollout slots", func() 
 				Containers: []corev1.Container{
 					{
 						Name:  "postgres",
-						Image: "postgres:16.0", // Different from cluster.Status.Image (16.1) -> triggers rollout
+						Image: pgversions.PreviousOlderImage, // Different from cluster.Status.Image -> triggers rollout
 					},
 				},
 			},
@@ -1360,7 +1363,7 @@ var _ = Describe("archiverSidecarMissingOnPrimary", func() {
 	BeforeEach(func() {
 		cluster = apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "test"},
-			Spec:       apiv1.ClusterSpec{ImageName: "postgres:17.0"},
+			Spec:       apiv1.ClusterSpec{ImageName: pgversions.CurrentImage},
 		}
 	})
 
