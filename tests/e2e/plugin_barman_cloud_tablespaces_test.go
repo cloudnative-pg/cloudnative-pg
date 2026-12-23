@@ -21,6 +21,8 @@ package e2e
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -141,7 +143,7 @@ var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 				addTablespaces(cluster, []apiv1.TablespaceConfiguration{
 					{
 						Name:  "thirdtablespace",
-						Owner: apiv1.DatabaseRoleRef{Name: "app"},
+						Owner: apiv1.DatabaseRoleRef{Name: "dante"},
 						Storage: apiv1.StorageConfiguration{
 							Size:         "1Gi",
 							StorageClass: &storageClassName,
@@ -158,26 +160,29 @@ var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 					testTimeouts[timeouts.PodRollout])
 				AssertClusterHasPvcsAndDataDirsForTablespaces(cluster, testTimeouts[timeouts.PodRollout])
 				AssertDatabaseContainsTablespaces(cluster, testTimeouts[timeouts.PodRollout])
+				assertTablespaceOwner(cluster, testTablespace, "app")
+				assertTablespaceOwner(cluster, "anothertablespace", "alpha")
+				assertTablespaceOwner(cluster, "thirdtablespace", "dante")
 				// 2 pods x 3 tablespaces on the source cluster, plus the
 				// 2 pods x 2 tablespaces of the cluster restored above.
 				eventuallyHasExpectedNumberOfPVCs(2*(numTablespaces+1)+2*numTablespaces, namespace)
 			})
 
 			By("backing up the cluster again through the plugin", func() {
-				tarsBefore, err := objectstore.CountFiles(objectStoreEnv,
-					objectstore.GetFilePath(srcClusterName, "*.tar"))
-				Expect(err).ToNot(HaveOccurred())
-
 				backups.Execute(env.Ctx, env.Client, env.Scheme, namespace, fullBackupManifest, false,
 					testTimeouts[timeouts.BackupIsReady])
 				assertArchiveWalClosingPluginBackup(namespace, srcClusterName)
+				backupasserts.AssertBackupConditionInClusterStatus(env, namespace, srcClusterName)
+			})
 
-				// The new base backup holds one more tar than the first one:
-				// the new tablespace.
-				Eventually(func() (int, error) {
-					return objectstore.CountFiles(objectStoreEnv,
-						objectstore.GetFilePath(srcClusterName, "*.tar"))
-				}, 60).Should(Equal(2*tarsBefore + 1))
+			By("verifying the number of completed backups", func() {
+				eventuallyHasCompletedBackups(namespace, 2)
+			})
+
+			By("verifying the number of tars in the latest base backup", func() {
+				// 4 tars in the latest base backup: data.tar and one for each of
+				// the 3 tablespaces
+				latestBaseBackupContainsExpectedTars(srcClusterName, 2, numTablespaces+2)
 			})
 
 			By("restoring the backup taken after the third tablespace", func() {
@@ -195,9 +200,9 @@ var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 					testTimeouts[timeouts.Short])
 				AssertClusterHasPvcsAndDataDirsForTablespaces(restored, testTimeouts[timeouts.Short])
 				AssertDatabaseContainsTablespaces(restored, testTimeouts[timeouts.Short])
-				for _, tablespace := range []string{testTablespace, "anothertablespace", "thirdtablespace"} {
-					assertTablespaceOwner(restored, tablespace, "app")
-				}
+				assertTablespaceOwner(restored, testTablespace, "app")
+				assertTablespaceOwner(restored, "anothertablespace", "alpha")
+				assertTablespaceOwner(restored, "thirdtablespace", "dante")
 			})
 		})
 	})
@@ -451,4 +456,49 @@ func assertTablespaceOwner(cluster *apiv1.Cluster, tablespace, owner string) {
 		g.Expect(err).ToNot(HaveOccurred(), "stderr: "+stdErr)
 		g.Expect(strings.TrimSpace(out)).To(Equal(owner), "owner of tablespace %s", tablespace)
 	}, testTimeouts[timeouts.Short]).Should(Succeed())
+}
+
+// eventuallyHasCompletedBackups verifies that the namespace holds exactly
+// numBackups backups and that all of them are completed.
+func eventuallyHasCompletedBackups(namespace string, numBackups int) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		backupList, err := backups.List(env.Ctx, env.Client, namespace)
+		g.Expect(err).ShouldNot(HaveOccurred())
+		g.Expect(backupList.Items).To(HaveLen(numBackups))
+
+		completedBackups := 0
+		for _, backup := range backupList.Items {
+			if backup.Status.Phase == apiv1.BackupPhaseCompleted {
+				completedBackups++
+			}
+		}
+		g.Expect(completedBackups).To(Equal(numBackups))
+	}, 120).Should(Succeed())
+}
+
+// latestBaseBackupContainsExpectedTars verifies that the object store holds
+// numBackups base backups of the cluster, and that the latest one has
+// expectedTars tar files.
+func latestBaseBackupContainsExpectedTars(clusterName string, numBackups, expectedTars int) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		// we list the backup.info files to get the listing of base backups
+		// directories in the object store
+		backupInfoFiles := filepath.Join("*", clusterName, "base", "*", "*.info")
+		ls, err := objectstore.ListFiles(objectStoreEnv, backupInfoFiles)
+		g.Expect(err).ShouldNot(HaveOccurred())
+		frags := strings.Split(ls, "\n")
+		slices.Sort(frags)
+		report := fmt.Sprintf("directories:\n%s\n", strings.Join(frags, "\n"))
+		g.Expect(frags).To(HaveLen(numBackups), report)
+		latestBaseBackup := filepath.Dir(frags[numBackups-1])
+		tarsInLastBackup := filepath.Join(latestBaseBackup, "*.tar")
+		listing, err := objectstore.ListFiles(objectStoreEnv, tarsInLastBackup)
+		g.Expect(err).ShouldNot(HaveOccurred())
+		report += fmt.Sprintf("tar listing:\n%s\n", listing)
+		numTars, err := objectstore.CountFiles(objectStoreEnv, tarsInLastBackup)
+		g.Expect(err).ShouldNot(HaveOccurred())
+		g.Expect(numTars).To(Equal(expectedTars), report)
+	}, 120).Should(Succeed())
 }
