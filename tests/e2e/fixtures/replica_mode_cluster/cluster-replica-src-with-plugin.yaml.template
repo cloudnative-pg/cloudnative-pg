@@ -35,8 +35,7 @@ spec:
     pg_hba:
       - host replication userSrc all md5
 
-  # Archive WALs through plugin-barman-cloud (instead of the deprecated in-core
-  # barmanObjectStore). The referenced ObjectStore is created by the test.
+  # The test creates the referenced ObjectStore.
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
