@@ -559,3 +559,108 @@ var _ = Describe("PostgreSQL Extensions", func() {
 		})
 	})
 })
+
+var _ = Describe("PostgreSQL parameter names", func() {
+	DescribeTable("NormalizeParameterName folds only ASCII letters",
+		func(name, expected string) {
+			Expect(NormalizeParameterName(name)).To(Equal(expected))
+		},
+		Entry("lowercase", "work_mem", "work_mem"),
+		Entry("mixed case", "Work_Mem", "work_mem"),
+		Entry("extension namespace", "PGAudit.Log", "pgaudit.log"),
+		Entry("Kelvin sign is not a K", "wor\u212A_mem", "wor\u212A_mem"),
+	)
+
+	DescribeTable("GetParameter ignores the case of the names",
+		func(parameters map[string]string, expected string, expectedFound bool) {
+			for _, name := range []string{"work_mem", "Work_Mem", "WORK_MEM"} {
+				value, found := GetParameter(parameters, name)
+				Expect(found).To(Equal(expectedFound), name)
+				Expect(value).To(Equal(expected), name)
+			}
+		},
+		Entry("nil map", nil, "", false),
+		Entry("not present", map[string]string{"shared_buffers": "1GB"}, "", false),
+		Entry("lowercase", map[string]string{"work_mem": "8MB"}, "8MB", true),
+		Entry("mixed case", map[string]string{"Work_Mem": "8MB"}, "8MB", true),
+		Entry("lowercase wins", map[string]string{"Work_Mem": "8MB", "work_mem": "16MB"}, "16MB", true),
+		Entry("last spelling wins", map[string]string{"WORK_MEM": "8MB", "Work_Mem": "16MB"}, "16MB", true),
+		Entry("Kelvin sign is another name", map[string]string{"wor\u212A_mem": "8MB"}, "", false),
+	)
+
+	DescribeTable("GetParameter returns the value that PostgreSQL reads from the rendered file",
+		func(parameters map[string]string, expected string) {
+			confFile, _ := CreatePostgresqlConfFile(CreatePostgresqlConfiguration(ConfigurationInfo{
+				Settings:     CnpgConfigurationSettings,
+				MajorVersion: 17,
+				UserSettings: parameters,
+			}))
+
+			// PostgreSQL uses the last line setting a parameter
+			var rendered []string
+			for line := range strings.SplitSeq(confFile, "\n") {
+				if key, value, ok := strings.Cut(line, " = "); ok && strings.EqualFold(key, "work_mem") {
+					rendered = append(rendered, value)
+				}
+			}
+			Expect(rendered).To(HaveLen(len(parameters)))
+
+			value, found := GetParameter(parameters, "work_mem")
+			Expect(found).To(BeTrue())
+			Expect(value).To(Equal(expected))
+			Expect(rendered[len(rendered)-1]).To(Equal("'" + value + "'"))
+		},
+		Entry("without the lowercase name", map[string]string{"Work_Mem": "8MB", "WORK_MEM": "16MB"}, "8MB"),
+		Entry("with the lowercase name",
+			map[string]string{"Work_Mem": "8MB", "WORK_MEM": "16MB", "work_mem": "4MB"}, "4MB"),
+	)
+
+	It("merges the mixed-case extension_control_path and dynamic_library_path of the user", func() {
+		info := ConfigurationInfo{
+			Settings:           CnpgConfigurationSettings,
+			MajorVersion:       18,
+			IncludingMandatory: true,
+			UserSettings: map[string]string{
+				"Extension_Control_Path": "/my/extension/path",
+				"Dynamic_Library_Path":   "/my/library/path",
+			},
+			AdditionalExtensions: &AdditionalExtensionConfiguration{
+				ExtensionControlPath: []string{"/extensions/share"},
+				DynamicLibraryPath:   []string{"/extensions/lib"},
+			},
+		}
+		config := CreatePostgresqlConfiguration(info)
+		Expect(config.GetConfigurationParameters()).To(And(
+			HaveKeyWithValue(ExtensionControlPath, "$system:/extensions/share:/my/extension/path"),
+			HaveKeyWithValue(DynamicLibraryPath, "$libdir:/extensions/lib:/my/library/path"),
+			Not(HaveKey("Extension_Control_Path")),
+			Not(HaveKey("Dynamic_Library_Path")),
+		))
+	})
+
+	It("detects a managed extension whatever the case of its parameters", func() {
+		Expect(IsManagedExtensionUsed("pgaudit", map[string]string{"PGAudit.log": "all"})).To(BeTrue())
+		Expect(IsManagedExtensionUsed("pgaudit", map[string]string{"work_mem": "8MB"})).To(BeFalse())
+	})
+
+	It("reads sync_replication_slots whatever the case of its name", func() {
+		info := ConfigurationInfo{
+			Settings:                 CnpgConfigurationSettings,
+			MajorVersion:             17,
+			IncludingMandatory:       true,
+			SynchronizedStandbySlots: []string{"_cnpg_slot"},
+			UserSettings:             map[string]string{"Sync_Replication_Slots": "on"},
+		}
+		config := CreatePostgresqlConfiguration(info)
+		Expect(config.GetConfig("synchronized_standby_slots")).To(Equal("_cnpg_slot"))
+	})
+
+	It("ignores the case of the fixed parameter names", func() {
+		info := ConfigurationInfo{
+			Settings:     CnpgConfigurationSettings,
+			MajorVersion: 17,
+			UserSettings: map[string]string{"Archive_Command": "/bin/true"},
+		}
+		Expect(CreatePostgresqlConfiguration(info).GetConfig("Archive_Command")).To(BeEmpty())
+	})
+})

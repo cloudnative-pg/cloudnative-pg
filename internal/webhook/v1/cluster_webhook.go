@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -1037,7 +1038,7 @@ func (v *ClusterCustomValidator) validateResources(r *apiv1.Cluster) field.Error
 		))
 	}
 
-	rawSharedBuffer := r.Spec.PostgresConfiguration.Parameters[sharedBuffersParameter]
+	rawSharedBuffer, _ := postgres.GetParameter(r.Spec.PostgresConfiguration.Parameters, sharedBuffersParameter)
 	if rawSharedBuffer != "" {
 		if sharedBuffers, err := parsePostgresQuantityValue(rawSharedBuffer); err == nil {
 			if !hasEnoughMemoryForSharedBuffers(sharedBuffers, memoryRequests, hugePages) {
@@ -1314,8 +1315,7 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 			continue
 		}
 
-		// PostgreSQL ignores the case of the parameter names
-		name := strings.ToLower(key)
+		name := postgres.NormalizeParameterName(key)
 		_, isFixed := postgres.FixedConfigurationParameters[name]
 		sanitizedValue, presentInSanitizedConfiguration := sanitizedParameters[name]
 		if isFixed && (!presentInSanitizedConfiguration || value != sanitizedValue) {
@@ -1353,7 +1353,7 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 	}
 
 	if walLevel == walLevelMinimal {
-		if value, ok := sanitizedParameters[postgres.ParameterMaxWalSenders]; !ok || value != "0" {
+		if value, ok := postgres.GetParameter(sanitizedParameters, postgres.ParameterMaxWalSenders); !ok || value != "0" {
 			result = append(
 				result,
 				field.Invalid(
@@ -1363,7 +1363,8 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 		}
 	}
 
-	if value := r.Spec.PostgresConfiguration.Parameters[sharedBuffersParameter]; value != "" {
+	value, _ := postgres.GetParameter(r.Spec.PostgresConfiguration.Parameters, sharedBuffersParameter)
+	if value != "" {
 		if _, err := parsePostgresQuantityValue(value); err != nil {
 			result = append(
 				result,
@@ -1391,11 +1392,12 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 		result = append(result, fieldError)
 	}
 	if walLogHintsActivated != nil && !*walLogHintsActivated && r.Spec.Instances > 1 {
+		walLogHints, _ := postgres.GetParameter(r.Spec.PostgresConfiguration.Parameters, postgres.ParameterWalLogHints)
 		result = append(
 			result,
 			field.Invalid(
 				field.NewPath("spec", "postgresql", "parameters", postgres.ParameterWalLogHints),
-				r.Spec.PostgresConfiguration.Parameters[postgres.ParameterWalLogHints],
+				walLogHints,
 				"`wal_log_hints` must be set to `on` when `instances` > 1"))
 	}
 
@@ -1416,7 +1418,7 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 // tryParseBooleanPostgresParameter attempts to parse a boolean PostgreSQL parameter
 // from the cluster specification. If the parameter is not set, it returns nil.
 func tryParseBooleanPostgresParameter(r *apiv1.Cluster, parameterName string) (*bool, *field.Error) {
-	stringValue, hasParameter := r.Spec.PostgresConfiguration.Parameters[parameterName]
+	stringValue, hasParameter := postgres.GetParameter(r.Spec.PostgresConfiguration.Parameters, parameterName)
 	if !hasParameter {
 		return nil, nil
 	}
@@ -1444,7 +1446,7 @@ func validateWalSizeConfiguration(
 
 	var result field.ErrorList
 
-	minWalSize, hasMinWalSize := postgresConfig.Parameters[minWalSizeKey]
+	minWalSize, hasMinWalSize := postgres.GetParameter(postgresConfig.Parameters, minWalSizeKey)
 	if minWalSize == "" {
 		minWalSize = minWalSizeDefault
 		hasMinWalSize = false
@@ -1459,7 +1461,7 @@ func validateWalSizeConfiguration(
 				fmt.Sprintf("Invalid value for configuration parameter %s", minWalSizeKey)))
 	}
 
-	maxWalSize, hasMaxWalSize := postgresConfig.Parameters[maxWalSizeKey]
+	maxWalSize, hasMaxWalSize := postgres.GetParameter(postgresConfig.Parameters, maxWalSizeKey)
 	if maxWalSize == "" {
 		maxWalSize = maxWalSizeDefault
 		hasMaxWalSize = false
@@ -2597,8 +2599,9 @@ func (v *ClusterCustomValidator) validateSynchronizeLogicalDecoding(r *apiv1.Clu
 
 	result := field.ErrorList{}
 
-	hotStandbyFeedback, _ := postgres.ParsePostgresConfigBoolean(
-		r.Spec.PostgresConfiguration.Parameters[postgres.ParameterHotStandbyFeedback])
+	hotStandbyFeedbackValue, _ := postgres.GetParameter(
+		r.Spec.PostgresConfiguration.Parameters, postgres.ParameterHotStandbyFeedback)
+	hotStandbyFeedback, _ := postgres.ParsePostgresConfigBoolean(hotStandbyFeedbackValue)
 	if !hotStandbyFeedback {
 		result = append(
 			result,
@@ -2611,8 +2614,9 @@ func (v *ClusterCustomValidator) validateSynchronizeLogicalDecoding(r *apiv1.Clu
 	}
 
 	const syncReplicationSlotsKey = "sync_replication_slots"
-	syncReplicationSlots, _ := postgres.ParsePostgresConfigBoolean(
-		r.Spec.PostgresConfiguration.Parameters[syncReplicationSlotsKey])
+	syncReplicationSlotsValue, _ := postgres.GetParameter(
+		r.Spec.PostgresConfiguration.Parameters, syncReplicationSlotsKey)
+	syncReplicationSlots, _ := postgres.ParsePostgresConfigBoolean(syncReplicationSlotsValue)
 	if !syncReplicationSlots {
 		result = append(
 			result,
@@ -2686,8 +2690,8 @@ func (v *ClusterCustomValidator) validateReplicationSlotsChange(r, old *apiv1.Cl
 func (v *ClusterCustomValidator) validateWALLevelChange(r, old *apiv1.Cluster) field.ErrorList {
 	var errs field.ErrorList
 
-	newWALLevel := r.Spec.PostgresConfiguration.Parameters[postgres.ParameterWalLevel]
-	oldWALLevel := old.Spec.PostgresConfiguration.Parameters[postgres.ParameterWalLevel]
+	newWALLevel, _ := postgres.GetParameter(r.Spec.PostgresConfiguration.Parameters, postgres.ParameterWalLevel)
+	oldWALLevel, _ := postgres.GetParameter(old.Spec.PostgresConfiguration.Parameters, postgres.ParameterWalLevel)
 
 	if newWALLevel == walLevelMinimal && len(oldWALLevel) > 0 && oldWALLevel != newWALLevel {
 		errs = append(errs, field.Invalid(
@@ -2854,8 +2858,9 @@ func (v *ClusterCustomValidator) validatePgFailoverSlots(r *apiv1.Cluster) field
 		return nil
 	}
 
-	hotStandbyFeedback, _ := postgres.ParsePostgresConfigBoolean(
-		r.Spec.PostgresConfiguration.Parameters[postgres.ParameterHotStandbyFeedback])
+	hotStandbyFeedbackValue, _ := postgres.GetParameter(
+		r.Spec.PostgresConfiguration.Parameters, postgres.ParameterHotStandbyFeedback)
+	hotStandbyFeedback, _ := postgres.ParsePostgresConfigBoolean(hotStandbyFeedbackValue)
 	if !hotStandbyFeedback {
 		result = append(
 			result,
@@ -2894,6 +2899,7 @@ func (v *ClusterCustomValidator) getAdmissionWarnings(r *apiv1.Cluster) admissio
 	list = append(list, getRetentionPolicyWarnings(r)...)
 	list = append(list, getStorageWarnings(r)...)
 	list = append(list, getSharedBuffersWarnings(r)...)
+	list = append(list, getParameterNameCaseWarnings(r)...)
 	list = append(list, getMonitoringFieldsWarnings(r)...)
 	list = append(list, getDeprecatedMonitoringFieldsWarnings(r)...)
 	list = append(list, getSynchronousReplicationWarnings(r)...)
@@ -3077,7 +3083,7 @@ func getRetentionPolicyWarnings(r *apiv1.Cluster) admission.Warnings {
 func getSharedBuffersWarnings(r *apiv1.Cluster) admission.Warnings {
 	var result admission.Warnings
 
-	if v := r.Spec.PostgresConfiguration.Parameters["shared_buffers"]; v != "" {
+	if v, _ := postgres.GetParameter(r.Spec.PostgresConfiguration.Parameters, "shared_buffers"); v != "" {
 		if _, err := strconv.Atoi(v); err == nil {
 			result = append(
 				result,
@@ -3085,6 +3091,37 @@ func getSharedBuffersWarnings(r *apiv1.Cluster) admission.Warnings {
 					"While this is currently allowed, future releases will require an explicit unit. "+
 					"Please update your configuration to specify a valid unit, such as '%sMB'.", v, v),
 			)
+		}
+	}
+	return result
+}
+
+// getParameterNameCaseWarnings warns about the names that PostgreSQL ignores,
+// because another spelling of the same parameter is also set. That happens
+// with every mixed-case name of a parameter the operator sets by default, as
+// the operator stores its defaults in the spec in lowercase. The spelling
+// that PostgreSQL uses is the one postgres.GetParameter returns.
+func getParameterNameCaseWarnings(r *apiv1.Cluster) admission.Warnings {
+	var result admission.Warnings
+	parameters := r.Spec.PostgresConfiguration.Parameters
+
+	// validateConfiguration rejects the other names
+	keys := slices.DeleteFunc(slices.Sorted(maps.Keys(parameters)), func(key string) bool {
+		return !postgresParameterNameRegex.MatchString(key)
+	})
+
+	// the keys are sorted, so the last spelling of each name is the winner
+	winners := make(map[string]string, len(keys))
+	for _, key := range keys {
+		winners[postgres.NormalizeParameterName(key)] = key
+	}
+
+	for _, key := range keys {
+		if winner := winners[postgres.NormalizeParameterName(key)]; winner != key {
+			result = append(result, fmt.Sprintf(
+				"spec.postgresql.parameters.%s is ignored: the parameter is also set as `%s`, "+
+					"which PostgreSQL uses. Use only one name, in lowercase. "+
+					"Future releases will reject this configuration.", key, winner))
 		}
 	}
 	return result
