@@ -156,6 +156,12 @@ var _ = Describe("plugin-barman-cloud replica cluster from backup",
 			})
 
 			By("creating a replica cluster from the snapshot", func() {
+				// Note: the replica also streams from the source (connectionParameters),
+				// so this spec can pass even if the WAL fetch through the plugin is broken,
+				// as long as the source still holds the WAL the snapshot needs. It checks
+				// that the replica bootstraps from the snapshot and replicates, not that
+				// the plugin restore path was used: that is covered by the specs that
+				// restore from a plugin backup.
 				replicationasserts.AssertReplicaModeCluster(env, testTimeouts, namespace,
 					srcClusterName, srcDBName, replicaSnapshotManifest, testTableName)
 			})
