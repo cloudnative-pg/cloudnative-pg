@@ -501,7 +501,15 @@ var _ = Describe("Upgrade (plugin-barman-cloud)", Label(tests.LabelUpgrade, test
 		})
 	}
 
-	assertClustersWorkAfterOperatorUpgrade := func(upgradeNamespace, operatorManifest string, online bool) {
+	// archiveModeChanges tells whether the upgrade changes the archive_mode of the
+	// Cluster, which forces a restart of its instances: it happens when upgrading
+	// from a release that predates `.spec.postgresql.walArchive`, where the
+	// instances run with `on`, to one that resolves it to `always` for a Cluster
+	// with a plugin. Nothing the user can do before the upgrade avoids it,
+	// because the field doesn't exist in the old API.
+	assertClustersWorkAfterOperatorUpgrade := func(
+		upgradeNamespace, operatorManifest string, online, archiveModeChanges bool,
+	) {
 		databaseName := "appdb"
 		// Derive the serverNames from the namespace, unique for each run: the
 		// object store is shared and the assertions search it across buckets.
@@ -661,7 +669,11 @@ var _ = Describe("Upgrade (plugin-barman-cloud)", Label(tests.LabelUpgrade, test
 			testOnlineUpgrade = true
 			// Pods shouldn't change and there should be an event
 			onlineUpgradeDone = assertOnlineManagerRollout(upgradeNamespace, clusterName1, 3)
-			if onlineUpgradeDone {
+			if onlineUpgradeDone && archiveModeChanges {
+				// The instance managers are replaced in place, but the change of
+				// archive_mode makes the operator restart the instances once
+				GinkgoWriter.Printf("online manager rollout is done, instances restart for archive_mode\n")
+			} else if onlineUpgradeDone {
 				GinkgoWriter.Printf("online manager rollout is done\n")
 				// equivalent to waiting for 300 sec as before
 				err := assertExpectedMatchingPodUIDs(upgradeNamespace, clusterName1, podUIDs, 3)
@@ -687,15 +699,17 @@ var _ = Describe("Upgrade (plugin-barman-cloud)", Label(tests.LabelUpgrade, test
 				upgradeNamespace, clusterName1, serverName1)
 		})
 
-		// the instance pods should not restart
-		By("verifying that the instance pods are not restarted", func() {
-			podList, err := clusterutils.ListPods(env.Ctx, env.Client, upgradeNamespace, clusterName1)
-			Expect(err).ToNot(HaveOccurred())
-			for _, pod := range podList.Items {
-				Expect(pod.Status.ContainerStatuses).NotTo(BeEmpty())
-				Expect(pod.Status.ContainerStatuses[0].RestartCount).To(BeEquivalentTo(0))
-			}
-		})
+		// the instance pods should not restart, unless archive_mode changed
+		if !archiveModeChanges {
+			By("verifying that the instance pods are not restarted", func() {
+				podList, err := clusterutils.ListPods(env.Ctx, env.Client, upgradeNamespace, clusterName1)
+				Expect(err).ToNot(HaveOccurred())
+				for _, pod := range podList.Items {
+					Expect(pod.Status.ContainerStatuses).NotTo(BeEmpty())
+					Expect(pod.Status.ContainerStatuses[0].RestartCount).To(BeEquivalentTo(0))
+				}
+			})
+		}
 
 		AssertConfUpgrade(clusterName1, upgradeNamespace)
 
@@ -868,7 +882,7 @@ var _ = Describe("Upgrade (plugin-barman-cloud)", Label(tests.LabelUpgrade, test
 			})
 
 			upgradeNamespace := assertCreateNamespace(upgradeNamespacePrefix)
-			assertClustersWorkAfterOperatorUpgrade(upgradeNamespace, currentOperatorManifest, false)
+			assertClustersWorkAfterOperatorUpgrade(upgradeNamespace, currentOperatorManifest, false, true)
 		})
 
 		It("keeps clusters working after an online upgrade", func() {
@@ -890,7 +904,7 @@ var _ = Describe("Upgrade (plugin-barman-cloud)", Label(tests.LabelUpgrade, test
 			})
 
 			upgradeNamespace := assertCreateNamespace(upgradeNamespacePrefix)
-			assertClustersWorkAfterOperatorUpgrade(upgradeNamespace, currentOperatorManifest, true)
+			assertClustersWorkAfterOperatorUpgrade(upgradeNamespace, currentOperatorManifest, true, true)
 		})
 	})
 
@@ -916,7 +930,7 @@ var _ = Describe("Upgrade (plugin-barman-cloud)", Label(tests.LabelUpgrade, test
 			})
 
 			upgradeNamespace := assertCreateNamespace(upgradeNamespacePrefix)
-			assertClustersWorkAfterOperatorUpgrade(upgradeNamespace, primeOperatorManifest, true)
+			assertClustersWorkAfterOperatorUpgrade(upgradeNamespace, primeOperatorManifest, true, false)
 		})
 
 		It("keeps clusters working after a rolling upgrade", func() {
@@ -934,7 +948,7 @@ var _ = Describe("Upgrade (plugin-barman-cloud)", Label(tests.LabelUpgrade, test
 			})
 
 			upgradeNamespace := assertCreateNamespace(upgradeNamespacePrefix)
-			assertClustersWorkAfterOperatorUpgrade(upgradeNamespace, primeOperatorManifest, false)
+			assertClustersWorkAfterOperatorUpgrade(upgradeNamespace, primeOperatorManifest, false, false)
 		})
 	})
 })
