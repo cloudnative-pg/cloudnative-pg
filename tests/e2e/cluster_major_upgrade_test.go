@@ -605,7 +605,7 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 			cluster, err = clusterutils.Get(env.Ctx, env.Client, cluster.Namespace, cluster.Name)
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(cluster.Status.Phase).To(Equal(apiv1.PhaseMajorUpgrade))
-		}).WithTimeout(1 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
+		}).WithTimeout(1 * time.Minute).WithPolling(1 * time.Second).Should(Succeed())
 
 		if scenarioName == rollbackEntry {
 			By("Rolling back the cluster to the initial major version")
