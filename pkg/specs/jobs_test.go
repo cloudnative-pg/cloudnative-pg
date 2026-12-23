@@ -21,6 +21,7 @@ package specs
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/kballard/go-shellquote"
 	corev1 "k8s.io/api/core/v1"
@@ -28,6 +29,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -128,14 +130,14 @@ var _ = Describe("Job created via InitDB", func() {
 			initdbFlags := jobCommand[slices.Index(jobCommand, "--initdb-flags")+1]
 			Expect(initdbFlags).ShouldNot(ContainSubstring("--data-checksums"))
 		},
-		Entry("on PostgreSQL 17", "postgres:17.0"),
-		Entry("on PostgreSQL 18", "postgres:18.0"),
+		Entry("on PostgreSQL 17", "postgres:17.12"),
+		Entry("on PostgreSQL 18", "postgres:18.7"),
 	)
 
 	It("does not set --data-checksums or --no-data-checksums when dataChecksums is true on PostgreSQL 18+", func() {
 		cluster := apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:18.0",
+				ImageName: "postgres:18.7",
 				Bootstrap: &apiv1.BootstrapConfiguration{
 					InitDB: &apiv1.BootstrapInitDB{
 						DataChecksums: ptr.To(true),
@@ -152,7 +154,7 @@ var _ = Describe("Job created via InitDB", func() {
 	It("sets --no-data-checksums when dataChecksums is false on PostgreSQL 18+", func() {
 		cluster := apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:18.0",
+				ImageName: "postgres:18.7",
 				Bootstrap: &apiv1.BootstrapConfiguration{
 					InitDB: &apiv1.BootstrapInitDB{
 						DataChecksums: ptr.To(false),
@@ -169,7 +171,7 @@ var _ = Describe("Job created via InitDB", func() {
 	It("sets --data-checksums when dataChecksums is true on PostgreSQL versions before 18", func() {
 		cluster := apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:17.0",
+				ImageName: "postgres:17.12",
 				Bootstrap: &apiv1.BootstrapConfiguration{
 					InitDB: &apiv1.BootstrapInitDB{
 						DataChecksums: ptr.To(true),
@@ -188,7 +190,7 @@ var _ = Describe("Job created via InitDB", func() {
 		func() {
 			cluster := apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:17.0",
+					ImageName: "postgres:17.12",
 					Bootstrap: &apiv1.BootstrapConfiguration{
 						InitDB: &apiv1.BootstrapInitDB{
 							DataChecksums: ptr.To(false),
@@ -209,7 +211,7 @@ var _ = Describe("Job created via InitDB", func() {
 				Name: "cluster",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:18.0",
+				ImageName: pgversions.CurrentImage,
 				Bootstrap: &apiv1.BootstrapConfiguration{
 					InitDB: &apiv1.BootstrapInitDB{
 						PostInitSQL:            []string{"testPostInitSql"},
@@ -237,7 +239,7 @@ var _ = Describe("Job created via InitDB", func() {
 			utils.InstanceNameLabelName:           "cluster-0",
 			utils.KubernetesAppLabelName:          utils.AppName,
 			utils.KubernetesAppInstanceLabelName:  cluster.Name,
-			utils.KubernetesAppVersionLabelName:   "18",
+			utils.KubernetesAppVersionLabelName:   strconv.Itoa(pgversions.CurrentMajor),
 			utils.KubernetesAppComponentLabelName: utils.DatabaseComponentName,
 			utils.KubernetesAppManagedByLabelName: utils.ManagerName,
 		}))
@@ -247,7 +249,7 @@ var _ = Describe("Job created via InitDB", func() {
 			utils.InstanceNameLabelName:           "cluster-0",
 			utils.KubernetesAppLabelName:          utils.AppName,
 			utils.KubernetesAppInstanceLabelName:  cluster.Name,
-			utils.KubernetesAppVersionLabelName:   "18",
+			utils.KubernetesAppVersionLabelName:   strconv.Itoa(pgversions.CurrentMajor),
 			utils.KubernetesAppComponentLabelName: utils.DatabaseComponentName,
 			utils.KubernetesAppManagedByLabelName: utils.ManagerName,
 		}))

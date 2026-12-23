@@ -30,6 +30,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
@@ -689,7 +690,7 @@ var _ = Describe("PodSpec drift detection", func() {
 			Containers: []corev1.Container{
 				{
 					Name:  "postgres",
-					Image: "postgres:13.11",
+					Image: pgversions.PreviousImage,
 					VolumeMounts: []corev1.VolumeMount{
 						{
 							Name:             pgdataVolumeName,
@@ -715,7 +716,7 @@ var _ = Describe("PodSpec drift detection", func() {
 			Containers: []corev1.Container{
 				{
 					Name:  "postgres",
-					Image: "postgres:13.11",
+					Image: pgversions.PreviousImage,
 					VolumeMounts: []corev1.VolumeMount{
 						{
 							Name:             "tbs-bar",
@@ -748,7 +749,7 @@ var _ = Describe("PodSpec drift detection", func() {
 			Containers: []corev1.Container{
 				{
 					Name:         "postgres",
-					Image:        "postgres:13.11",
+					Image:        pgversions.PreviousImage,
 					VolumeMounts: []corev1.VolumeMount{},
 				},
 				{
@@ -762,7 +763,7 @@ var _ = Describe("PodSpec drift detection", func() {
 			Containers: []corev1.Container{
 				{
 					Name:         "postgres",
-					Image:        "postgres:13.11",
+					Image:        pgversions.PreviousImage,
 					VolumeMounts: []corev1.VolumeMount{},
 				},
 			},
@@ -793,7 +794,7 @@ var _ = Describe("PodSpec drift detection", func() {
 			Containers: []corev1.Container{
 				{
 					Name:  "postgres",
-					Image: "postgres:13.11",
+					Image: pgversions.PreviousImage,
 					VolumeMounts: []corev1.VolumeMount{
 						{
 							Name:             pgdataVolumeName,
@@ -819,7 +820,7 @@ var _ = Describe("PodSpec drift detection", func() {
 			Containers: []corev1.Container{
 				{
 					Name:  "postgres",
-					Image: "postgres:13.11",
+					Image: pgversions.PreviousImage,
 					VolumeMounts: []corev1.VolumeMount{
 						{
 							Name:             "tbs-bar",
@@ -846,7 +847,7 @@ var _ = Describe("PodSpec drift detection", func() {
 			Containers: []corev1.Container{
 				{
 					Name:  "postgres",
-					Image: "postgres:13.11",
+					Image: pgversions.PreviousImage,
 				},
 			},
 		}
@@ -854,7 +855,7 @@ var _ = Describe("PodSpec drift detection", func() {
 			Containers: []corev1.Container{
 				{
 					Name:  "postgres",
-					Image: "postgres:13.13",
+					Image: pgversions.PreviousOlderImage,
 				},
 			},
 		}
@@ -1007,7 +1008,7 @@ var _ = Describe("NewInstance", func() {
 	It("passes --status-port-tls so that plugins before 1.31 detect TLS", func(ctx SpecContext) {
 		cluster := apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"},
-			Spec:       apiv1.ClusterSpec{ImageName: "postgres:18.0"},
+			Spec:       apiv1.ClusterSpec{ImageName: pgversions.CurrentImage},
 		}
 
 		pod, err := NewInstance(ctx, cluster, 1)
@@ -1022,7 +1023,7 @@ var _ = Describe("NewInstance", func() {
 				Namespace: "default",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:18.0",
+				ImageName: pgversions.CurrentImage,
 			},
 		}
 
@@ -1035,7 +1036,7 @@ var _ = Describe("NewInstance", func() {
 			utils.PodRoleLabelName:                string(utils.PodRoleInstance),
 			utils.KubernetesAppLabelName:          utils.AppName,
 			utils.KubernetesAppInstanceLabelName:  "test-cluster",
-			utils.KubernetesAppVersionLabelName:   "18",
+			utils.KubernetesAppVersionLabelName:   strconv.Itoa(pgversions.CurrentMajor),
 			utils.KubernetesAppComponentLabelName: utils.DatabaseComponentName,
 			utils.KubernetesAppManagedByLabelName: utils.ManagerName,
 		}))
@@ -1196,7 +1197,7 @@ var _ = Describe("AddBootstrapInitContainer", func() {
 	It("lets the bootstrap see whether it still has to run in this Pod", func(ctx SpecContext) {
 		cluster := apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"},
-			Spec:       apiv1.ClusterSpec{ImageName: "postgres:18.0"},
+			Spec:       apiv1.ClusterSpec{ImageName: pgversions.CurrentImage},
 		}
 		pod, err := NewInstance(ctx, cluster, 1)
 		Expect(err).NotTo(HaveOccurred())
@@ -1226,7 +1227,7 @@ var _ = Describe("AddBootstrapInitContainer", func() {
 	It("marks nothing when the instance needs no bootstrap", func(ctx SpecContext) {
 		cluster := apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"},
-			Spec:       apiv1.ClusterSpec{ImageName: "postgres:18.0"},
+			Spec:       apiv1.ClusterSpec{ImageName: pgversions.CurrentImage},
 		}
 		pod, err := NewInstance(ctx, cluster, 1)
 		Expect(err).NotTo(HaveOccurred())

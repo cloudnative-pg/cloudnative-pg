@@ -23,6 +23,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -31,10 +32,10 @@ import (
 
 var _ = Describe("Major upgrade Job generation", func() {
 	oldImageInfo := &apiv1.ImageInfo{
-		Image:        "postgres:16",
-		MajorVersion: 16,
+		Image:        pgversions.PreviousMajorImage,
+		MajorVersion: pgversions.PreviousMajor,
 	}
-	newImageName := "postgres:17"
+	newImageName := pgversions.CurrentMajorImage
 
 	cluster := apiv1.Cluster{
 		Spec: apiv1.ClusterSpec{

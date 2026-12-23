@@ -36,6 +36,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
@@ -51,15 +52,15 @@ var _ = Describe("Major upgrade job status reconciliation", func() {
 				Name: "cluster-example",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:16",
+				ImageName: pgversions.CurrentMajorImage,
 			},
 			Status: apiv1.ClusterStatus{
 				TimelineID: 5, // Simulating pre-upgrade timeline
 				// Persisted by Reconcile before the Job was created; completion
 				// carries this set forward instead of re-resolving the catalog.
 				TargetPGDataImageInfo: &apiv1.ImageInfo{
-					Image:        "postgres:16",
-					MajorVersion: 16,
+					Image:        pgversions.CurrentMajorImage,
+					MajorVersion: pgversions.CurrentMajor,
 					Extensions:   []apiv1.ExtensionConfiguration{{Name: "postgis"}},
 				},
 			},
@@ -101,8 +102,8 @@ var _ = Describe("Major upgrade job status reconciliation", func() {
 		}
 
 		// the upgrade has been marked as done
-		Expect(cluster.Status.PGDataImageInfo.Image).To(Equal("postgres:16"))
-		Expect(cluster.Status.PGDataImageInfo.MajorVersion).To(Equal(16))
+		Expect(cluster.Status.PGDataImageInfo.Image).To(Equal(pgversions.CurrentMajorImage))
+		Expect(cluster.Status.PGDataImageInfo.MajorVersion).To(Equal(pgversions.CurrentMajor))
 
 		// the extension set is carried forward from TargetPGDataImageInfo
 		// rather than re-resolved from the catalog
@@ -131,7 +132,7 @@ var _ = Describe("Major upgrade job status reconciliation", func() {
 				Name: "cluster-example",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:16",
+				ImageName: pgversions.CurrentMajorImage,
 			},
 			Status: apiv1.ClusterStatus{
 				TimelineID: 5,
@@ -152,17 +153,17 @@ var _ = Describe("Major upgrade job status reconciliation", func() {
 
 		// The upgrade still completes, resolving the (empty) extension set from
 		// the spec since the cluster uses an image name without extensions.
-		Expect(cluster.Status.PGDataImageInfo.Image).To(Equal("postgres:16"))
-		Expect(cluster.Status.PGDataImageInfo.MajorVersion).To(Equal(16))
+		Expect(cluster.Status.PGDataImageInfo.Image).To(Equal(pgversions.CurrentMajorImage))
+		Expect(cluster.Status.PGDataImageInfo.MajorVersion).To(Equal(pgversions.CurrentMajor))
 		Expect(cluster.Status.PGDataImageInfo.Extensions).To(BeEmpty())
 		Expect(cluster.Status.TargetPGDataImageInfo).To(BeNil())
 	})
 })
 
 var _ = Describe("Major upgrade reconcile early-revert handling", func() {
-	const (
-		oldImage = "postgres:15"
-		newImage = "postgres:16"
+	var (
+		oldImage = pgversions.PreviousMajorImage
+		newImage = pgversions.CurrentMajorImage
 	)
 
 	buildCluster := func(target *apiv1.ImageInfo, statusImage string) *apiv1.Cluster {
@@ -179,7 +180,7 @@ var _ = Describe("Major upgrade reconcile early-revert handling", func() {
 				Image: statusImage,
 				PGDataImageInfo: &apiv1.ImageInfo{
 					Image:        oldImage,
-					MajorVersion: 15,
+					MajorVersion: pgversions.PreviousMajor,
 				},
 				TargetPGDataImageInfo: target,
 			},
@@ -191,7 +192,7 @@ var _ = Describe("Major upgrade reconcile early-revert handling", func() {
 		// majorupgrade.Reconcile previously persisted TargetPGDataImageInfo.
 		// The user then reverted the spec before any Job was created.
 		cluster := buildCluster(
-			&apiv1.ImageInfo{Image: newImage, MajorVersion: 16},
+			&apiv1.ImageInfo{Image: newImage, MajorVersion: pgversions.CurrentMajor},
 			newImage,
 		)
 
@@ -246,7 +247,7 @@ var _ = Describe("Major upgrade reconcile early-revert handling", func() {
 		// loop and reset Status.Image, but TargetPGDataImageInfo is still set
 		// because majorupgrade.Reconcile hasn't run since the revert.
 		cluster := buildCluster(
-			&apiv1.ImageInfo{Image: newImage, MajorVersion: 16},
+			&apiv1.ImageInfo{Image: newImage, MajorVersion: pgversions.CurrentMajor},
 			oldImage,
 		)
 
@@ -314,9 +315,11 @@ var _ = Describe("Major upgrade rollback handling", func() {
 			Expect(updatedCluster.Status.Image).To(Equal(expectedImage))
 		},
 		Entry("reverted to previous major version",
-			"postgres:15", "postgres:16", "postgres:15", 15, "postgres:15"),
+			pgversions.PreviousMajorImage, pgversions.CurrentMajorImage,
+			pgversions.PreviousMajorImage, pgversions.PreviousMajor, pgversions.PreviousMajorImage),
 		Entry("changed to same-major image during upgrade",
-			"postgres:16.1", "postgres:17", "postgres:16.0", 16, "postgres:16.0"),
+			pgversions.PreviousImage, pgversions.CurrentMajorImage,
+			pgversions.PreviousOlderImage, pgversions.PreviousMajor, pgversions.PreviousOlderImage),
 	)
 
 	It("clears TargetPGDataImageInfo when rolling back after the Job exists", func(ctx SpecContext) {
@@ -326,17 +329,17 @@ var _ = Describe("Major upgrade rollback handling", func() {
 				Name: "cluster-example",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:15",
+				ImageName: pgversions.PreviousMajorImage,
 			},
 			Status: apiv1.ClusterStatus{
-				Image: "postgres:16",
+				Image: pgversions.CurrentMajorImage,
 				PGDataImageInfo: &apiv1.ImageInfo{
-					Image:        "postgres:15",
-					MajorVersion: 15,
+					Image:        pgversions.PreviousMajorImage,
+					MajorVersion: pgversions.PreviousMajor,
 				},
 				TargetPGDataImageInfo: &apiv1.ImageInfo{
-					Image:        "postgres:16",
-					MajorVersion: 16,
+					Image:        pgversions.CurrentMajorImage,
+					MajorVersion: pgversions.CurrentMajor,
 				},
 			},
 		}
@@ -353,7 +356,7 @@ var _ = Describe("Major upgrade rollback handling", func() {
 		var updated apiv1.Cluster
 		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(cluster), &updated)).To(Succeed())
 		Expect(updated.Status.TargetPGDataImageInfo).To(BeNil())
-		Expect(updated.Status.Image).To(Equal("postgres:15"))
+		Expect(updated.Status.Image).To(Equal(pgversions.PreviousMajorImage))
 	})
 
 	It("does nothing when the requested version is still higher", func(ctx SpecContext) {
@@ -363,12 +366,12 @@ var _ = Describe("Major upgrade rollback handling", func() {
 				Name: "cluster-example",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:16",
+				ImageName: pgversions.CurrentMajorImage,
 			},
 			Status: apiv1.ClusterStatus{
 				PGDataImageInfo: &apiv1.ImageInfo{
-					Image:        "postgres:15",
-					MajorVersion: 15,
+					Image:        pgversions.PreviousMajorImage,
+					MajorVersion: pgversions.PreviousMajor,
 				},
 			},
 		}
@@ -450,12 +453,12 @@ var _ = Describe("Major upgrade job definition", func() {
 				Namespace: "default",
 			},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:16",
+				ImageName: pgversions.CurrentMajorImage,
 			},
 			Status: apiv1.ClusterStatus{
 				PGDataImageInfo: &apiv1.ImageInfo{
-					Image:        "postgres:15",
-					MajorVersion: 15,
+					Image:        pgversions.PreviousMajorImage,
+					MajorVersion: pgversions.PreviousMajor,
 				},
 			},
 		}
@@ -470,7 +473,7 @@ var _ = Describe("Major upgrade job decoding", func() {
 		job := buildCompletedUpgradeJob()
 		imageName, ok := getTargetImageFromMajorUpgradeJob(job)
 		Expect(ok).To(BeTrue())
-		Expect(imageName).To(Equal("postgres:16"))
+		Expect(imageName).To(Equal(pgversions.CurrentMajorImage))
 	})
 })
 
@@ -560,7 +563,7 @@ func buildCompletedUpgradeJob() *batchv1.Job {
 					Containers: []corev1.Container{
 						{
 							Name:  jobMajorUpgrade,
-							Image: "postgres:16",
+							Image: pgversions.CurrentMajorImage,
 						},
 					},
 				},
