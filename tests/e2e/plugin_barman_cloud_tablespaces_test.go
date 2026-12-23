@@ -356,6 +356,10 @@ var _ = Describe("plugin-barman-cloud tablespaces volume snapshot backup and res
 			})
 
 			storageasserts.AssertVolumeSnapshotsAreLabeled(env, namespace, clusterName, standbyBackup)
+
+			// The restore and the PITR below use the standby backup.
+			backupName = standbyBackupName
+			backupObject = standbyBackup
 		})
 
 		It("restores a cluster from the volume snapshot backup", func() {
