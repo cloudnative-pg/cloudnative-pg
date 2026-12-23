@@ -93,7 +93,12 @@ var _ = Describe("plugin-barman-cloud sidecar rollout", Label(tests.LabelPluginB
 					{
 						Name:          barmanCloudPluginName,
 						IsWALArchiver: ptr.To(isWALArchiver),
-						Parameters:    map[string]string{"barmanObjectName": clusterName},
+						Parameters: map[string]string{
+							"barmanObjectName": clusterName,
+							// Entries run in parallel: a distinct server name keeps
+							// their WAL archives apart.
+							"serverName": namespace,
+						},
 					},
 				}
 				Expect(objects.Patch(env.Ctx, env.Client, cluster, client.MergeFrom(original))).To(Succeed())
