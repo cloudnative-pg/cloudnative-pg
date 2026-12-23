@@ -86,7 +86,7 @@ if notinpath "${go_bin}"; then
 fi
 
 # renovate: datasource=github-releases depName=onsi/ginkgo
-go install github.com/onsi/ginkgo/v2/ginkgo@v2.38.0
+go install github.com/onsi/ginkgo/v2/ginkgo@v2.40.1
 
 # Build kubectl-cnpg and export its path
 make build-plugin
