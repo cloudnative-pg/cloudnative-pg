@@ -81,7 +81,7 @@ var _ = Describe("backup_controller starting a backup", func() {
 		pluginName  = "barman-cloud.cloudnative-pg.io"
 		podName     = "cluster-example-1"
 		backupName  = "backup-example"
-		image       = "ghcr.io/cloudnative-pg/postgresql:18.1"
+		image       = "ghcr.io/cloudnative-pg/postgresql:19.0"
 	)
 
 	var (
@@ -106,7 +106,7 @@ var _ = Describe("backup_controller starting a backup", func() {
 		var stored apiv1.Backup
 		Expect(lagging.Client.Get(ctx, key, &stored)).To(Succeed())
 		Expect(string(stored.Status.Phase)).To(Equal(apiv1.BackupPhaseStarted))
-		Expect(stored.Status.MajorVersion).To(Equal(18))
+		Expect(stored.Status.MajorVersion).To(Equal(19))
 
 		var startingEvents int
 		for len(recorder.Events) > 0 {
@@ -320,7 +320,7 @@ var _ = Describe("backup_controller starting a backup", func() {
 			var stored apiv1.Backup
 			Expect(store.Get(ctx, key, &stored)).To(Succeed())
 			Expect(stored.Status.InstanceID).ToNot(BeNil())
-			Expect(stored.Status.MajorVersion).To(Equal(18))
+			Expect(stored.Status.MajorVersion).To(Equal(19))
 		})
 
 		It("does not start the backup again when a stale reconciliation sees it unstarted", func(ctx context.Context) {

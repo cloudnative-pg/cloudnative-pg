@@ -40,8 +40,8 @@ var _ = Describe("Load", func() {
 	It("loads every section of a full configuration file", func() {
 		cfg, err := Load(writeConfigFile(`
 postgres:
-  image: registry.example.com/postgresql:18.1
-  preRollingUpdateImage: registry.example.com/postgresql:18.0
+  image: registry.example.com/postgresql:18.7
+  preRollingUpdateImage: registry.example.com/postgresql:18.6
   imageRepository: registry.example.com/postgresql
   postgisImageRepository: registry.example.com/postgis
 imageCatalogs:
@@ -83,8 +83,8 @@ majorUpgrade:
 `))
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(cfg.Postgres.Image).To(Equal("registry.example.com/postgresql:18.1"))
-		Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal("registry.example.com/postgresql:18.0"))
+		Expect(cfg.Postgres.Image).To(Equal("registry.example.com/postgresql:18.7"))
+		Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal("registry.example.com/postgresql:18.6"))
 		Expect(cfg.Postgres.ImageRepository).To(Equal("registry.example.com/postgresql"))
 		Expect(cfg.Postgres.PostGISImageRepository).To(Equal("registry.example.com/postgis"))
 		Expect(cfg.ImageCatalogs.OS).To(Equal("other-os"))
@@ -117,11 +117,11 @@ majorUpgrade:
 	It("keeps an explicit pre rolling update image", func() {
 		cfg, err := Load(writeConfigFile(`
 postgres:
-  image: registry.example.com/postgresql:18.1-minimal-trixie
-  preRollingUpdateImage: registry.example.com/postgresql:18.0-minimal-trixie
+  image: registry.example.com/postgresql:18.7-minimal-trixie
+  preRollingUpdateImage: registry.example.com/postgresql:18.6-minimal-trixie
 `))
 		Expect(err).ToNot(HaveOccurred())
-		Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal("registry.example.com/postgresql:18.0-minimal-trixie"))
+		Expect(cfg.Postgres.PreRollingUpdateImage).To(Equal("registry.example.com/postgresql:18.6-minimal-trixie"))
 	})
 
 	DescribeTable("derives the pre rolling update image from the image",

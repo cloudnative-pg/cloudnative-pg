@@ -315,8 +315,8 @@ the file. All fields are optional:
 
 ``` yaml
 postgres:
-  image: ghcr.io/cloudnative-pg/postgresql:18.1-minimal-trixie
-  preRollingUpdateImage: ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie
+  image: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
+  preRollingUpdateImage: ghcr.io/cloudnative-pg/postgresql:19-minimal-trixie
   imageRepository: ghcr.io/cloudnative-pg/postgresql
   postgisImageRepository: ghcr.io/cloudnative-pg/postgis
 imageCatalogs:
