@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 
 // Package pgversions contains the PostgreSQL versions that the unit tests use
 // as fixtures, so that moving them to new releases only takes a change here.
-// Tests about specific versions, such as behaviour that changes from a given
+// Tests about specific versions, such as behavior that changes from a given
 // major, keep their own literals.
 package pgversions
 
@@ -37,45 +37,45 @@ const (
 	// about major upgrades and downgrades
 	PreviousMajor = CurrentMajor - 1
 
-	// PreviousMinor is the minor version of PreviousImage. It must be greater
-	// than 0, so that PreviousOlderImage exists
+	// PreviousMinor is the minor version of PreviousImage. Must be > 0, so
+	// that PreviousOlderImage exists.
 	PreviousMinor = 7
 
 	// PreviousOlderMinor is the minor version of PreviousOlderImage
 	PreviousOlderMinor = PreviousMinor - 1
 )
 
-// Fail the build when PreviousMinor is 0, as a negative constant does not
-// convert to uint
+// Compile-time check that PreviousMinor > 0: a negative constant cannot
+// convert to uint.
 const _ = uint(PreviousOlderMinor)
 
 var (
 	// CurrentImage is a PostgreSQL image of CurrentMajor
-	CurrentImage = ImageName(CurrentMajor, CurrentMinor)
+	CurrentImage = imageName(CurrentMajor, CurrentMinor)
 
 	// PreviousImage is a PostgreSQL image of PreviousMajor
-	PreviousImage = ImageName(PreviousMajor, PreviousMinor)
+	PreviousImage = imageName(PreviousMajor, PreviousMinor)
 
 	// PreviousOlderImage is an older minor release of PreviousMajor than
 	// PreviousImage, for the tests about minor updates
-	PreviousOlderImage = ImageName(PreviousMajor, PreviousOlderMinor)
+	PreviousOlderImage = imageName(PreviousMajor, PreviousOlderMinor)
 
 	// CurrentMajorImage is a PostgreSQL image of CurrentMajor tagged with the
 	// major version only
-	CurrentMajorImage = MajorImageName(CurrentMajor)
+	CurrentMajorImage = majorImageName(CurrentMajor)
 
 	// PreviousMajorImage is a PostgreSQL image of PreviousMajor tagged with
 	// the major version only
-	PreviousMajorImage = MajorImageName(PreviousMajor)
+	PreviousMajorImage = majorImageName(PreviousMajor)
 )
 
-// ImageName returns the name of a PostgreSQL image with the given version
-func ImageName(major, minor int) string {
+// imageName returns the name of a PostgreSQL image with the given version
+func imageName(major, minor int) string {
 	return fmt.Sprintf("postgres:%d.%d", major, minor)
 }
 
-// MajorImageName returns the name of a PostgreSQL image tagged with the given
+// majorImageName returns the name of a PostgreSQL image tagged with the given
 // major version only
-func MajorImageName(major int) string {
+func majorImageName(major int) string {
 	return fmt.Sprintf("postgres:%d", major)
 }
