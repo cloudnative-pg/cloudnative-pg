@@ -239,13 +239,12 @@ var _ = Describe("plugin-barman-cloud tablespaces volume snapshot backup and res
 			backupObject *apiv1.Backup
 		)
 
-		BeforeEach(func() {
+		BeforeAll(func() {
+			// Skip before building anything below the required depth
 			if testLevelEnv.Depth < int(level) {
 				Skip("Test depth is lower than the amount requested for this test")
 			}
-		})
 
-		BeforeAll(func() {
 			var err error
 			namespace, err = env.CreateUniqueTestNamespace(env.Ctx, env.Client, "plugin-tablespaces-snapshot")
 			Expect(err).ToNot(HaveOccurred())

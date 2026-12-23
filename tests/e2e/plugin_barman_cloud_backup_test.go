@@ -67,16 +67,15 @@ var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR
 			level               = tests.High
 		)
 
-		BeforeEach(func() {
-			if testLevelEnv.Depth < int(level) {
-				Skip("Test depth is lower than the amount requested for this test")
-			}
-		})
-
 		Context("on a cluster archiving through the plugin", Ordered, func() {
 			var namespace string
 
 			BeforeAll(func() {
+				// Skip before building anything below the required depth
+				if testLevelEnv.Depth < int(level) {
+					Skip("Test depth is lower than the amount requested for this test")
+				}
+
 				const namespacePrefix = "plugin-backup-features"
 				var err error
 				namespace, err = env.CreateUniqueTestNamespace(env.Ctx, env.Client, namespacePrefix)
