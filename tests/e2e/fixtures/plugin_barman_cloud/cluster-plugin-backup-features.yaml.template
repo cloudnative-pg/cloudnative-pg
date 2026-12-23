@@ -20,8 +20,7 @@ spec:
       database: app
       owner: app
 
-  # Use plugin-barman-cloud (instead of the deprecated in-core barmanObjectStore)
-  # as the WAL archiver. The referenced ObjectStore is created by the test.
+  # WAL archiver. The test creates the referenced ObjectStore.
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true

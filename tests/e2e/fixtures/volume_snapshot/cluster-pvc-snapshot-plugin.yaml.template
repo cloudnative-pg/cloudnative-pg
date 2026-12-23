@@ -15,8 +15,8 @@ spec:
     size: 1Gi
 
   backup:
-    # Cold volume-snapshot base backups. WAL archiving is delegated to
-    # plugin-barman-cloud below (no in-core barmanObjectStore).
+    # Cold volume-snapshot base backups. WAL archiving goes through
+    # plugin-barman-cloud below.
     volumeSnapshot:
       className: ${E2E_DEFAULT_VOLUMESNAPSHOT_CLASS}
 
