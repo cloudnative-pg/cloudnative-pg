@@ -20,6 +20,8 @@ SPDX-License-Identifier: Apache-2.0
 package e2e
 
 import (
+	"fmt"
+
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/tests"
 	backupasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/backup"
@@ -301,8 +303,18 @@ var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR
 			})
 
 			It("suspends and resumes scheduled backups", func() {
+				latestTar := objectstore.GetFilePath(clusterName, "data.tar")
+				tarsBefore, err := objectstore.CountFiles(objectStoreEnv, latestTar)
+				Expect(err).ToNot(HaveOccurred())
+
 				By("scheduling backups", func() {
 					backupasserts.AssertScheduledBackupsAreScheduled(env, namespace, suspendManifest, 300)
+					// The earlier specs of this cluster already left base backups on
+					// the object store: expect the scheduled one to add a new one.
+					Eventually(func() (int, error) {
+						return objectstore.CountFiles(objectStoreEnv, latestTar)
+					}, 60).Should(BeNumerically(">", tarsBefore),
+						fmt.Sprintf("verify the number of backups %v increases from %v", latestTar, tarsBefore))
 				})
 
 				backupasserts.AssertSuspendScheduleBackups(env, namespace, suspendBackupName)
