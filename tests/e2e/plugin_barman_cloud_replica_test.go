@@ -175,14 +175,16 @@ var _ = Describe("plugin-barman-cloud replica cluster promotion/demotion",
 					env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 					exec.PodLocator{Namespace: namespace, PodName: primary.Name},
 					"postgres",
-					"SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()",
+					// Promoting a replica cluster doesn't restart the instances, so
+					// pg_control_checkpoint() (and the Cluster's status, which reads
+					// it) keeps the old timeline until the post-promotion checkpoint
+					// completes. The timeline of the WAL being written is the live
+					// one; the query fails while the instance is still in recovery.
+					"SELECT ('x' || substr(pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_lsn()), 1, 8))"+
+						"::bit(32)::int",
 				)
 				g.Expect(err).ToNot(HaveOccurred())
 				g.Expect(strings.TrimSpace(stdout)).To(Equal(fmt.Sprintf("%d", expectedTimeline)))
-				// Check the Cluster's status is aligned
-				cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
-				g.Expect(err).ToNot(HaveOccurred())
-				g.Expect(cluster.Status.TimelineID).To(Equal(expectedTimeline))
 			}, testTimeouts[timeouts.ClusterIsReadyQuick]).Should(Succeed())
 		}
 
@@ -393,11 +395,11 @@ var _ = Describe("plugin-barman-cloud replica cluster promotion/demotion",
 					validateReplication(namespace, clusterAName, clusterBName)
 				})
 			},
-			// B's own promotion is one timeline switch, common to both entries. Leaving
-			// replica-cluster mode then flips B's archive_mode GUC, forcing a primary restart:
-			// "restart" applies it in place (timeline 2); "switchover" instead promotes a
-			// different instance to apply it, costing a second switch (timeline 3).
+			// B's own promotion is one timeline switch. Leaving replica-cluster mode
+			// doesn't change archive_mode anymore, so B's primary isn't restarted
+			// afterwards, whatever the primaryUpdateMethod is, and no second switch
+			// happens.
 			Entry("when primaryUpdateMethod is set to restart", clusterAFileRestart, clusterBFileRestart, 2),
-			Entry("when primaryUpdateMethod is set to switchover", clusterAFileSwitchover, clusterBFileSwitchover, 3),
+			Entry("when primaryUpdateMethod is set to switchover", clusterAFileSwitchover, clusterBFileSwitchover, 2),
 		)
 	})
