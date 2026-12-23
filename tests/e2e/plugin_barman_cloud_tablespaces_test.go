@@ -21,6 +21,7 @@ package e2e
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	pgTime "github.com/cloudnative-pg/machinery/pkg/postgres/time"
@@ -37,6 +38,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/tests/internal/resources"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/exec"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objectstore"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/storage"
@@ -59,6 +61,7 @@ var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 			restoreManifest     = tbsFixtures + "/restore-cluster-from-plugin-tablespaces.yaml.template"
 			backupManifest      = tbsFixtures + "/backup-cluster-tablespaces-plugin.yaml"
 			fullBackupManifest  = tbsFixtures + "/backup-cluster-tablespaces-plugin-full.yaml"
+			restoreFullManifest = tbsFixtures + "/restore-cluster-from-plugin-tablespaces-full.yaml.template"
 			srcClusterName      = "cluster-tablespaces-plugin"
 			restoredClusterName = "cluster-restore-tablespaces-plugin"
 			numTablespaces      = 2
@@ -175,6 +178,26 @@ var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 					return objectstore.CountFiles(objectStoreEnv,
 						objectstore.GetFilePath(srcClusterName, "*.tar"))
 				}, 60).Should(Equal(2*tarsBefore + 1))
+			})
+
+			By("restoring the backup taken after the third tablespace", func() {
+				restoredFullName, err := yaml.GetResourceNameFromYAML(env.Scheme, restoreFullManifest)
+				Expect(err).ToNot(HaveOccurred())
+				resources.CreateResourceFromFile(env, namespace, restoreFullManifest)
+				// A delay of 5 min when restoring with tablespaces is normal, let's give extra time
+				clusterasserts.AssertClusterIsReady(env, namespace, restoredFullName,
+					testTimeouts[timeouts.ClusterIsReadySlow])
+
+				restored, err := clusterutils.Get(env.Ctx, env.Client, namespace, restoredFullName)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(restored.Spec.Tablespaces).To(HaveLen(numTablespaces + 1))
+				AssertClusterHasMountPointsAndVolumesForTablespaces(restored, numTablespaces+1,
+					testTimeouts[timeouts.Short])
+				AssertClusterHasPvcsAndDataDirsForTablespaces(restored, testTimeouts[timeouts.Short])
+				AssertDatabaseContainsTablespaces(restored, testTimeouts[timeouts.Short])
+				for _, tablespace := range []string{testTablespace, "anothertablespace", "thirdtablespace"} {
+					assertTablespaceOwner(restored, tablespace, "app")
+				}
 			})
 		})
 	})
@@ -409,4 +432,23 @@ func assertTablespacesRestoredCluster(namespace, clusterName string, expectedRow
 			}, expectedRows)
 		}
 	})
+}
+
+// assertTablespaceOwner verifies that the tablespace exists on the primary of
+// the cluster and is owned by the given role.
+func assertTablespaceOwner(cluster *apiv1.Cluster, tablespace, owner string) {
+	GinkgoHelper()
+	primary, err := clusterutils.GetPrimary(env.Ctx, env.Client, cluster.Namespace, cluster.Name)
+	Expect(err).ToNot(HaveOccurred())
+	Eventually(func(g Gomega) {
+		out, stdErr, err := exec.QueryInInstancePod(
+			env.Ctx, env.Client, env.Interface, env.RestClientConfig,
+			exec.PodLocator{Namespace: cluster.Namespace, PodName: primary.Name},
+			postgres.AppDBName,
+			fmt.Sprintf("SELECT pg_catalog.pg_get_userbyid(spcowner) FROM pg_catalog.pg_tablespace "+
+				"WHERE spcname = '%s'", tablespace),
+		)
+		g.Expect(err).ToNot(HaveOccurred(), "stderr: "+stdErr)
+		g.Expect(strings.TrimSpace(out)).To(Equal(owner), "owner of tablespace %s", tablespace)
+	}, testTimeouts[timeouts.Short]).Should(Succeed())
 }
