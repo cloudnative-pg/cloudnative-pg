@@ -4,6 +4,7 @@ metadata:
   name: backup-plugin
 spec:
   method: plugin
+  target: primary
   cluster:
     name: pg-backup-plugin
   pluginConfiguration:

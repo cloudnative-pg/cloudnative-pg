@@ -4,6 +4,7 @@ metadata:
   name: cluster-tablespaces-plugin-backup
 spec:
   method: plugin
+  target: primary
   cluster:
     name: cluster-tablespaces-plugin
   pluginConfiguration:
