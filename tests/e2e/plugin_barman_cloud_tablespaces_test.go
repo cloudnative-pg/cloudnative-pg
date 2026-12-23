@@ -110,6 +110,11 @@ var _ = Describe("plugin-barman-cloud tablespaces backup and restore",
 
 			assertArchiveWalClosingPluginBackup(namespace, srcClusterName)
 
+			By("verifying the number of tars in the first base backup", func() {
+				// data.tar and one tar for each of the tablespaces
+				latestBaseBackupContainsExpectedTars(srcClusterName, 1, numTablespaces+1)
+			})
+
 			By("restoring into a new cluster with tablespaces through the plugin", func() {
 				resources.CreateResourceFromFile(env, namespace, restoreManifest)
 				// Restoring a cluster with tablespaces can take noticeably longer.
