@@ -54,8 +54,7 @@ import (
 
 // Volume-snapshot scenarios: the data base backup is taken with the
 // volumeSnapshot method, while WAL archiving (and the WAL source used during
-// recovery) goes through plugin-barman-cloud. The in-core variants are
-// left in place.
+// recovery) goes through plugin-barman-cloud.
 var _ = Describe("plugin-barman-cloud volume snapshots",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelSnapshot, tests.LabelBackupRestore), func() {
 		const level = tests.High

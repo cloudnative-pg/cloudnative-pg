@@ -36,9 +36,9 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Timeline divergence protection: verifies a replica refuses to adopt a timeline-history file for a
-// timeline ahead of its own cluster's, from an object store shared
-// with a second, already-diverged cluster.
+// Timeline divergence protection: verifies a replica refuses to adopt a
+// timeline-history file for a timeline ahead of its own cluster's, from an
+// object store shared with a second, already-diverged cluster.
 var _ = Describe("plugin-barman-cloud timeline divergence protection",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelBackupRestore), func() {
 		const (
