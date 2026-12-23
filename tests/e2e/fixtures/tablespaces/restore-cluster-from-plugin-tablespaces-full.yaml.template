@@ -18,12 +18,14 @@ spec:
         size: 1Gi
         storageClass: ${E2E_DEFAULT_STORAGE_CLASS}
     - name: anothertablespace
+      owner:
+        name: alpha
       storage:
         size: 1Gi
         storageClass: ${E2E_DEFAULT_STORAGE_CLASS}
     - name: thirdtablespace
       owner:
-        name: app
+        name: dante
       storage:
         size: 1Gi
         storageClass: ${E2E_DEFAULT_STORAGE_CLASS}
