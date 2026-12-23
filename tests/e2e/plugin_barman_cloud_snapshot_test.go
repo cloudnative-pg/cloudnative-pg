@@ -60,12 +60,6 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelSnapshot, tests.LabelBackupRestore), func() {
 		const level = tests.High
 
-		BeforeEach(func() {
-			if testLevelEnv.Depth < int(level) {
-				Skip("Test depth is lower than the amount requested for this test")
-			}
-		})
-
 		// takeVolumeSnapshotBackup creates a volumeSnapshot-method backup of the
 		// cluster on the given target and waits for it to complete with the given
 		// number of snapshot elements (PGDATA and, unless skipped, WAL). WAL archiving
@@ -174,6 +168,11 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 			var namespace, clusterName string
 
 			BeforeAll(func() {
+				// Skip before building anything below the required depth
+				if testLevelEnv.Depth < int(level) {
+					Skip("Test depth is lower than the amount requested for this test")
+				}
+
 				var err error
 				namespace, err = env.CreateUniqueTestNamespace(env.Ctx, env.Client, namespacePrefix)
 				Expect(err).ToNot(HaveOccurred())
@@ -349,6 +348,11 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 			}
 
 			BeforeAll(func() {
+				// Skip before building anything below the required depth
+				if testLevelEnv.Depth < int(level) {
+					Skip("Test depth is lower than the amount requested for this test")
+				}
+
 				var err error
 				namespace, err = env.CreateUniqueTestNamespace(env.Ctx, env.Client, namespacePrefix)
 				Expect(err).ToNot(HaveOccurred())
