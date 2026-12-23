@@ -24,6 +24,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -400,12 +401,40 @@ type ManagedExtension struct {
 	SkipCreateExtension bool
 }
 
+// NormalizeParameterName returns the lowercase form of a PostgreSQL parameter
+// name. PostgreSQL ignores the case of the names, folding only ASCII letters.
+func NormalizeParameterName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, name)
+}
+
+// GetParameter returns the value of the named parameter, ignoring the case of
+// the name and of the names in the map, as PostgreSQL does. When the map has
+// several spellings of the name, the largest key in byte order wins: the
+// configuration file is written sorted and PostgreSQL uses the last duplicate.
+// That is the lowercase spelling, when present.
+func GetParameter(parameters map[string]string, name string) (string, bool) {
+	name = NormalizeParameterName(name)
+	var winner, value string
+	found := false
+	for key, v := range parameters {
+		if NormalizeParameterName(key) == name && (!found || key > winner) {
+			winner, value, found = key, v, true
+		}
+	}
+	return value, found
+}
+
 // IsUsed checks whether a configuration namespace in the extension namespaces list
 // is used in the user-provided configuration
 func (e ManagedExtension) IsUsed(userConfigs map[string]string) bool {
 	for k := range userConfigs {
 		for _, namespace := range e.Namespaces {
-			if strings.HasPrefix(k, namespace+".") {
+			if strings.HasPrefix(NormalizeParameterName(k), namespace+".") {
 				return true
 			}
 		}
@@ -677,6 +706,18 @@ func (p *PgConfiguration) GetConfig(key string) string {
 	return p.configs[key]
 }
 
+// takeConfig removes every spelling of the named parameter and returns the
+// value PostgreSQL would use. The caller writes the parameter back in
+// lowercase, so no other spelling can shadow or duplicate it.
+func (p *PgConfiguration) takeConfig(name string) string {
+	name = NormalizeParameterName(name)
+	value, _ := GetParameter(p.configs, name)
+	maps.DeleteFunc(p.configs, func(key, _ string) bool {
+		return NormalizeParameterName(key) == name
+	})
+	return value
+}
+
 // CreatePostgresqlConfiguration creates the configuration from the settings
 // and the default values
 func CreatePostgresqlConfiguration(info ConfigurationInfo) *PgConfiguration {
@@ -691,8 +732,7 @@ func CreatePostgresqlConfiguration(info ConfigurationInfo) *PgConfiguration {
 	// Apply all the values from the user, overriding defaults,
 	// ignoring those which are fixed if ignoreFixedSettingsFromUser is true
 	for key, value := range info.UserSettings {
-		// PostgreSQL ignores the case of the parameter names
-		_, isFixed := FixedConfigurationParameters[strings.ToLower(key)]
+		_, isFixed := FixedConfigurationParameters[NormalizeParameterName(key)]
 		if isFixed && ignoreFixedSettingsFromUser {
 			continue
 		}
@@ -743,7 +783,8 @@ func CreatePostgresqlConfiguration(info ConfigurationInfo) *PgConfiguration {
 		}
 
 		if info.MajorVersion >= 17 {
-			if isEnabled, _ := ParsePostgresConfigBoolean(info.UserSettings["sync_replication_slots"]); isEnabled {
+			syncReplicationSlots, _ := GetParameter(info.UserSettings, "sync_replication_slots")
+			if isEnabled, _ := ParsePostgresConfigBoolean(syncReplicationSlots); isEnabled {
 				configuration.OverwriteConfig("synchronized_standby_slots", synchronizedStandbySlots)
 			}
 		}
@@ -904,7 +945,7 @@ func (p *PgConfiguration) setExtensionControlPath(info ConfigurationInfo) {
 
 	extensionControlPath = slices.AppendSeq(
 		extensionControlPath,
-		strings.SplitSeq(p.GetConfig(ExtensionControlPath), ":"),
+		strings.SplitSeq(p.takeConfig(ExtensionControlPath), ":"),
 	)
 
 	extensionControlPath = slices.DeleteFunc(
@@ -923,7 +964,7 @@ func (p *PgConfiguration) setDynamicLibraryPath(info ConfigurationInfo) {
 
 	dynamicLibraryPath = slices.AppendSeq(
 		dynamicLibraryPath,
-		strings.SplitSeq(p.GetConfig(DynamicLibraryPath), ":"))
+		strings.SplitSeq(p.takeConfig(DynamicLibraryPath), ":"))
 
 	dynamicLibraryPath = slices.DeleteFunc(
 		dynamicLibraryPath,

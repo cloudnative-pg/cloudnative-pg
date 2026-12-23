@@ -29,6 +29,7 @@ import (
 	"github.com/cloudnative-pg/machinery/pkg/log"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
 
@@ -123,7 +124,7 @@ func LoadEnforcedParametersFromCluster(
 	clusterParams := cluster.Spec.PostgresConfiguration.Parameters
 	enforcedParams := map[string]int{}
 	for _, param := range pgControldataSettingsToParamsMap {
-		value, found := clusterParams[param]
+		value, found := postgres.GetParameter(clusterParams, param)
 		if !found {
 			continue
 		}
