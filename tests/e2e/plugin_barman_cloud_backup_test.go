@@ -195,7 +195,7 @@ var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR
 						testTimeouts[timeouts.ClusterIsReadySlow])
 				})
 
-				By("verifying the replica has the data written before the backup", func() {
+				By("verifying the replica has the data written before it was created", func() {
 					// A replica cluster doesn't create its own credentials: use the source's
 					appUser, appUserPass, err := secrets.GetCredentials(env.Ctx, env.Client,
 						clusterName, namespace, apiv1.ApplicationUserSecretSuffix)
@@ -227,7 +227,26 @@ var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR
 					pgasserts.InsertRecordIntoTable(replTable, 3, conn)
 					objectstoreasserts.AssertArchiveWalOnObjectStore(env, testTimeouts, objectStoreEnv,
 						namespace, clusterName, clusterName)
-					pgasserts.AssertDataExpectedCount(env, tableLocator, 3)
+				})
+
+				By("verifying the replica fetches the new row from the object store", func() {
+					appUser, appUserPass, err := secrets.GetCredentials(env.Ctx, env.Client,
+						clusterName, namespace, apiv1.ApplicationUserSecretSuffix)
+					Expect(err).ToNot(HaveOccurred())
+					Eventually(func(g Gomega) {
+						forward, conn, err := postgres.ForwardPSQLConnectionWithCreds(
+							env.Ctx, env.Client, env.Interface, env.RestClientConfig,
+							namespace, replicaName, postgres.AppDBName, appUser, appUserPass,
+						)
+						g.Expect(err).ToNot(HaveOccurred())
+						defer func() {
+							_ = conn.Close()
+							forward.Close()
+						}()
+						var count int
+						g.Expect(conn.QueryRow("SELECT count(*) FROM " + replTable).Scan(&count)).To(Succeed())
+						g.Expect(count).To(Equal(3))
+					}, testTimeouts[timeouts.ClusterIsReady]).Should(Succeed())
 				})
 
 				By("verifying the designated primary has its replica attached", func() {
