@@ -388,16 +388,19 @@ Each setting entry supports the following properties:
   default value is removed from the database, as the `RESET` form of
   `ALTER DATABASE` does.
 
-The value of `search_path`, `session_preload_libraries`,
-`local_preload_libraries` and `output_plugin_libraries` is a list of elements
-separated by commas, such as `app, extensions`. Enclose in double quotes an
-element that contains a comma or, for `search_path`, upper case letters to
-preserve, as in `"MySchema", extensions`. For these parameters an empty value
-sets the empty list, while for any other parameter it is passed to PostgreSQL
-as an empty string.
+The value is parsed by PostgreSQL, which also validates it, exactly as it
+does for a `SET` in a session. For a parameter whose value is a list, such as
+`search_path` or `session_preload_libraries`, write the elements separated by
+commas, as in `app, extensions`, and enclose in double quotes an element that
+contains a comma or, for `search_path`, upper case letters to preserve, as in
+`"MySchema", extensions`. For these parameters an empty value sets the empty
+list, while for any other parameter it sets an empty string.
 
 CloudNativePG reads the settings currently stored for the database in the
 `pg_db_role_setting` catalog and runs `ALTER DATABASE` only when it is needed.
+A value is compared with the stored one after PostgreSQL has parsed it, so
+writing it in another form, such as `65536kB` for a stored `64MB`, changes
+nothing.
 The outcome of every entry is reported in `status.settings`:
 
 ```yaml
