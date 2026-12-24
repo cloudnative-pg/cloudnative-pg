@@ -37,3 +37,10 @@ spec:
   storage:
     storageClass: ${E2E_DEFAULT_STORAGE_CLASS}
     size: 1Gi
+
+  # The test makes wal-archive fail by enabling a missing archiver plugin once
+  # the cluster is running. Archive on the primary from the start: with the
+  # default (auto), enabling the first plugin would change archive_mode and
+  # trigger a rolling restart, a switchover included, under the test.
+  postgresql:
+    walArchive: primary

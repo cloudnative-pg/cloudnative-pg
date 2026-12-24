@@ -587,6 +587,35 @@ var _ = Describe("configuration change validation", func() {
 		Expect(errs[0].Detail).To(ContainSubstring("Can't set fixed configuration parameter"))
 	})
 
+	It("accepts the archive_mode stored by the defaulting, whatever walArchive resolves to", func() {
+		clusterNew := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Plugins: []apiv1.PluginConfiguration{{Name: "any.plugin", Enabled: ptr.To(true)}},
+				StorageConfiguration: apiv1.StorageConfiguration{
+					Size: "10Gi",
+				},
+			},
+		}
+		clusterNew.Default()
+		Expect(clusterNew.GetPostgresArchiveMode()).To(Equal("always"))
+		Expect(clusterNew.Spec.PostgresConfiguration.Parameters).To(HaveKeyWithValue("archive_mode", "on"))
+		Expect(v.validateConfiguration(clusterNew)).To(BeEmpty())
+	})
+
+	It("rejects an archive_mode that is neither the stored one nor the default", func() {
+		clusterNew := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Parameters: map[string]string{"archive_mode": "always"},
+				},
+				StorageConfiguration: apiv1.StorageConfiguration{
+					Size: "10Gi",
+				},
+			},
+		}
+		Expect(v.validateConfiguration(clusterNew)).To(HaveLen(1))
+	})
+
 	DescribeTable("rejects a parameter name that could inject a directive",
 		func(key string) {
 			clusterNew := &apiv1.Cluster{
@@ -8038,5 +8067,46 @@ var _ = Describe("pg_basebackup tablespaceMapping validation", func() {
 		Expect(result).To(HaveLen(1))
 		Expect(result[0].Type).To(Equal(field.ErrorTypeDuplicate))
 		Expect(result[0].Field).To(Equal("spec.bootstrap.pg_basebackup.tablespaceMapping[1].sourceLocation"))
+	})
+})
+
+var _ = Describe("getWALArchiveWarnings", func() {
+	newCluster := func(mode apiv1.WALArchiveMode, annotated, withPlugin bool) *apiv1.Cluster {
+		cluster := &apiv1.Cluster{}
+		cluster.Spec.PostgresConfiguration.WALArchive = mode
+		if annotated {
+			cluster.Annotations = map[string]string{utils.SkipWalArchiving: string(utils.AnnotationStatusEnabled)}
+		}
+		if withPlugin {
+			cluster.Spec.Plugins = []apiv1.PluginConfiguration{{Name: "any.plugin"}}
+		}
+		return cluster
+	}
+
+	It("does not warn on defaults", func() {
+		Expect(getWALArchiveWarnings(newCluster("", false, false))).To(BeEmpty())
+		Expect(getWALArchiveWarnings(newCluster(apiv1.WALArchiveModeAuto, false, true))).To(BeEmpty())
+	})
+
+	It("warns about the deprecated annotation", func() {
+		warnings := getWALArchiveWarnings(newCluster(apiv1.WALArchiveModeAuto, true, false))
+		Expect(warnings).To(HaveLen(1))
+		Expect(warnings[0]).To(ContainSubstring("deprecated"))
+	})
+
+	It("warns when the annotation and the field are both set", func() {
+		warnings := getWALArchiveWarnings(newCluster(apiv1.WALArchiveModePrimary, true, false))
+		Expect(warnings).To(HaveLen(2))
+		Expect(warnings[1]).To(ContainSubstring("The annotation is ignored"))
+	})
+
+	It("warns when archiving is off but an archiver is configured", func() {
+		warnings := getWALArchiveWarnings(newCluster(apiv1.WALArchiveModeOff, false, true))
+		Expect(warnings).To(HaveLen(1))
+		Expect(warnings[0]).To(ContainSubstring("Point-in-time recovery"))
+	})
+
+	It("does not warn when archiving is off and no archiver is configured", func() {
+		Expect(getWALArchiveWarnings(newCluster(apiv1.WALArchiveModeOff, false, false))).To(BeEmpty())
 	})
 })

@@ -49,6 +49,10 @@ var ErrNativeBarmanCloudRemoved = errors.New(
 	"native Barman Cloud support has been removed in CloudNativePG 1.32.0: " +
 		"WAL files are not archived until the cluster is migrated to the Barman Cloud Plugin")
 
+// errStandbySignalCheck is raised when the archiver cannot determine whether
+// the instance is running as a standby by checking the standby.signal file
+var errStandbySignalCheck = fmt.Errorf("failed to check standby.signal")
+
 // ErrMissingWALArchiverPlugin is raised when we try to archive a WAL
 // file with a CNPG-i plugin whose socket does not exist.
 type ErrMissingWALArchiverPlugin struct {
@@ -121,37 +125,73 @@ func ArchiveAllReadyWALs(
 }
 
 // Run implements the WAL archiving process given the current cluster definition
-// and the current Pod Name.
+// and the current Pod Name. It returns true when this instance is not in charge
+// of archiving and the WAL file was therefore skipped on purpose.
+//
+// PostgreSQL may run the archive_command on every instance (archive_mode is
+// "always"), so deciding whether the WAL file has to be shipped is up to us.
 func Run(
 	ctx context.Context,
 	podName, pgData string,
 	cluster *apiv1.Cluster,
 	walName string,
-) error {
-	contextLog := log.FromContext(ctx)
-
+) (skipped bool, err error) {
 	if cluster.IsReplica() {
-		if podName != cluster.Status.CurrentPrimary && podName != cluster.Status.TargetPrimary {
-			contextLog.Debug("WAL archiving on a replica cluster, "+
-				"but this node is not the target primary nor the current one. "+
-				"Skipping WAL archiving",
-				"walName", walName,
-				"currentPrimary", cluster.Status.CurrentPrimary,
-				"targetPrimary", cluster.Status.TargetPrimary,
-			)
-			return nil
-		}
+		return runForReplicaCluster(ctx, podName, pgData, cluster, walName)
 	}
+	return runForPrimaryCluster(ctx, podName, pgData, cluster, walName)
+}
 
-	if cluster.Status.CurrentPrimary != podName {
-		contextLog.Info("Refusing to archive WAL when there is a switchover in progress",
+// runForReplicaCluster implements WAL archiving for replica clusters.
+// Only the designated primary (CurrentPrimary or TargetPrimary) archives
+// WAL files; every other instance skips silently.
+func runForReplicaCluster(
+	ctx context.Context,
+	podName, pgData string,
+	cluster *apiv1.Cluster,
+	walName string,
+) (skipped bool, err error) {
+	if podName != cluster.Status.CurrentPrimary && podName != cluster.Status.TargetPrimary {
+		log.FromContext(ctx).Debug("WAL archiving on a replica cluster, "+
+			"but this node is not the target primary nor the current one. "+
+			"Skipping WAL archiving",
+			"walName", walName,
 			"currentPrimary", cluster.Status.CurrentPrimary,
 			"targetPrimary", cluster.Status.TargetPrimary,
-			"podName", podName)
-		return errSwitchoverInProgress
+		)
+		return true, nil
 	}
 
-	return internalRun(ctx, pgData, cluster, walName)
+	return false, internalRun(ctx, pgData, cluster, walName)
+}
+
+// runForPrimaryCluster implements WAL archiving for primary clusters:
+// the current primary archives, standbys skip silently, and a former primary
+// that is not yet a standby keeps its WAL files in the ready queue.
+func runForPrimaryCluster(
+	ctx context.Context,
+	podName, pgData string,
+	cluster *apiv1.Cluster,
+	walName string,
+) (skipped bool, err error) {
+	if cluster.Status.CurrentPrimary == podName {
+		return false, internalRun(ctx, pgData, cluster, walName)
+	}
+
+	isStandby, err := fileutils.FileExists(filepath.Join(pgData, "standby.signal"))
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errStandbySignalCheck, err)
+	}
+	if isStandby {
+		log.FromContext(ctx).Debug("WAL archiving on a standby, skipping", "walName", walName)
+		return true, nil
+	}
+
+	log.FromContext(ctx).Info("Refusing to archive WAL when there is a switchover in progress",
+		"currentPrimary", cluster.Status.CurrentPrimary,
+		"targetPrimary", cluster.Status.TargetPrimary,
+		"podName", podName)
+	return false, errSwitchoverInProgress
 }
 
 func internalRun(

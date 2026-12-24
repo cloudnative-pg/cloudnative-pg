@@ -44,6 +44,7 @@ import (
 
 	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/configfile"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/system"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	contextutils "github.com/cloudnative-pg/cloudnative-pg/pkg/utils/context"
@@ -1582,6 +1583,72 @@ func (cluster *Cluster) GetEnabledWALArchivePluginName() string {
 	}
 
 	return ""
+}
+
+// HasWALArchiver returns true when something that could archive WAL files
+// is configured: any enabled plugin (we can't tell from the specification
+// which ones advertise the WAL archiving capability, and the `isWALArchiver`
+// flag is not required for them to archive) or the removed in-tree Barman
+// Cloud support, which must keep failing loudly instead of going unnoticed.
+func (cluster *Cluster) HasWALArchiver() bool {
+	if cluster.Spec.Backup != nil && cluster.Spec.Backup.BarmanObjectStore != nil {
+		return true
+	}
+
+	return len(GetPluginConfigurationEnabledPluginNames(cluster.Spec.Plugins)) > 0
+}
+
+// GetEffectiveWALArchiveMode returns the WAL archiving policy that is
+// really applied, taking into account the deprecated `cnpg.io/skipWalArchiving`
+// annotation, which is honored only when `.spec.postgresql.walArchive`
+// is `auto` or unset.
+func (cluster *Cluster) GetEffectiveWALArchiveMode() WALArchiveMode {
+	mode := cluster.Spec.PostgresConfiguration.WALArchive
+	if mode == "" {
+		mode = WALArchiveModeAuto
+	}
+
+	if mode == WALArchiveModeAuto && utils.IsWalArchivingDisabled(&cluster.ObjectMeta) {
+		return WALArchiveModeOff
+	}
+
+	return mode
+}
+
+// GetPostgresArchiveMode returns the value of the PostgreSQL `archive_mode`
+// parameter to be used for this cluster
+func (cluster *Cluster) GetPostgresArchiveMode() string {
+	switch cluster.GetEffectiveWALArchiveMode() {
+	case WALArchiveModeOff:
+		return postgres.ArchiveModeOff
+	case WALArchiveModePrimary:
+		return postgres.ArchiveModeOn
+	default:
+		if cluster.HasWALArchiver() {
+			return postgres.ArchiveModeAlways
+		}
+		return postgres.ArchiveModeOff
+	}
+}
+
+// GetStoredArchiveMode returns the value of `archive_mode` that the
+// defaulting stores in `.spec.postgresql.parameters`. It is not the
+// effective value, which is returned by GetPostgresArchiveMode and is the
+// one PostgreSQL runs with.
+//
+// The instance managers of previous releases default the Cluster too, and
+// refuse to reconcile it when their result differs from what is stored.
+// The stored value must therefore stay the one those releases compute,
+// otherwise a rolling operator upgrade cannot demote the old primary.
+func (cluster *Cluster) GetStoredArchiveMode() string {
+	switch {
+	case utils.IsWalArchivingDisabled(&cluster.ObjectMeta):
+		return postgres.ArchiveModeOff
+	case cluster.IsReplica():
+		return postgres.ArchiveModeAlways
+	default:
+		return postgres.ArchiveModeOn
+	}
 }
 
 // IsFailoverQuorumActive check if we should enable the

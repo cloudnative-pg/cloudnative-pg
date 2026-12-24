@@ -6,5 +6,6 @@ spec:
   cluster:
     name: cluster-timeline-1
   method: plugin
+  target: primary
   pluginConfiguration:
     name: barman-cloud.cloudnative-pg.io

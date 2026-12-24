@@ -2447,6 +2447,7 @@ _Appears in:_
 | `promotionTimeout` _integer_ | Specifies the maximum number of seconds to wait when promoting an instance to primary.<br />Default value is 40000000, greater than one year in seconds,<br />big enough to simulate an infinite timeout |  |  |  |
 | `enableAlterSystem` _boolean_ | If this parameter is true, the user will be able to invoke `ALTER SYSTEM`<br />on this CloudNativePG Cluster.<br />This should only be used for debugging and troubleshooting.<br />Defaults to false. |  |  |  |
 | `extensions` _[ExtensionConfiguration](#extensionconfiguration) array_ | The configuration of the extensions to be added |  |  |  |
+| `walArchive` _[WALArchiveMode](#walarchivemode)_ | Controls whether and where PostgreSQL archives WAL files, by<br />driving the `archive_mode` setting on every instance:<br />- `auto` (default): the instances run with `archive_mode = always`<br />  and the operator decides which one actually archives (only the<br />  primary, or the designated primary of a replica cluster).<br />  If no WAL archiver is configured, `archive_mode` is set to `off`.<br />- `primary`: `archive_mode = on`. Only the primary of the whole<br />  topology archives WAL files, and the designated primary of a<br />  replica cluster never does. Useful when a replica cluster shares<br />  the object store with its source cluster.<br />- `off`: `archive_mode = off`, WAL archiving is disabled.<br />Changing this value results in a rolling restart, as `archive_mode`<br />can only be changed at server start. |  |  | Enum: [auto primary off] <br /> |
 
 
 #### PrimaryLeaseConfiguration
@@ -3581,6 +3582,25 @@ _Appears in:_
 | `snapshotOwnerReference` _[SnapshotOwnerReference](#snapshotownerreference)_ | SnapshotOwnerReference indicates the type of owner reference the snapshot should have |  | none | Enum: [none cluster backup] <br /> |
 | `online` _boolean_ | Whether the default type of backup with volume snapshots is<br />online/hot (`true`, default) or offline/cold (`false`) |  | true |  |
 | `onlineConfiguration` _[OnlineConfiguration](#onlineconfiguration)_ | Configuration parameters to control the online/hot backup with volume snapshots |  | \{ immediateCheckpoint:false waitForArchive:true \} |  |
+
+
+#### WALArchiveMode
+
+_Underlying type:_ _string_
+
+WALArchiveMode is the WAL archiving policy of a Cluster
+
+
+
+_Appears in:_
+
+- [PostgresConfiguration](#postgresconfiguration)
+
+| Field | Description |
+| --- | --- |
+| `auto` | WALArchiveModeAuto lets the operator decide which instance archives<br /> |
+| `primary` | WALArchiveModePrimary makes only the primary of the topology archive<br /> |
+| `off` | WALArchiveModeOff disables WAL archiving<br /> |
 
 
 

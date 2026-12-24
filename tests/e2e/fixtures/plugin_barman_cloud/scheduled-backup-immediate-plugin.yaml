@@ -11,6 +11,7 @@ spec:
   schedule: "0 0 0 29 2 *"
   immediate: true
   method: plugin
+  target: primary
   cluster:
     name: cluster-plugin-backup
   pluginConfiguration:

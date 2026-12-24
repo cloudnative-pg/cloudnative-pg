@@ -91,6 +91,12 @@ var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR
 
 			It("backs up from a standby through the plugin", func() {
 				By("taking a backup with a prefer-standby target", func() {
+					// A backup from a standby waits for the primary to archive the
+					// WAL segment holding the stop point, which an idle primary
+					// never completes: keep it producing WAL meanwhile.
+					stopSwitching := objectstoreasserts.KeepSwitchingWalOnPrimary(env, namespace, clusterName)
+					defer stopSwitching()
+
 					// onlyTargetStandbys makes Execute assert the backup ran on
 					// an instance other than the primary.
 					backups.Execute(env.Ctx, env.Client, env.Scheme, namespace, standbyBackupManifest, true,

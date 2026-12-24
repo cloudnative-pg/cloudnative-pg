@@ -4,7 +4,7 @@ metadata:
   name: cluster-replica-src-plugin-backup
 spec:
   method: plugin
-  target: prefer-standby
+  target: primary
   cluster:
     name: cluster-replica-src-plugin
   pluginConfiguration:

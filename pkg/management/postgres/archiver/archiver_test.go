@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -111,5 +112,81 @@ var _ = Describe("internalRun", func() {
 
 	It("succeeds when the cluster has no WAL archive", func(ctx SpecContext) {
 		Expect(internalRun(ctx, GinkgoT().TempDir(), &apiv1.Cluster{}, walName)).To(Succeed())
+	})
+})
+
+var _ = Describe("Run", func() {
+	const walName = "000000010000000000000001"
+
+	var (
+		ctx     context.Context
+		cluster *apiv1.Cluster
+		pgData  string
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		pgData = GinkgoT().TempDir()
+		cluster = &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"},
+			Status: apiv1.ClusterStatus{
+				CurrentPrimary: "pod-1",
+				TargetPrimary:  "pod-1",
+			},
+		}
+	})
+
+	Context("in a primary cluster", func() {
+		It("archives on the current primary", func() {
+			skipped, err := Run(ctx, "pod-1", pgData, cluster, walName)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(skipped).To(BeFalse())
+		})
+
+		It("skips silently on a standby", func() {
+			Expect(os.WriteFile(filepath.Join(pgData, "standby.signal"), []byte{}, 0o600)).To(Succeed())
+			skipped, err := Run(ctx, "pod-2", pgData, cluster, walName)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(skipped).To(BeTrue())
+		})
+
+		It("refuses to archive on a former primary, keeping the WAL file in the ready queue", func() {
+			skipped, err := Run(ctx, "pod-2", pgData, cluster, walName)
+			Expect(err).To(MatchError(errSwitchoverInProgress))
+			Expect(skipped).To(BeFalse())
+		})
+
+		It("fails when standby.signal cannot be checked", func() {
+			badPgData := filepath.Join(pgData, "not-a-dir")
+			Expect(os.WriteFile(badPgData, []byte{}, 0o600)).To(Succeed())
+			skipped, err := Run(ctx, "pod-2", badPgData, cluster, walName)
+			Expect(err).To(MatchError(errStandbySignalCheck))
+			Expect(skipped).To(BeFalse())
+		})
+	})
+
+	Context("in a replica cluster", func() {
+		BeforeEach(func() {
+			cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{Enabled: ptr.To(true)}
+		})
+
+		It("archives on the current primary", func() {
+			skipped, err := Run(ctx, "pod-1", pgData, cluster, walName)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(skipped).To(BeFalse())
+		})
+
+		It("archives on the target primary", func() {
+			cluster.Status.TargetPrimary = "pod-2"
+			skipped, err := Run(ctx, "pod-2", pgData, cluster, walName)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(skipped).To(BeFalse())
+		})
+
+		It("skips silently on any other instance", func() {
+			skipped, err := Run(ctx, "pod-3", pgData, cluster, walName)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(skipped).To(BeTrue())
+		})
 	})
 })
