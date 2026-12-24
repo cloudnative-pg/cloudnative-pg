@@ -262,10 +262,16 @@ var _ = Describe("Managed Database status", func() {
 
 		It("applies them and is not ready until every entry is applied", func(ctx SpecContext) {
 			rejected := errors.New(`parameter "max_connections" cannot be changed without restarting the server`)
-			dbMock.ExpectExec(`ALTER DATABASE "db-one" SET "max_connections" TO '10'`).
+			dbMock.ExpectBegin()
+			dbMock.ExpectQuery(expectedSetConfig).WithArgs("max_connections", "10").
 				WillReturnError(rejected)
-			dbMock.ExpectExec(`ALTER DATABASE "db-one" SET "statement_timeout" TO '30s'`).
+			dbMock.ExpectRollback()
+			dbMock.ExpectBegin()
+			dbMock.ExpectQuery(expectedSetConfig).WithArgs("statement_timeout", "30s").
+				WillReturnRows(sqlmock.NewRows([]string{"set_config"}).AddRow("30s"))
+			dbMock.ExpectExec(`ALTER DATABASE "db-one" SET "statement_timeout" FROM CURRENT`).
 				WillReturnResult(sqlmock.NewResult(0, 0))
+			dbMock.ExpectCommit()
 
 			Expect(reconcileDatabase(ctx, fakeClient, r, database)).To(Succeed())
 
