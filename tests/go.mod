@@ -17,7 +17,7 @@ require (
 	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.7.0
 	github.com/lib/pq v1.12.3
 	github.com/onsi/ginkgo/v2 v2.40.1
-	github.com/onsi/gomega v1.47.2
+	github.com/onsi/gomega v1.47.4
 	github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring v0.96.0
 	github.com/stern/stern v1.35.0
 	github.com/thoas/go-funk v0.9.3
