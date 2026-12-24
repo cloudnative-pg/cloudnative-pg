@@ -39,7 +39,9 @@ const (
 	FROM pg_catalog.pg_authid as auth
 	LEFT JOIN (
 		SELECT pg_catalog.array_agg(pg_catalog.pg_get_userbyid(roleid)) as inroles, member
-		FROM pg_catalog.pg_auth_members GROUP BY member
+		FROM pg_catalog.pg_auth_members
+		WHERE grantor = 10 AND NOT admin_option
+		GROUP BY member
 	) mem ON member = oid
 	WHERE rolname not like 'pg\_%'`
 
@@ -47,7 +49,9 @@ const (
 	FROM pg_catalog.pg_authid as auth
 	LEFT JOIN (
 		SELECT pg_catalog.array_agg(pg_catalog.pg_get_userbyid(roleid)) as inroles, member
-		FROM pg_catalog.pg_auth_members GROUP BY member
+		FROM pg_catalog.pg_auth_members
+		WHERE grantor = 10 AND NOT admin_option
+		GROUP BY member
 	) mem ON member = oid
 	WHERE rolname = $1`
 
