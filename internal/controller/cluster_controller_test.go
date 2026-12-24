@@ -976,7 +976,6 @@ var _ = Describe("Updating target primary", func() {
 		pvc := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
 
 		managedResources := &managedResources{
-			nodes:     nil,
 			instances: corev1.PodList{Items: instances},
 			pvcs:      corev1.PersistentVolumeClaimList{Items: pvc},
 			jobs:      batchv1.JobList{Items: jobs},
@@ -1036,7 +1035,6 @@ var _ = Describe("Updating target primary", func() {
 		pvc := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
 
 		managedResources := &managedResources{
-			nodes:     nil,
 			instances: corev1.PodList{Items: instances},
 			pvcs:      corev1.PersistentVolumeClaimList{Items: pvc},
 			jobs:      batchv1.JobList{Items: jobs},
@@ -1115,7 +1113,6 @@ var _ = Describe("Updating target primary", func() {
 		pvc := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
 
 		managedResources := &managedResources{
-			nodes:     nil,
 			instances: corev1.PodList{Items: instances},
 			pvcs:      corev1.PersistentVolumeClaimList{Items: pvc},
 			jobs:      batchv1.JobList{Items: jobs},
@@ -1171,7 +1168,6 @@ var _ = Describe("Updating target primary", func() {
 			instances := generateFakeClusterPods(env.client, cluster, true)
 			pvc := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
 			resources := &managedResources{
-				nodes:     nil,
 				instances: corev1.PodList{Items: instances},
 				pvcs:      corev1.PersistentVolumeClaimList{Items: pvc},
 				jobs:      batchv1.JobList{Items: jobs},
@@ -1213,7 +1209,6 @@ var _ = Describe("Updating target primary", func() {
 		instances := generateFakeClusterPods(env.client, cluster, true)
 		pvc := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
 		resources := &managedResources{
-			nodes:     nil,
 			instances: corev1.PodList{Items: instances},
 			pvcs:      corev1.PersistentVolumeClaimList{Items: pvc},
 			jobs:      batchv1.JobList{Items: jobs},
@@ -1254,7 +1249,6 @@ var _ = Describe("Updating target primary", func() {
 		pvc := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
 
 		managedResources := &managedResources{
-			nodes:     nil,
 			instances: corev1.PodList{Items: instances},
 			pvcs:      corev1.PersistentVolumeClaimList{Items: pvc},
 			jobs:      batchv1.JobList{Items: jobs},
@@ -1315,7 +1309,6 @@ var _ = Describe("Updating target primary", func() {
 		pvc := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
 
 		managedResources := &managedResources{
-			nodes:     nil,
 			instances: corev1.PodList{Items: instances},
 			pvcs:      corev1.PersistentVolumeClaimList{Items: pvc},
 			jobs:      batchv1.JobList{Items: jobs},
@@ -1366,7 +1359,6 @@ var _ = Describe("Updating target primary", func() {
 		pvc := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
 
 		managedResources := &managedResources{
-			nodes:     nil,
 			instances: corev1.PodList{Items: instances},
 			pvcs:      corev1.PersistentVolumeClaimList{Items: pvc},
 			jobs:      batchv1.JobList{Items: jobs},
@@ -1416,7 +1408,6 @@ var _ = Describe("Updating target primary", func() {
 		cluster.Status.DanglingPVC = append(cluster.Status.DanglingPVC, thirdInstancePVCGroup[0].Name)
 
 		managedResources := &managedResources{
-			nodes:     nil,
 			instances: corev1.PodList{Items: instances},
 			pvcs:      corev1.PersistentVolumeClaimList{Items: pvcs},
 			jobs:      batchv1.JobList{Items: jobs},
@@ -1535,7 +1526,6 @@ var _ = Describe("Updating the designated primary of a replica cluster", func() 
 		pvc := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
 
 		return &managedResources{
-			nodes:     nil,
 			instances: corev1.PodList{Items: instances},
 			pvcs:      corev1.PersistentVolumeClaimList{Items: pvc},
 			jobs:      batchv1.JobList{Items: jobs},
