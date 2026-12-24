@@ -1,0 +1,13 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: scheduled-backup-plugin-suspend
+spec:
+  # Every minute
+  schedule: "0 * * * * *"
+  method: plugin
+  cluster:
+    name: cluster-plugin-backup
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+  suspend: false

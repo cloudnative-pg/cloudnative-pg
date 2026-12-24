@@ -1,0 +1,38 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-archive-mode-always-plugin
+spec:
+  instances: 1
+
+  bootstrap:
+    pg_basebackup:
+      source: cluster-replica-src
+
+  replica:
+    enabled: true
+    source: cluster-replica-src
+
+  storage:
+    size: 1Gi
+    storageClass: ${E2E_DEFAULT_STORAGE_CLASS}
+
+  externalClusters:
+    - name: cluster-replica-src
+      connectionParameters:
+        host: cluster-replica-src-rw
+        user: userSrc
+        dbname: appSrc
+        port: "5432"
+      password:
+        name: cluster-replica-src-app
+        key: password
+
+  # Archive WALs from the designated primary through plugin-barman-cloud: a
+  # replica cluster with a WAL archiver runs with archive_mode=always. The
+  # referenced ObjectStore is created by the test.
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: cluster-archive-mode-always-plugin

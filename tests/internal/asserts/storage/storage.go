@@ -25,11 +25,14 @@ package storage
 import (
 	"fmt"
 
+	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
+	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/environment"
 	storageutils "github.com/cloudnative-pg/cloudnative-pg/tests/utils/storage"
 
@@ -79,4 +82,52 @@ func AssertPvcHasLabels(
 			}
 		}, 300, 5).Should(Succeed())
 	})
+}
+
+// AssertBackupSnapshots verifies that the VolumeSnapshots found for the given
+// backup match the elements of its status, and returns them.
+func AssertBackupSnapshots(
+	env *environment.TestingEnvironment,
+	namespace, clusterName string,
+	backup *apiv1.Backup,
+) volumesnapshotv1.VolumeSnapshotList {
+	GinkgoHelper()
+	snapshotList, err := storageutils.GetBackupSnapshots(env.Ctx, env.Client, namespace, clusterName, backup.Name)
+	Expect(err).ToNot(HaveOccurred())
+	Expect(snapshotList.Items).To(HaveLen(len(backup.Status.BackupSnapshotStatus.Elements)))
+	return snapshotList
+}
+
+// AssertSnapshotTemplateVariables verifies the VolumeSnapshots of the given
+// backup and registers their names as template variables, so that the recovery
+// manifests can reference them.
+func AssertSnapshotTemplateVariables(
+	env *environment.TestingEnvironment,
+	namespace, clusterName string,
+	backup *apiv1.Backup,
+	vars storageutils.SnapshotTemplateVariables,
+) {
+	GinkgoHelper()
+	snapshotList := AssertBackupSnapshots(env, namespace, clusterName, backup)
+	Expect(storageutils.SetSnapshotTemplateVariables(&snapshotList, backup, vars)).To(Succeed())
+}
+
+// AssertVolumeSnapshotsAreLabeled verifies that every volume snapshot produced
+// by the given backup is named after the cluster and carries the cluster and
+// backup labels.
+func AssertVolumeSnapshotsAreLabeled(
+	env *environment.TestingEnvironment,
+	namespace, clusterName string,
+	backup *apiv1.Backup,
+) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		for _, snapshot := range backup.Status.BackupSnapshotStatus.Elements {
+			volumeSnapshot, err := backups.GetVolumeSnapshot(env.Ctx, env.Client, namespace, snapshot.Name)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(volumeSnapshot.Name).Should(ContainSubstring(clusterName))
+			g.Expect(volumeSnapshot.Labels[utils.BackupNameLabelName]).To(BeEquivalentTo(backup.Name))
+			g.Expect(volumeSnapshot.Labels[utils.ClusterLabelName]).To(BeEquivalentTo(clusterName))
+		}
+	}).Should(Succeed())
 }

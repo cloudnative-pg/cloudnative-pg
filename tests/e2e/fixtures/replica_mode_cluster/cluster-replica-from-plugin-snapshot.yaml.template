@@ -1,0 +1,44 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-replica-from-plugin-snapshot
+spec:
+  instances: 1
+
+  storage:
+    storageClass: ${E2E_CSI_STORAGE_CLASS}
+    size: 1Gi
+  walStorage:
+    storageClass: ${E2E_CSI_STORAGE_CLASS}
+    size: 1Gi
+
+  replica:
+    enabled: true
+    source: cluster-replica-src-plugin
+
+  bootstrap:
+    recovery:
+      source: cluster-replica-src-plugin
+      volumeSnapshots:
+        storage:
+          name: ${REPLICA_CLUSTER_PLUGIN_SNAPSHOT_NAME_PGDATA}
+          kind: VolumeSnapshot
+          apiGroup: snapshot.storage.k8s.io
+
+  externalClusters:
+    - name: cluster-replica-src-plugin
+      connectionParameters:
+        host: cluster-replica-src-plugin-rw
+        user: userSrc
+        dbname: appSrc
+        port: "5432"
+      password:
+        name: cluster-replica-src-plugin-app
+        key: password
+      # Fetch the WALs needed after the online snapshot through
+      # plugin-barman-cloud, from the ObjectStore the source archives to.
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: cluster-replica-src-plugin
+          serverName: cluster-replica-src-plugin
