@@ -352,6 +352,112 @@ failed grant is retried.
     `connect` list.
 :::
 
+## Managing Database Settings
+
+CloudNativePG can set the default value that a run-time configuration parameter
+takes in the sessions of a database, as the
+[`ALTER DATABASE ... SET`](https://www.postgresql.org/docs/current/sql-alterdatabase.html)
+command does. Typical examples are `search_path`, `statement_timeout`,
+`work_mem`, `default_transaction_isolation` and `timezone`.
+
+To enable this feature, define the `spec.settings` field, as shown in the
+following example:
+
+```yaml
+# ...
+spec:
+  settings:
+    - name: search_path
+      value: app
+    - name: statement_timeout
+      value: 30s
+    - name: work_mem
+      ensure: absent
+# ...
+```
+
+Each setting entry supports the following properties:
+
+- `name` *(mandatory)*: The name of the configuration parameter. PostgreSQL
+  ignores the letter case of parameter names, and so does CloudNativePG.
+- `value`: The value of the parameter, written as in `postgresql.conf` but
+  without enclosing it in quotes. It is ignored when `ensure` is `absent`. When
+  `ensure` is `present`, leaving it out is the same as an empty value.
+- `ensure`: Specifies whether the default value of the parameter should be
+  present or absent in the database (default: `present`). With `absent`, the
+  default value is removed from the database, as the `RESET` form of
+  `ALTER DATABASE` does.
+
+The value is parsed by PostgreSQL, which also validates it, exactly as it
+does for a `SET` in a session. For a parameter whose value is a list, such as
+`search_path` or `session_preload_libraries`, write the elements separated by
+commas, as in `app, extensions`, and enclose in double quotes an element that
+contains a comma or, for `search_path`, upper case letters to preserve, as in
+`"MySchema", extensions`. For these parameters an empty value sets the empty
+list, while for any other parameter it sets an empty string.
+
+CloudNativePG reads the settings currently stored for the database in the
+`pg_db_role_setting` catalog and runs `ALTER DATABASE` only when it is needed.
+A value is compared with the stored one after PostgreSQL has parsed it, so
+writing it in another form, such as `65536kB` for a stored `64MB`, changes
+nothing.
+The outcome of every entry is reported in `status.settings`:
+
+```yaml
+status:
+  applied: false
+  settings:
+    - name: search_path
+      applied: true
+    - name: max_connections
+      applied: false
+      message: 'ERROR: parameter "max_connections" cannot be changed without restarting the server (SQLSTATE 55P02)'
+```
+
+The entries are independent: if one fails, the others are still applied. The
+`Database` is retried until all of them succeed.
+
+A parameter can be listed only once, and the parameters that CloudNativePG
+manages itself, listed in the
+["Fixed parameters"](postgresql_conf.md#fixed-parameters) section, cannot be
+set. Both are rejected when the resource is created or updated. Whether a
+parameter exists and can be set on a database depends on the PostgreSQL version
+and on the installed extensions, so that is checked by PostgreSQL when the
+setting is applied: a parameter that requires a restart or a reload of the
+configuration, or an invalid value, is reported in the status of its entry.
+
+:::info
+    As everything on this page, the settings are applied as the `postgres`
+    superuser (see [Connection and Privileges](#connection-and-privileges)), so
+    parameters that PostgreSQL reserves to superusers can be set too.
+
+    PostgreSQL applies these defaults when a session starts, so the sessions
+    that are already open keep their values. A value set for a role, with
+    `ALTER ROLE ... SET`, overrides the one of the database, which in turn
+    overrides the one set for the whole instance in the
+    [`postgresql` section](postgresql_conf.md#the-postgresql-section) of the
+    `Cluster`.
+:::
+
+:::warning
+    Settings are applied when the `Database` spec changes, not continuously,
+    so one changed directly in PostgreSQL is not brought back to the declared
+    state until the spec is modified, or until a failed reconciliation is
+    retried. A parameter that is not listed is left untouched, and removing an
+    entry from the spec resets nothing: to reset a parameter, set the `ensure`
+    field to `absent`.
+
+    The settings apply to every new session in the database, including the
+    ones that CloudNativePG opens to manage its extensions, schemas, foreign
+    data wrappers and foreign servers. For example, with
+    `default_transaction_read_only` set to `on` these objects can no longer be
+    reconciled, and a library listed in `session_preload_libraries` that
+    PostgreSQL cannot load refuses every connection to the database. The
+    settings themselves are applied over the connection to the `postgres`
+    database, so they can still be fixed or reset from the `Database`
+    resource.
+:::
+
 ## Managing Extensions in a Database
 
 :::info

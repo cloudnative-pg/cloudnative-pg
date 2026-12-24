@@ -198,7 +198,8 @@ for details.
 Additional databases can be created or managed via
 [declarative database management](declarative_database_management.md) using
 the `Database` CRD, also supporting extensions, schemas, foreign data wrappers
-(FDW), foreign servers, and the privileges granted on the database itself.
+(FDW), foreign servers, the privileges granted on the database itself, and the
+default values of its configuration parameters.
 
 Although no configuration is required to run the cluster, you can customize
 both PostgreSQL runtime configuration and PostgreSQL host-based

@@ -28,6 +28,14 @@ spec:
     all:
       - name: reporting
         type: grant
+  settings:
+    - name: search_path
+      value: test_schema, "$user", public
+    - name: statement_timeout
+      value: 30s
+    # never set on the database, so there is nothing to reset
+    - name: work_mem
+      ensure: absent
   extensions:
     - name: bloom
       ensure: present
