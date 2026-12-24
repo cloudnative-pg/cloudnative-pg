@@ -29,10 +29,14 @@ import (
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrs "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -137,42 +141,12 @@ func RunController(
 		LeaderElectionReleaseOnCancel: true,
 	}
 
-	cacheFilters := map[client.Object]cache.ByObject{
-		// Helm stores each release revision as a Secret containing the full
-		// (compressed, base64-encoded) manifest. These can be large, and
-		// CNPG has no use for them, but the default cache would otherwise
-		// list, watch, and store every one of them in every watched
-		// namespace. Excluding them at the informer level, rather than via
-		// a controller predicate, means they never get listed/watched/stored
-		// at all.
-		&corev1.Secret{}: {
-			Field: fields.OneTermNotEqualSelector("type", string(helmReleaseSecretType)),
-		},
+	cacheOptions, err := buildCacheOptions(conf)
+	if err != nil {
+		setupLog.Error(err, "unable to build cache options")
+		return err
 	}
-
-	// EndpointSlices are watched only to detect CNPG-i plugin rollouts, and
-	// plugins are deployed in the operator namespace. Restricting the informer
-	// to that namespace avoids listing and watching every EndpointSlice in the
-	// cluster (one or more per Service in every namespace), which would
-	// otherwise be cached just to be dropped by the controller predicate.
-	//
-	// The restriction is only applied when the operator namespace is known: an
-	// empty namespace key is interpreted by controller-runtime as "all
-	// namespaces", which would silently widen the cache instead of narrowing
-	// it. When the namespace is unknown (e.g. local development without
-	// OPERATOR_NAMESPACE set) we simply fall back to the default (unrestricted)
-	// EndpointSlice caching.
-	if conf.OperatorNamespace != "" {
-		cacheFilters[&discoveryv1.EndpointSlice{}] = cache.ByObject{
-			Namespaces: map[string]cache.Config{
-				conf.OperatorNamespace: {},
-			},
-		}
-	} else {
-		setupLog.Info("Plugin EndpointSlice watch disabled: OPERATOR_NAMESPACE not set")
-	}
-
-	managerOptions.Cache = cache.Options{ByObject: cacheFilters}
+	managerOptions.Cache = cacheOptions
 
 	if conf.WatchNamespace != "" {
 		namespaces := conf.WatchedNamespaces()
@@ -614,4 +588,98 @@ func getPprofServerAddress(enabled bool) string {
 	}
 
 	return ""
+}
+
+func buildCacheOptions(conf *configuration.Data) (cache.Options, error) {
+	clusterLabelReq, err := labels.NewRequirement(utils.ClusterLabelName, selection.Exists, nil)
+	if err != nil {
+		return cache.Options{}, err
+	}
+
+	cacheFilters := map[client.Object]cache.ByObject{
+		// Helm stores each release revision as a Secret containing the full
+		// (compressed, base64-encoded) manifest. These can be large, and
+		// CNPG has no use for them, but the default cache would otherwise
+		// list, watch, and store every one of them in every watched
+		// namespace. Excluding them at the informer level, rather than via
+		// a controller predicate, means they never get listed/watched/stored
+		// at all.
+		&corev1.Secret{}: {
+			Field: fields.OneTermNotEqualSelector("type", string(helmReleaseSecretType)),
+		},
+		// CloudNativePG only reconciles Jobs it creates, all of which carry
+		// the cnpg.io/cluster label. Filtering at the informer level avoids
+		// listing, watching, and caching unrelated batch workloads.
+		&batchv1.Job{}: {
+			Label: labels.NewSelector().Add(*clusterLabelReq),
+		},
+		// CloudNativePG needs full Pod objects only for its own instances
+		// (labeled with cnpg.io/cluster or owned by a Cluster). External Pods
+		// must still be watched for spec.podSelectorRefs IP resolution, but
+		// only their identity, labels, deletion timestamp, owner references,
+		// and PodIPs are read. Stripping heavy fields (Spec, Annotations,
+		// ManagedFields, and the rest of Status) before storing external Pods
+		// keeps the cache footprint small in clusters with many large
+		// non-CNPG workloads.
+		&corev1.Pod{}: {
+			Transform: trimExternalPod,
+		},
+	}
+
+	// EndpointSlices are watched only to detect CNPG-i plugin rollouts, and
+	// plugins are deployed in the operator namespace. Restricting the informer
+	// to that namespace avoids listing and watching every EndpointSlice in the
+	// cluster (one or more per Service in every namespace), which would
+	// otherwise be cached just to be dropped by the controller predicate.
+	//
+	// The restriction is only applied when the operator namespace is known: an
+	// empty namespace key is interpreted by controller-runtime as "all
+	// namespaces", which would silently widen the cache instead of narrowing
+	// it. When the namespace is unknown (e.g. local development without
+	// OPERATOR_NAMESPACE set) we simply fall back to the default (unrestricted)
+	// EndpointSlice caching.
+	if conf.OperatorNamespace != "" {
+		cacheFilters[&discoveryv1.EndpointSlice{}] = cache.ByObject{
+			Namespaces: map[string]cache.Config{
+				conf.OperatorNamespace: {},
+			},
+		}
+	} else {
+		setupLog.Info("Plugin EndpointSlice watch disabled: OPERATOR_NAMESPACE not set")
+	}
+
+	return cache.Options{ByObject: cacheFilters}, nil
+}
+
+// trimExternalPod strips fields that CloudNativePG never reads from Pods that
+// do not belong to a Cluster, keeping only what the informer and
+// podSelectorRefs reconciliation need.
+func trimExternalPod(in any) (any, error) {
+	pod, ok := in.(*corev1.Pod)
+	if !ok {
+		return in, nil
+	}
+
+	if _, hasClusterLabel := pod.Labels[utils.ClusterLabelName]; hasClusterLabel {
+		return pod, nil
+	}
+	if _, owned := controller.IsOwnedByCluster(pod); owned {
+		return pod, nil
+	}
+
+	return &corev1.Pod{
+		TypeMeta: pod.TypeMeta,
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              pod.Name,
+			Namespace:         pod.Namespace,
+			UID:               pod.UID,
+			ResourceVersion:   pod.ResourceVersion,
+			Labels:            pod.Labels,
+			DeletionTimestamp: pod.DeletionTimestamp,
+			OwnerReferences:   pod.OwnerReferences,
+		},
+		Status: corev1.PodStatus{
+			PodIPs: pod.Status.PodIPs,
+		},
+	}, nil
 }
