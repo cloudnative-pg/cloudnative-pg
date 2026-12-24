@@ -535,7 +535,7 @@ func (r *ClusterReconciler) reconcile(ctx context.Context, cluster *apiv1.Cluste
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 
-	if res, err := r.ensureNoFailoverOnFullDisk(ctx, cluster, instancesStatus); err != nil || !res.IsZero() {
+	if res, err := r.handleFullDisk(ctx, cluster, resources.pvcs.Items, instancesStatus); err != nil || !res.IsZero() {
 		return res, err
 	}
 
@@ -708,6 +708,73 @@ func (r *ClusterReconciler) evaluatePodReadinessGuards(
 	}
 
 	return ctrl.Result{}
+}
+
+// handleFullDisk deals with instances stopped for lack of WAL space: it first
+// requests the expansion of the volumes holding pg_wal, then runs the disk-full
+// guard. The guard must always run after the expansion, and not be skipped, so
+// that no new target primary is chosen while the disk is full.
+func (r *ClusterReconciler) handleFullDisk(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+	pvcs []corev1.PersistentVolumeClaim,
+	instances postgres.PostgresqlStatusList,
+) (ctrl.Result, error) {
+	r.expandVolumeHoldingWALOnFullDisk(ctx, cluster, pvcs, instances)
+
+	return r.ensureNoFailoverOnFullDisk(ctx, cluster, instances)
+}
+
+// expandVolumeHoldingWALOnFullDisk applies the storage size declared in the
+// cluster specification to the PVCs holding pg_wal when at least one instance
+// stopped because there is no space left for WAL files. Without this, the
+// disk-full guard would prevent a size increase from ever being applied.
+//
+// The PVCs holding pg_wal are the WAL PVCs when walStorage is configured and
+// the data PVCs otherwise. Only the storage quantity is reconciled. Errors are
+// reported through logs and events and never interrupt the reconciliation, as
+// the disk-full guard must always run afterwards to prevent a failover.
+func (r *ClusterReconciler) expandVolumeHoldingWALOnFullDisk(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+	pvcs []corev1.PersistentVolumeClaim,
+	instances postgres.PostgresqlStatusList,
+) {
+	hasFullDisk := false
+	for _, state := range instances.Items {
+		if !isWALSpaceAvailableOnPod(state.Pod) {
+			hasFullDisk = true
+			break
+		}
+	}
+	if !hasFullDisk {
+		return
+	}
+
+	contextLogger := log.FromContext(ctx).WithName("ensure_sufficient_disk_space")
+
+	role := utils.PVCRolePgData
+	if cluster.ShouldCreateWalArchiveVolume() {
+		role = utils.PVCRolePgWal
+	}
+
+	expanded, err := persistentvolumeclaim.ReconcilePVCQuantities(ctx, r.Client, cluster, pvcs, role)
+	if err != nil {
+		if apierrs.IsConflict(err) {
+			contextLogger.Debug("Conflict while expanding the volumes holding pg_wal", "error", err)
+			return
+		}
+		contextLogger.Error(err, "Cannot expand the volumes holding pg_wal", "pvcRole", role)
+		r.Recorder.Eventf(cluster, "Warning", "WALVolumeResizeFailed",
+			"Cannot expand the volumes holding pg_wal: %v", err)
+		return
+	}
+	if len(expanded) > 0 {
+		contextLogger.Info("Requested expansion of the volumes holding pg_wal",
+			"pvcRole", role, "pvcNames", expanded)
+		r.Recorder.Eventf(cluster, "Normal", "WALVolumeResizeRequested",
+			"Insufficient disk space for WAL: requested expansion of PVCs %v", expanded)
+	}
 }
 
 func (r *ClusterReconciler) ensureNoFailoverOnFullDisk(
