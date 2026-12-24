@@ -59,7 +59,7 @@ CONTROLLER_TOOLS_VERSION ?= v0.23.0
 # renovate: datasource=go depName=github.com/elastic/crd-ref-docs
 CRDREFDOCS_VERSION ?= v0.3.0
 # renovate: datasource=go depName=github.com/goreleaser/goreleaser
-GORELEASER_VERSION ?= v2.20.6
+GORELEASER_VERSION ?= v2.20.7
 # renovate: datasource=docker depName=jonasbn/github-action-spellcheck versioning=docker
 SPELLCHECK_VERSION ?= 1.0.2@sha256:1eafc91c22d874deaa5e9c1fe0646d6f3d530cb03739d74f4bc49e6924feac70
 # renovate: datasource=docker depName=getwoke/woke versioning=docker
