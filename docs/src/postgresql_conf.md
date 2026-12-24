@@ -62,6 +62,12 @@ The `custom.conf` file will contain the user-defined settings in the
     Please note that CloudNativePG accepts only strings for the PostgreSQL parameters.
 :::
 
+PostgreSQL ignores the case of the parameter names, and so does the operator.
+Write the names in lowercase. The operator warns when a name differs only in
+case from another spelling of the same parameter, such as one of the
+operator's defaults, because PostgreSQL then uses only one of the values and
+ignores the others. A future release will reject this.
+
 The content of `custom.conf` is automatically generated and maintained by the
 operator by applying the following sections in this order:
 

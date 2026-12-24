@@ -49,6 +49,21 @@ var _ = Describe("LoadEnforcedParametersFromCluster", func() {
 		Expect(enforcedParamsInPGData["max_prepared_transactions"]).To(Equal(50))
 	})
 
+	It("should parse an enforced param with a mixed-case name", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Parameters: map[string]string{
+						"Max_Connections": "200",
+					},
+				},
+			},
+		}
+		enforcedParamsInPGData, err := LoadEnforcedParametersFromCluster(cluster)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(enforcedParamsInPGData).To(Equal(map[string]int{maxConnectionsParameter: 200}))
+	})
+
 	It("report error if user given one in incorrect value in the cluster", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
