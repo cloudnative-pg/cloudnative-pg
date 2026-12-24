@@ -328,8 +328,7 @@ func (r *DatabaseReconciler) reconcileDatabaseResource(ctx context.Context, obj 
 	// so the superuser connection to the postgres database is enough
 	obj.Status.Permissions = reconcileDatabasePermissions(ctx, db, obj)
 
-	// The same holds for ALTER DATABASE ... SET, which acts on the shared
-	// pg_db_role_setting catalog
+	// ALTER DATABASE ... SET acts on the shared pg_db_role_setting catalog
 	obj.Status.Settings = reconcileDatabaseSettings(ctx, db, obj)
 
 	if err := r.reconcileDatabaseObjects(ctx, obj); err != nil {
