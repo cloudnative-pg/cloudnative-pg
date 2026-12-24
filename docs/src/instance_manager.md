@@ -225,16 +225,23 @@ spec:
 
 ### Primary Isolation
 
-CloudNativePG 1.27 introduces an additional behavior for the liveness
-probe of a PostgreSQL primary, which will report a failure if **both** of the
-following conditions are met:
+In a multi-instance cluster, the primary's isolation check fails the
+liveness probe when **both** conditions hold:
 
-1. The instance manager cannot reach the Kubernetes API server
-2. The instance manager cannot reach **any** other instance via the instance manager’s REST API
+1. The instance manager cannot fetch the Cluster from the Kubernetes API server.
+2. A request to the `/failsafe` endpoint of **at least one** instance in
+   the cached `.status.instancesReportedState` fails.
 
-The effect of this behavior is to consider an isolated primary to be not alive: the liveness probe fails, and the kubelet restarts the container through its normal termination path. That path is a **smart** shutdown: it refuses new connections but lets sessions that are already open keep committing until `.spec.smartShutdownTimeout` elapses (180 seconds by default). Set `.spec.smartShutdownTimeout: 0` if you need the restart to skip straight to a fast shutdown instead of waiting out that window.
+The check stops at the first failed request. If the instance manager
+has never fetched the Cluster, it skips the isolation check.
 
-It is **enabled by default** and can be disabled by adding the following:
+After repeated probe failures, the kubelet restarts the container.
+During smart shutdown, PostgreSQL refuses new connections but lets
+existing sessions keep committing for up to `.spec.smartShutdownTimeout`
+seconds (180 by default). Set `.spec.smartShutdownTimeout: 0` to go
+straight to fast shutdown.
+
+The isolation check is **enabled by default** and can be disabled by adding the following:
 
 ```yaml
 spec:
@@ -265,13 +272,13 @@ spec:
         connectionTimeout: "2000"
 ```
 
-:::info
-Primary isolation is distinct from the [safe primary election](failover.md#safe-primary-election)
-mechanism. The isolation check reports a primary that has lost connectivity to
-both the API server and the other instances as unhealthy, leaving the kubelet
-to restart it through the normal container-termination path described above;
-the primary lease coordinates *which instance is allowed to promote*. The two
-mechanisms are complementary.
+:::warning
+In CloudNativePG 1.30, `/failsafe` only checks whether an instance
+responds. It does not tell the primary whether another instance has been promoted. If the
+API server is unreachable but all listed instances respond, the check
+passes. Neither the check nor the primary lease stops the old primary
+from accepting writes on existing connections after failover.
+See [how this affects failover](failover.md#relationship-with-the-primary-isolation-check).
 :::
 
 ## Readiness Probe
