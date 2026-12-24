@@ -304,6 +304,7 @@ func validateSettings(settingsPath *field.Path, settings []apiv1.SettingSpec) fi
 				namePath,
 				setting.Name,
 				"Can't set fixed configuration parameter"))
+			continue
 		}
 
 		if names.Has(name) {

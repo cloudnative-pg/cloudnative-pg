@@ -185,9 +185,13 @@ func planDatabaseSetting(
 			// connection to the database would be refused. Only PostgreSQL 19
 			// has a syntax for the empty list, so the empty value is set in
 			// the transaction and the database takes it from there.
-			return "DO " + pq.QuoteLiteral(fmt.Sprintf(
+			block := fmt.Sprintf(
 				"BEGIN PERFORM pg_catalog.set_config(%s, '', true); ALTER DATABASE %s SET %s FROM CURRENT; END",
-				pq.QuoteLiteral(name), database, parameter))
+				pq.QuoteLiteral(name),
+				database,
+				parameter,
+			)
+			return "DO " + pq.QuoteLiteral(block)
 		}
 		return fmt.Sprintf("ALTER DATABASE %s SET %s TO %s", database, parameter, value)
 	}
@@ -200,12 +204,14 @@ func getDatabaseSettings(
 	db *sql.DB,
 	databaseName string,
 ) (map[string]databaseSetting, error) {
-	rows, err := db.QueryContext(ctx,
+	rows, err := db.QueryContext(
+		ctx,
 		`SELECT pg_catalog.unnest(s.setconfig)
 		FROM pg_catalog.pg_db_role_setting s
 		JOIN pg_catalog.pg_database d ON d.oid = s.setdatabase
 		WHERE d.datname = $1 AND s.setrole = 0`,
-		databaseName)
+		databaseName,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -250,8 +256,11 @@ func reconcileDatabaseSettings(
 	contextLogger := log.FromContext(ctx)
 	if readErr != nil {
 		// Every entry fails for this reason, so it is logged only once
-		contextLogger.Error(readErr, "while reading the settings of the database",
-			"database", databaseName)
+		contextLogger.Error(
+			readErr,
+			"while reading the settings of the database",
+			"database", databaseName,
+		)
 	}
 
 	statuses := make([]apiv1.DatabaseObjectStatus, 0, len(obj.Spec.Settings))
@@ -260,15 +269,20 @@ func reconcileDatabaseSettings(
 		if err == nil {
 			if statement := planDatabaseSetting(databaseName, setting, current); statement != "" {
 				if _, err = db.ExecContext(ctx, statement); err == nil {
-					contextLogger.Info("applied database setting",
+					contextLogger.Info(
+						"applied database setting",
 						"database", databaseName,
 						"setting", setting.Name,
-						"ensure", setting.Ensure)
+						"ensure", setting.Ensure,
+					)
 				} else {
-					contextLogger.Error(err, "while applying the database setting",
+					contextLogger.Error(
+						err,
+						"while applying the database setting",
 						"database", databaseName,
 						"setting", setting.Name,
-						"ensure", setting.Ensure)
+						"ensure", setting.Ensure,
+					)
 				}
 			}
 		}
