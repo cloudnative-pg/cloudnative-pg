@@ -45,6 +45,10 @@ type annotatingLeasesGetter struct {
 	coordinationv1client.LeasesGetter
 
 	source positionSource
+
+	// written is told about every lease the API server returns after a
+	// successful write, when set
+	written func(lease *coordinationv1.Lease)
 }
 
 // Leases implements coordinationv1client.LeasesGetter
@@ -52,6 +56,7 @@ func (g *annotatingLeasesGetter) Leases(namespace string) coordinationv1client.L
 	return &annotatingLeases{
 		LeaseInterface: g.LeasesGetter.Leases(namespace),
 		source:         g.source,
+		written:        g.written,
 	}
 }
 
@@ -60,7 +65,8 @@ func (g *annotatingLeasesGetter) Leases(namespace string) coordinationv1client.L
 type annotatingLeases struct {
 	coordinationv1client.LeaseInterface
 
-	source positionSource
+	source  positionSource
+	written func(lease *coordinationv1.Lease)
 }
 
 // Create implements coordinationv1client.LeaseInterface
@@ -69,7 +75,7 @@ func (l *annotatingLeases) Create(
 	lease *coordinationv1.Lease,
 	opts metav1.CreateOptions,
 ) (*coordinationv1.Lease, error) {
-	return l.LeaseInterface.Create(ctx, l.annotate(ctx, lease), opts)
+	return l.report(l.LeaseInterface.Create(ctx, l.annotate(ctx, lease), opts))
 }
 
 // Update implements coordinationv1client.LeaseInterface
@@ -78,7 +84,15 @@ func (l *annotatingLeases) Update(
 	lease *coordinationv1.Lease,
 	opts metav1.UpdateOptions,
 ) (*coordinationv1.Lease, error) {
-	return l.LeaseInterface.Update(ctx, l.annotate(ctx, lease), opts)
+	return l.report(l.LeaseInterface.Update(ctx, l.annotate(ctx, lease), opts))
+}
+
+// report tells about the lease returned by a successful write
+func (l *annotatingLeases) report(lease *coordinationv1.Lease, err error) (*coordinationv1.Lease, error) {
+	if err == nil && lease != nil && l.written != nil {
+		l.written(lease)
+	}
+	return lease, err
 }
 
 // annotate returns the lease to write. The one passed is the cache of the

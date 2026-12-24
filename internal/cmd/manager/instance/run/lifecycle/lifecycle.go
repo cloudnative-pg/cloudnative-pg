@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 
@@ -40,6 +41,23 @@ type PostgresLifecycle struct {
 	globalCtx            context.Context
 	globalCancel         context.CancelFunc
 	systemInitialization concurrency.MultipleExecuted
+
+	// onStopped runs when the postmaster session ended for good, before Start
+	// returns and the instance manager stops renewing the primary lease
+	onStopped func(context.Context)
+}
+
+// OnStopped sets what runs when PostgreSQL stopped for good, before the
+// instance manager exits
+func (i *PostgresLifecycle) OnStopped(onStopped func(context.Context)) *PostgresLifecycle {
+	i.onStopped = onStopped
+	return i
+}
+
+func (i *PostgresLifecycle) stopped(ctx context.Context) {
+	if i.onStopped != nil {
+		i.onStopped(ctx)
+	}
 }
 
 // NewPostgres creates a new PostgresLifecycle
@@ -116,6 +134,7 @@ func (i *PostgresLifecycle) Start(ctx context.Context) error {
 			case err := <-postMasterErrChan:
 				pgStopHandler(err)
 				if !i.instance.MightBeUnavailable() {
+					i.stopped(ctx)
 					return err
 				}
 
@@ -152,6 +171,19 @@ func (i *PostgresLifecycle) Start(ctx context.Context) error {
 				}
 				if err := i.instance.TryShuttingDownSmartFast(ctx); err != nil {
 					contextLogger.Error(err, "error while shutting down instance, proceeding")
+				}
+				// The hook runs only once the postmaster session ended: PostgreSQL
+				// may have stopped before the signal, e.g. for a switchover, and it
+				// may also not be started yet
+				if postMasterErrChan != nil {
+					select {
+					case exitStatus := <-postMasterErrChan:
+						pgStopHandler(exitStatus)
+					case <-time.After(5 * time.Second):
+					}
+				}
+				if postMasterErrChan == nil {
+					i.stopped(ctx)
 				}
 				return nil
 

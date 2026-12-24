@@ -370,7 +370,10 @@ func runSubCommand( //nolint: gocyclo,gocognit
 		return err
 	}
 
-	postgresLifecycleManager := lifecycle.NewPostgres(ctx, instance, postgresStartConditions)
+	// A replica that takes the lease over after its TTL must find the final
+	// position of a clean shutdown, not the last one of the running primary
+	postgresLifecycleManager := lifecycle.NewPostgres(ctx, instance, postgresStartConditions).
+		OnStopped(leaseRunnable.PublishFinalPosition)
 	leaseRunnable.SetMonitorContext(postgresLifecycleManager.GetGlobalContext())
 	if err = mgr.Add(postgresLifecycleManager); err != nil {
 		contextLogger.Error(err, "unable to create instance runnable")

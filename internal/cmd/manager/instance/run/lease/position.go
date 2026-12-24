@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
@@ -33,6 +34,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 
+	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
@@ -60,6 +62,9 @@ const livePositionQuery = `SELECT pg_catalog.pg_current_wal_flush_lsn()::text,
 // The holder of the record being written decides the source, an empty holder
 // meaning Release.
 func (r *Runnable) positionSource(ctx context.Context, lease *coordinationv1.Lease) *utils.LeasePosition {
+	if position := r.finalPosition.Load(); position != nil {
+		return position
+	}
 	if holder := lease.Spec.HolderIdentity; holder != nil && *holder != "" {
 		return r.livePosition(ctx)
 	}
@@ -190,6 +195,138 @@ func (r *Runnable) MarkPromoting(ctx context.Context) error {
 	})
 }
 
+// PublishFinalPosition publishes the final position of this instance with a
+// renewal of the primary lease, and returns once the API server has it. It is
+// called when the postmaster session ended for good, before the instance
+// manager stops renewing the lease. A replica that takes the lease over after its TTL, when
+// the release does not come in time, then finds the final position of a clean
+// shutdown, not the last one of the running primary: the promotion gate checks
+// it as for a released lease.
+//
+// The lease is renewed while pg_control is read, and a read that fails is
+// tried again, for at most finalPositionWait: past it, as when this
+// instance does not hold the lease, has yielded it, is upgrading in place, is
+// failing over, or when PostgreSQL did not stop cleanly, Release publishes
+// what it finds, as before.
+func (r *Runnable) PublishFinalPosition(ctx context.Context) {
+	contextLogger := log.FromContext(ctx)
+
+	if r.instance.InstanceManagerIsUpgrading.Load() {
+		return
+	}
+	r.mu.Lock()
+	heldCh := r.heldCh
+	yielded := r.yielded.Load()
+	r.mu.Unlock()
+	if yielded {
+		return
+	}
+	select {
+	case <-heldCh:
+	default:
+		return
+	}
+
+	// A failover promotes the target whatever the final position is: holding
+	// the lease for it would only delay the failover
+	if r.instance.GetClusterOrDefault().Status.Phase == apiv1.PhaseFailOver {
+		return
+	}
+	// The postmaster session ended: the step-down monitor has no PostgreSQL
+	// left to stop, and must not end the process before the position is
+	// published
+	r.mu.Lock()
+	if r.cancelMonitor != nil {
+		r.cancelMonitor()
+	}
+	r.mu.Unlock()
+
+	readCtx, cancelRead := context.WithTimeout(ctx, r.finalPositionWait())
+	defer cancelRead()
+
+	position := r.readFinalPosition(readCtx)
+	if position == nil {
+		return
+	}
+	r.finalPosition.Store(position)
+	contextLogger.Info("Publishing the final position of this instance with the primary lease",
+		"lsn", position.LSN, "timeline", position.Timeline)
+
+	// The next renewal writes it: give it a lease duration from now, however
+	// long the read took
+	publishCtx, cancelPublish := context.WithTimeout(ctx, r.config.LeaseDuration)
+	defer cancelPublish()
+	select {
+	case <-r.finalPublished:
+	case <-publishCtx.Done():
+		contextLogger.Info("The final position was not published with the primary lease in time, " +
+			"leaving it to the release")
+	}
+}
+
+// finalPositionWait is how long the lease is renewed for the final position to
+// be published: twice the lease duration, or the time PostgreSQL has to stop
+// during a switchover to another instance when it is longer, as the cluster
+// already waits that long without a primary.
+func (r *Runnable) finalPositionWait() time.Duration {
+	wait := 2 * r.config.LeaseDuration
+	cluster := r.instance.GetClusterOrDefault()
+	target := cluster.Status.TargetPrimary
+	if target == "" || target == r.instance.GetPodName() || target == apiv1.PendingFailoverMarker {
+		return wait
+	}
+	if switchover := time.Duration(cluster.GetMaxSwitchoverDelay()) * time.Second; switchover > wait {
+		return switchover
+	}
+	return wait
+}
+
+// readFinalPosition reads the position of a clean shutdown from pg_control,
+// trying again a read that fails until ctx ends. It returns nil when
+// PostgreSQL did not stop cleanly, or when ctx ended first.
+func (r *Runnable) readFinalPosition(ctx context.Context) *utils.LeasePosition {
+	for {
+		// shortcut: a read hung in the kernel keeps its goroutine, at most one per
+		// call, as there is no way to stop it
+		result := make(chan *utils.LeasePosition, 1)
+		go func() { result <- r.releasePosition(ctx) }()
+
+		select {
+		case position := <-result:
+			switch {
+			case position == nil:
+				return nil
+			case position.State == utils.PgDataStateShutDown:
+				return position
+			case position.State != utils.LeasePositionStateUnknown:
+				return nil
+			}
+		case <-ctx.Done():
+			return nil
+		}
+
+		select {
+		case <-time.After(r.config.RetryPeriod):
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+// leaseWritten closes finalPublished once a write of the lease returned the
+// final position with this pod as the holder
+func (r *Runnable) leaseWritten(lease *coordinationv1.Lease) {
+	position := r.finalPosition.Load()
+	if position == nil || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != r.instance.GetPodName() {
+		return
+	}
+	value, err := position.Marshal()
+	if err != nil || lease.Annotations[utils.LeasePositionAnnotationName] != value {
+		return
+	}
+	r.finalPublishedOnce.Do(func() { close(r.finalPublished) })
+}
+
 // releasePosition returns the final position of this instance, from the control
 // file of PGDATA. PostgreSQL has exited by the time the lease is released, so
 // the control file is what is left of it.
@@ -210,6 +347,10 @@ func (r *Runnable) releasePosition(ctx context.Context) *utils.LeasePosition {
 	output, err := r.readControldata()
 	if err != nil {
 		return unknown(err)
+	}
+	// pg_controldata prints the fields of a damaged control file too
+	if strings.Contains(output, "Calculated CRC checksum does not match") {
+		return unknown(errors.New("pg_control has a wrong CRC checksum"))
 	}
 	controlData := utils.ParsePgControldataOutput(output)
 
@@ -237,6 +378,9 @@ func (r *Runnable) releasePosition(ctx context.Context) *utils.LeasePosition {
 
 	timelineText, _ := controlData.TryGetLatestCheckpointTimelineID()
 	timeline, err := strconv.Atoi(timelineText)
+	if err == nil && timeline < 1 {
+		err = fmt.Errorf("timeline %d is not valid", timeline)
+	}
 	if err != nil {
 		return unknown(fmt.Errorf("invalid latest checkpoint's TimeLineID in pg_controldata: %w", err))
 	}
