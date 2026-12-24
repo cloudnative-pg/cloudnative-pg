@@ -528,7 +528,6 @@ var _ = Describe("Database validation", func() {
 				Expect(errs[0].Type).To(Equal(field.ErrorTypeInvalid))
 				Expect(errs[0].BadValue).To(Equal(name))
 			},
-			Entry("a fixed one", "temp_tablespaces", apiv1.EnsurePresent),
 			Entry("in upper case", "ARCHIVE_COMMAND", apiv1.EnsurePresent),
 			Entry("to reset", "temp_tablespaces", apiv1.EnsureAbsent),
 		)

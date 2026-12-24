@@ -269,24 +269,21 @@ func (v *DatabaseCustomValidator) validatePermissions(d *apiv1.Database) field.E
 	return result
 }
 
-// validateDatabaseSettings validates the settings of the database
-func (v *DatabaseCustomValidator) validateDatabaseSettings(d *apiv1.Database) field.ErrorList {
-	return validateSettings(field.NewPath("spec", "settings"), d.Spec.Settings)
-}
-
-// validateSettings validates a list of default values of configuration
-// parameters: every name must be a valid parameter name, must not be one of
-// the parameters managed by the operator, and can appear only once.
+// validateDatabaseSettings validates the settings of the database: every name
+// must be a valid parameter name, must not be one of the parameters managed by
+// the operator, and can appear only once.
 //
 // PostgreSQL compares the parameter names ignoring their case, and so does
 // this validation. Whether a parameter exists and can be set this way depends
 // on the PostgreSQL version and on the installed extensions, so that is
 // checked by PostgreSQL when the setting is applied.
-func validateSettings(settingsPath *field.Path, settings []apiv1.SettingSpec) field.ErrorList {
+func (v *DatabaseCustomValidator) validateDatabaseSettings(d *apiv1.Database) field.ErrorList {
+	settingsPath := field.NewPath("spec", "settings")
+
 	var result field.ErrorList
 
 	names := stringset.New()
-	for i, setting := range settings {
+	for i, setting := range d.Spec.Settings {
 		namePath := settingsPath.Index(i).Child("name")
 
 		if !postgresParameterNameRegex.MatchString(setting.Name) {
