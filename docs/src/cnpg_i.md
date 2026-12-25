@@ -234,6 +234,95 @@ deployed:
 - Sidecar container: use the Unix socket file name
 - Deployment: use the value from the Service’s `cnpg.io/pluginName` label
 
+## Updating the image of a plugin sidecar in place
+
+:::warning[Experimental]
+    This feature is experimental. It can change in incompatible ways, or be
+    removed, in any release. Do not rely on it for clusters where an
+    interruption of the plugin is not acceptable.
+:::
+
+By default, when the image of a plugin sidecar changes, for example because
+you upgrade the plugin, CloudNativePG rolls out the instances: each Pod is
+recreated, and the primary is switched over. This restarts PostgreSQL only
+to update a sidecar.
+
+You can ask CloudNativePG to replace the image on the existing Pods instead,
+by setting `.spec.pluginsUpdateStrategy` to `inPlace`:
+
+```yaml
+spec:
+  pluginsUpdateStrategy: inPlace
+```
+
+The kubelet restarts only the sidecar container. The `postgres` container is
+not restarted, and there is no switchover.
+
+`inPlace` requires Kubernetes 1.32 or later. An earlier kubelet does not
+restart a native sidecar when its image changes, and the update stops at the
+first instance.
+
+### When it applies
+
+The image is replaced in place only when all of these hold:
+
+- The sidecar is a [native sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/),
+  that is, an init container with `restartPolicy: Always`. The plugin
+  decides how it injects its sidecar: a sidecar added as a regular container
+  is not replaced in place.
+- The image is the only change that needs a new Pod. If anything else changes
+  in the Pod, such as the PostgreSQL image, the rollout takes place as usual.
+- The `cnpg.io/reconcilePodSpec` annotation is not `disabled`.
+
+When the API server rejects the change, the operator emits an
+`InPlacePluginImagesFailed` warning event on the `Cluster`, and the Pod is
+rolled out as usual.
+
+### How the instances are updated
+
+The operator replaces the image on one instance at a time. It starts from the
+replica that lags the most, and the primary comes last. Before it moves on to
+the next instance, it waits until:
+
+- the kubelet has restarted the sidecar of the instance with the new image;
+- the sidecar has been running for at least five seconds, and is ready;
+- the Pod of every instance is ready.
+
+An instance that is not ready is the exception: the operator replaces its
+image first and without waiting, because the new image may be what fixes it.
+If the new image does not work, for example because it cannot be pulled, the
+update stops at that instance, with the others untouched, until you fix the
+image.
+
+The operator emits an `InPlacePluginImages` event on the `Cluster` for each
+instance. It records the containers that it asked the kubelet to restart in
+the `cnpg.io/pluginImagesRestart` annotation of the Pod.
+
+### What to know before using it
+
+- **The sidecar is down while it restarts.** For example, an
+  archiving plugin does not archive WAL files in the meantime, and a backup
+  that the sidecar was running is interrupted.
+- **The probes of the sidecar decide how long the primary is unavailable.** A
+  sidecar contributes to the readiness of the Pod only if the plugin defines a
+  readiness or a startup probe for it. If it does, the Pod is not ready until
+  the probes pass again after the restart, and a primary that is not ready is
+  removed from the read-write Service: the clients cannot write in the
+  meantime. A sidecar with no probes does not make the Pod unready, so the
+  primary stays available.
+- **A supervised primary is not held back.** With
+  `primaryUpdateStrategy: supervised` the operator still replaces the image on
+  the primary once the replicas are done, without waiting for you, as
+  PostgreSQL is not restarted.
+- **The operator infers that the update is done.** Kubernetes does not tell
+  when the kubelet has applied an image change in place. The operator relies on
+  the container IDs and on the status of the sidecar, and the first status that
+  the kubelet writes after a restart can still look healthy. This is the
+  reason for the five seconds of wait.
+- **Plugin authors**: keep the startup of the sidecar short, and define the
+  probes with care, as they now affect the availability of the primary during
+  an update.
+
 ## Community plugins
 
 The CNPG-I protocol has quickly become a proven and reliable pattern for

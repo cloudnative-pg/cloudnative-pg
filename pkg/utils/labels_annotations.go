@@ -192,6 +192,11 @@ const (
 	// PodSpecAnnotationName is the name of the annotation with the PodSpec derived from the cluster
 	PodSpecAnnotationName = MetadataNamespace + "/podSpec"
 
+	// PluginImagesRestartAnnotationName is the name of the annotation that records, as a JSON
+	// object, the container ID that each plugin sidecar had when its image was replaced in place.
+	// The replacement is complete once the kubelet has restarted those containers
+	PluginImagesRestartAnnotationName = MetadataNamespace + "/pluginImagesRestart"
+
 	// ClusterManifestAnnotationName is the name of the annotation containing the cluster manifest
 	ClusterManifestAnnotationName = MetadataNamespace + "/clusterManifest"
 
