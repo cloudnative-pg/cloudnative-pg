@@ -275,6 +275,13 @@ CloudNativePG manages the following predefined annotations:
 `cnpg.io/reloadedAt`
 :   Contains the latest cluster `reload` time. `reload` is triggered by the user through a plugin.
 
+`cnpg.io/restartAuthorizedAt`
+:   On a `Cluster` with `.spec.restartPolicy` set to `supervised`, the time, in
+    RFC 3339 format, up to which the user authorizes the restart that is
+    pending. The restart is authorized when this time is not before the
+    transition time of the `PendingRestart` condition. See
+    [Supervised restarts](rolling_update.md#supervised-restarts).
+
 `cnpg.io/rotatePassword`
 :   When set to any value on a `DatabaseRole` whose password the operator
     generates, it asks for that password to be rotated immediately, regardless

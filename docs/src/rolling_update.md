@@ -111,3 +111,125 @@ kubectl cnpg restart [cluster] [current_primary]
 ```
 
 You can find more information in the [`cnpg` plugin page](kubectl-plugin.md).
+
+## Supervised restarts
+
+By default (`.spec.restartPolicy: unsupervised`), the operator restarts PostgreSQL
+and rolls out the instance Pods as soon as it is needed. Restarting PostgreSQL
+causes a short downtime: if you want to decide when it happens, set the
+restart policy to `supervised`:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-example
+spec:
+  instances: 3
+  restartPolicy: supervised
+  storage:
+    size: 1Gi
+```
+
+With the `supervised` policy, the operator applies everything that does not
+need a restart, such as the configuration parameters that PostgreSQL can
+reload, but it does not restart PostgreSQL and does not roll out the Pods by
+itself. This includes the restarts needed to apply a change of the PostgreSQL
+configuration, of the image, or of the Pod specification. The same is true for
+the instance manager, which does not restart PostgreSQL by itself either.
+The restart waits for you to authorize it.
+
+:::note
+    The `supervised` policy cannot be used together with the `supervised`
+    `primaryUpdateStrategy`.
+:::
+
+The policy does not prevent the restarts that the operator cannot or must not
+avoid: PostgreSQL restarting after a crash, the failover to a replica when the
+primary is not healthy, and the Pods that Kubernetes evicts or deletes, for
+example when a node is drained. Changes to the `resources` that can be applied
+[in place](resource_management.md#in-place-resource-updates) do not restart
+anything and are applied as usual.
+
+### Checking if a restart is pending
+
+The operator reports a pending restart in the `PendingRestart` condition of the
+cluster, which is also shown in the `PendingRestart` column of
+`kubectl get clusters`:
+
+```console
+$ kubectl get cluster cluster-example
+NAME              AGE   INSTANCES   READY   STATUS                     PRIMARY             PENDINGRESTART
+cluster-example   12m   3           3       Cluster in healthy state   cluster-example-1   True
+```
+
+The column is empty for the clusters using the `unsupervised` policy. The `reason` and
+the `message` of the condition tell what is pending, while
+its `lastTransitionTime` is the moment the restart became needed:
+
+```sh
+kubectl get cluster cluster-example \
+  -o jsonpath="{.status.conditions[?(@.type=='PendingRestart')]}"
+```
+
+### Authorizing a restart
+
+The simplest way to authorize the pending restart is the `restart` command of
+the [`cnpg` plugin](kubectl-plugin.md#restart):
+
+```sh
+kubectl cnpg restart cluster-example
+```
+
+When the cluster has a pending restart, the command authorizes it: the operator
+then performs all the restarts that are pending, as in a regular rolling update,
+replicas first and the primary last. When nothing is pending, the command
+restarts the cluster as it does with the `unsupervised` policy.
+
+Use `kubectl cnpg restart --force cluster-example` to restart the whole cluster
+even when a restart is pending, instead of authorizing it. In this case all the
+instances are rolled out, and the Pod of the primary is recreated instead of
+PostgreSQL being restarted in place. The option has no effect with the `auto`
+policy.
+
+You can also authorize the pending restart by setting the
+`cnpg.io/restartAuthorizedAt` annotation of the cluster to the
+`lastTransitionTime` of the `PendingRestart` condition, which is what the
+plugin does:
+
+```sh
+kubectl annotate cluster cluster-example --overwrite \
+  cnpg.io/restartAuthorizedAt="$(kubectl get cluster cluster-example \
+    -o jsonpath="{.status.conditions[?(@.type=='PendingRestart')].lastTransitionTime}")"
+```
+
+A restart is authorized when the time in the annotation is not before the time
+the restart became pending. Every restart that is pending at that moment is
+covered by the authorization. A restart that becomes necessary later needs a
+new authorization.
+
+:::warning
+    Do not use the current time of your computer, unless you are sure that its
+    clock is aligned with the one of the operator: an authorization older than
+    the pending restart is ignored.
+:::
+
+A restart of the cluster or of a single instance that you explicitly request is
+never held back by the `supervised` policy. Restarting an instance applies all
+the changes that are pending on it: the `PendingRestart` condition goes back to
+`False` once no instance has a pending change left.
+
+### Updating the operator
+
+The updates of the instance manager caused by a new version of the operator are
+not subject to the restart policy. When
+[in-place updates of the instance manager are enabled](installation_upgrade.md#in-place-updates-of-the-instance-manager),
+they do not restart PostgreSQL, so they cause no downtime. When they are not,
+the operator rolls out the Pods to replace the instance manager even if the
+restart policy is `supervised`. For this reason, we recommend enabling in-place
+updates for the clusters using the `supervised` policy.
+
+### Switching back to `unsupervised`
+
+When you change the restart policy from `supervised` to `unsupervised`, the operator
+immediately performs the restarts that are pending.

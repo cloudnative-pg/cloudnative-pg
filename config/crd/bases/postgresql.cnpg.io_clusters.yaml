@@ -32,6 +32,10 @@ spec:
       jsonPath: .status.currentPrimary
       name: Primary
       type: string
+    - description: Whether a restart is waiting to be authorized
+      jsonPath: .status.conditions[?(@.type=='PendingRestart')].status
+      name: PendingRestart
+      type: string
     - description: Failure domain topology satisfaction status
       jsonPath: .status.conditions[?(@.type=='SyncReplicationTopologySatisfied')].reason
       name: SyncTopology
@@ -5978,6 +5982,22 @@ spec:
                 - recreate
                 - inPlace
                 type: string
+              restartPolicy:
+                default: unsupervised
+                description: |-
+                  RestartPolicy controls when the operator is allowed to restart PostgreSQL
+                  or to roll out the instance Pods: automatically (`unsupervised` - default) or only
+                  after the user authorizes it (`supervised`). When `supervised`, a pending
+                  restart is reported by the `PendingRestart` condition and is performed
+                  once the `cnpg.io/restartAuthorizedAt` annotation is set to a timestamp
+                  not older than the transition time of that condition. Rollouts caused by
+                  an operator upgrade replacing the instance manager are not subject to
+                  this policy. It cannot be combined with the `supervised` primary
+                  update strategy.
+                enum:
+                - unsupervised
+                - supervised
+                type: string
               schedulerName:
                 description: |-
                   If specified, the pod will be dispatched by specified Kubernetes
@@ -7158,6 +7178,10 @@ spec:
             x-kubernetes-validations:
             - message: imageName and imageCatalogRef are mutually exclusive
               rule: '!(has(self.imageCatalogRef) && has(self.imageName))'
+            - message: restartPolicy 'supervised' cannot be combined with primaryUpdateStrategy
+                'supervised'
+              rule: '!(self.restartPolicy == ''supervised'' && self.primaryUpdateStrategy
+                == ''supervised'')'
           status:
             description: |-
               Most recently observed status of the cluster. This data may not be up

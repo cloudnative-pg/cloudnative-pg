@@ -26,6 +26,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -34,14 +35,22 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
 
-// restart marks the cluster as needing to restart
-func restart(ctx context.Context, clusterName string) error {
+// restart marks the cluster as needing to restart. When the cluster has the
+// supervised restart policy and a restart is pending, the pending restart is
+// authorized instead, unless force is true
+func restart(ctx context.Context, clusterName string, force bool) error {
 	var cluster apiv1.Cluster
 
 	// Get the Cluster object
 	err := plugin.Client.Get(ctx, client.ObjectKey{Namespace: plugin.Namespace, Name: clusterName}, &cluster)
 	if err != nil {
 		return fmt.Errorf("while trying to get cluster %v: %w", clusterName, err)
+	}
+
+	// A cluster with a supervised restart policy and a pending restart is
+	// not restarted: the pending restart is authorized instead
+	if pending := pendingRestart(&cluster); pending != nil && !force {
+		return authorizePendingRestart(ctx, &cluster, pending)
 	}
 
 	clusterRestarted := cluster.DeepCopy()
@@ -91,5 +100,42 @@ func instanceRestart(ctx context.Context, clusterName, node string) error {
 		}
 	}
 	fmt.Printf("instance %s restarted\n", node)
+	return nil
+}
+
+// pendingRestart returns the PendingRestart condition of a cluster that has the
+// supervised restart policy, if a restart is waiting to be authorized
+func pendingRestart(cluster *apiv1.Cluster) *metav1.Condition {
+	if !cluster.IsRestartSupervised() {
+		return nil
+	}
+
+	pending := cluster.GetPendingRestartCondition()
+	if pending == nil || pending.Status != metav1.ConditionTrue {
+		return nil
+	}
+
+	return pending
+}
+
+// authorizePendingRestart authorizes the restart that is pending on a cluster.
+//
+// The authorization is the time the restart became pending, as recorded in the
+// condition, and not the current time: this way it doesn't depend on the clock
+// of the machine running the plugin being aligned with the one of the operator.
+func authorizePendingRestart(ctx context.Context, cluster *apiv1.Cluster, pending *metav1.Condition) error {
+	clusterAuthorized := cluster.DeepCopy()
+	if clusterAuthorized.Annotations == nil {
+		clusterAuthorized.Annotations = make(map[string]string)
+	}
+	authorizedAt := pending.LastTransitionTime.UTC().Format(time.RFC3339)
+	clusterAuthorized.Annotations[utils.RestartAuthorizedAtAnnotationName] = authorizedAt
+	clusterAuthorized.ManagedFields = nil
+
+	if err := plugin.Client.Patch(ctx, clusterAuthorized, client.MergeFrom(cluster)); err != nil {
+		return fmt.Errorf("while patching cluster %v: %w", cluster.Name, err)
+	}
+
+	fmt.Printf("%s: pending restart authorized (%s)\n", cluster.Name, pending.Message)
 	return nil
 }

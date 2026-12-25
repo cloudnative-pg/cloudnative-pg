@@ -511,6 +511,9 @@ ResourceVersion
 ResourcesUpdateStrategy
 ResourcesUpdateStrategyInPlace
 ResourcesUpdateStrategyRecreate
+RestartPolicy
+RestartPolicySupervised
+RestartPolicyUnsupervised
 RestoreJobHook
 RestoreJobHookCapabilities
 RetentionPolicy
@@ -1522,6 +1525,7 @@ resourceVersion
 resourcerequirements
 resourcesUpdateStrategy
 resourcesupdatestrategy
+restartpolicy
 restoreAdditionalCommandArgs
 restoreJobHookCapabilities
 resync

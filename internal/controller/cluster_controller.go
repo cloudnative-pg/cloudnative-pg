@@ -1350,7 +1350,10 @@ func (r *ClusterReconciler) handleRollingUpdate(
 		return ctrl.Result{}, ErrNextLoop
 	}
 
-	if instancesStatus.ArePodsWaitingForDecreasedSettings() {
+	// This doesn't apply when the restart is supervised: the operator restarts
+	// the primary itself once the user authorizes it, and until then waiting
+	// here would hold back the upgrade of the instance manager too
+	if !cluster.IsRestartSupervised() && instancesStatus.ArePodsWaitingForDecreasedSettings() {
 		// requeue and wait for the pods to be ready to be restarted,
 		// which will be handled by rolloutDueToCondition
 		return ctrl.Result{RequeueAfter: 1 * time.Second}, ErrNextLoop

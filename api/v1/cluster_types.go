@@ -217,6 +217,7 @@ type ImageCatalogRef struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="!(has(self.imageCatalogRef) && has(self.imageName))",message="imageName and imageCatalogRef are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!(self.restartPolicy == 'supervised' && self.primaryUpdateStrategy == 'supervised')",message="restartPolicy 'supervised' cannot be combined with primaryUpdateStrategy 'supervised'"
 
 // ClusterSpec defines the desired state of a PostgreSQL cluster managed by
 // CloudNativePG.
@@ -475,6 +476,19 @@ type ClusterSpec struct {
 	// +kubebuilder:validation:Enum:=switchover;restart
 	// +optional
 	PrimaryUpdateMethod PrimaryUpdateMethod `json:"primaryUpdateMethod,omitempty"`
+
+	// RestartPolicy controls when the operator is allowed to restart PostgreSQL
+	// or to roll out the instance Pods: automatically (`unsupervised` - default) or only
+	// after the user authorizes it (`supervised`). When `supervised`, a pending
+	// restart is reported by the `PendingRestart` condition and is performed
+	// once the `cnpg.io/restartAuthorizedAt` annotation is set to a timestamp
+	// not older than the transition time of that condition. Rollouts caused by
+	// an operator upgrade replacing the instance manager are not subject to
+	// this policy. It cannot be combined with the `supervised` primary
+	// update strategy.
+	// +kubebuilder:default:=unsupervised
+	// +optional
+	RestartPolicy RestartPolicy `json:"restartPolicy,omitempty"`
 
 	// The configuration to be used for backups
 	// +optional
@@ -1292,6 +1306,12 @@ const (
 	// in ClusterStatus.DivergedInstances: a diverged instance is never
 	// promoted, so no instance can replace the primary.
 	ConditionNoPromotableInstance ClusterConditionType = "NoPromotableInstance"
+
+	// ConditionPendingRestart is True while PostgreSQL or an instance Pod
+	// needs a restart that has not been performed yet. Its transition time
+	// is the moment the restart became needed, and the reason and message
+	// tell what is pending.
+	ConditionPendingRestart ClusterConditionType = "PendingRestart"
 )
 
 // ConditionStatus defines conditions of resources
@@ -1375,6 +1395,19 @@ const (
 	// ConditionReasonOnlyDivergedInstances is the reason set on
 	// ConditionNoPromotableInstance=True.
 	ConditionReasonOnlyDivergedInstances ConditionReason = "OnlyDivergedInstances"
+
+	// ConditionReasonPostgresRestartRequired is the reason set on
+	// ConditionPendingRestart=True when only PostgreSQL needs to be restarted
+	ConditionReasonPostgresRestartRequired ConditionReason = "PostgresRestartRequired"
+
+	// ConditionReasonPodRolloutRequired is the reason set on
+	// ConditionPendingRestart=True when at least one instance Pod needs
+	// to be rolled out
+	ConditionReasonPodRolloutRequired ConditionReason = "PodRolloutRequired"
+
+	// ConditionReasonNoRestartPending is the reason set on
+	// ConditionPendingRestart=False
+	ConditionReasonNoRestartPending ConditionReason = "NoRestartPending"
 )
 
 // EmbeddedObjectMetadata contains metadata to be inherited by all resources related to a Cluster
@@ -1556,6 +1589,22 @@ type PrimaryUpdateStrategy string
 // the primary instance of the cluster as part of rolling updates.
 // The default method is "restart"
 type PrimaryUpdateMethod string
+
+// RestartPolicy defines when the operator is allowed to restart PostgreSQL
+// or to roll out the instance Pods
+// +kubebuilder:validation:Enum:=unsupervised;supervised
+type RestartPolicy string
+
+const (
+	// RestartPolicyUnsupervised means that the operator restarts PostgreSQL and
+	// rolls out the instance Pods as soon as needed (`unsupervised`, default)
+	RestartPolicyUnsupervised RestartPolicy = "unsupervised"
+
+	// RestartPolicySupervised means that the operator waits for the user
+	// to authorize any restart of PostgreSQL or rollout of the instance
+	// Pods (`supervised`)
+	RestartPolicySupervised RestartPolicy = "supervised"
+)
 
 // ResourcesUpdateStrategy defines how changes to `resources` reach running instances
 type ResourcesUpdateStrategy string
@@ -3016,6 +3065,7 @@ type RoleConfiguration struct {
 // +kubebuilder:printcolumn:name="Ready",type="integer",JSONPath=".status.readyInstances",description="Number of ready instances"
 // +kubebuilder:printcolumn:name="Status",type="string",JSONPath=".status.phase",description="Cluster current status"
 // +kubebuilder:printcolumn:name="Primary",type="string",JSONPath=".status.currentPrimary",description="Primary pod"
+// +kubebuilder:printcolumn:name="PendingRestart",type="string",JSONPath=".status.conditions[?(@.type=='PendingRestart')].status",description="Whether a restart is waiting to be authorized"
 // +kubebuilder:printcolumn:name="SyncTopology",type="string",JSONPath=".status.conditions[?(@.type=='SyncReplicationTopologySatisfied')].reason",description="Failure domain topology satisfaction status",priority=1
 
 // Cluster defines the API schema for a highly available PostgreSQL database cluster
