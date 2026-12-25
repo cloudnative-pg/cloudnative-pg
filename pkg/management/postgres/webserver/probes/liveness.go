@@ -90,6 +90,15 @@ func (e *livenessExecutor) IsHealthy(
 		http.Error(w, "PostgreSQL unresponsive to immediate shutdown", http.StatusInternalServerError)
 		return
 	}
+	if e.instance.GetClusterOrDefault().Spec.Instances != 1 {
+		if isPrimary, err := e.instance.IsPrimary(); err != nil || isPrimary {
+			if storageErr := e.instance.CheckStorageWritability(ctx); storageErr != nil {
+				contextLogger.Warning("liveness probe failing: primary storage is not writable", "err", storageErr.Error())
+				http.Error(w, fmt.Sprintf("primary storage is not writable: %s", storageErr), http.StatusInternalServerError)
+				return
+			}
+		}
+	}
 
 	_, _ = fmt.Fprint(w, "OK")
 }
