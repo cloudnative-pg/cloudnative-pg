@@ -105,7 +105,7 @@ func (instance *Instance) RefreshConfigurationFilesFromCluster(
 
 // GeneratePostgresqlHBA generates the pg_hba.conf content with the LDAP configuration if configured.
 func (instance *Instance) GeneratePostgresqlHBA(cluster *apiv1.Cluster, ldapBindPassword string) (string, error) {
-	majorVersion, err := cluster.GetPostgresqlMajorVersion()
+	majorVersion, err := cluster.GetPGDataMajorVersion()
 	if err != nil {
 		return "", err
 	}

@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	corev1 "k8s.io/api/core/v1"
@@ -36,6 +37,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/webserver/client/remote"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/persistentvolumeclaim"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
@@ -48,6 +50,10 @@ var errLogShippingReplicaElected = errors.New("log shipping replica elected as a
 // errRolloutDelayed is raised when a pod rollout has been delayed because
 // of the operator configuration
 var errRolloutDelayed = errors.New("pod rollout delayed")
+
+// errRolloutPostponed is raised when a pod rollout waits for the next
+// maintenance window of the cluster
+var errRolloutPostponed = errors.New("pod rollout waiting for a maintenance window")
 
 type rolloutReason = string
 
@@ -89,17 +95,8 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 			continue
 		}
 
-		managerResult := r.rolloutManager.CoordinateRollout(client.ObjectKeyFromObject(cluster), postgresqlStatus.Pod.Name)
-		if !managerResult.RolloutAllowed {
-			r.Recorder.Eventf(
-				cluster,
-				"Normal",
-				"RolloutDelayed",
-				"Rollout of pod %s have been delayed for %s",
-				postgresqlStatus.Pod.Name,
-				managerResult.TimeToWait.String(),
-			)
-			return false, errRolloutDelayed
+		if err := r.admitRollout(ctx, cluster, postgresqlStatus.Pod.Name); err != nil {
+			return false, err
 		}
 
 		restartMessage := fmt.Sprintf("Restarting instance %s, because: %s",
@@ -130,8 +127,9 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 	}
 
 	// if the primary instance is marked for restart due to hot standby sensitive parameter decrease,
-	// it should be restarted by the instance manager itself
-	if primaryPostgresqlStatus.PendingRestartForDecrease {
+	// it should be restarted by the instance manager itself. With maintenance windows the
+	// instance manager leaves that restart to the operator, which starts it inside one of them.
+	if primaryPostgresqlStatus.PendingRestartForDecrease && len(cluster.Spec.MaintenanceWindows) == 0 {
 		return false, nil
 	}
 
@@ -155,23 +153,43 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 		return true, nil
 	}
 
-	managerResult := r.rolloutManager.CoordinateRollout(
-		client.ObjectKeyFromObject(cluster),
-		primaryPostgresqlStatus.Pod.Name)
+	if err := r.admitRollout(ctx, cluster, primaryPostgresqlStatus.Pod.Name); err != nil {
+		return false, err
+	}
+
+	return r.updatePrimaryPod(ctx, cluster, podList, *primaryPostgresqlStatus.Pod,
+		podRollout.canBeInPlace, podRollout.reason)
+}
+
+// admitRollout decides whether the rollout of the passed instance, which
+// has been found to need one, starts now. It returns errRolloutPostponed
+// when the maintenance windows of the cluster do not allow it, and
+// errRolloutDelayed when the operator is spacing the rollouts. A rollout
+// that starts is recorded in the status of the cluster, where it marks the
+// update as in progress, and takes a rollout slot: call this only to act
+// on it.
+func (r *ClusterReconciler) admitRollout(ctx context.Context, cluster *apiv1.Cluster, podName string) error {
+	if !cluster.IsUpdateAllowed(time.Now()) {
+		return errRolloutPostponed
+	}
+
+	managerResult := r.rolloutManager.CoordinateRollout(client.ObjectKeyFromObject(cluster), podName)
 	if !managerResult.RolloutAllowed {
 		r.Recorder.Eventf(
 			cluster,
 			"Normal",
 			"RolloutDelayed",
 			"Rollout of pod %s have been delayed for %s",
-			primaryPostgresqlStatus.Pod.Name,
+			podName,
 			managerResult.TimeToWait.String(),
 		)
-		return false, errRolloutDelayed
+		return errRolloutDelayed
 	}
 
-	return r.updatePrimaryPod(ctx, cluster, podList, *primaryPostgresqlStatus.Pod,
-		podRollout.canBeInPlace, podRollout.reason)
+	return status.PatchWithOptimisticLock(ctx, r.Client, cluster,
+		status.SetLastUpdateTimestamp,
+		status.SetUpdateInProgressCondition(true),
+	)
 }
 
 func (r *ClusterReconciler) switchPrimary(

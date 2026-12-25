@@ -319,6 +319,10 @@ func (fullStatus *PostgresqlStatus) printBasicInfo(
 		summary.AddLine("System ID:", primaryInstanceStatus.SystemID)
 	}
 	summary.AddLine("PostgreSQL Image:", cluster.Status.Image)
+	if postponed := meta.FindStatusCondition(
+		cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed)); postponed != nil {
+		summary.AddLine("Postponed update:", postponed.Message)
+	}
 	if cluster.IsReplica() {
 		summary.AddLine("Designated primary:", primaryInstance)
 		summary.AddLine("Source cluster: ", cluster.Spec.ReplicaCluster.Source)

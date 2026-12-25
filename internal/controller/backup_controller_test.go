@@ -38,6 +38,7 @@ import (
 	webhookv1 "github.com/cloudnative-pg/cloudnative-pg/internal/webhook/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/webserver/client/remote"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -896,5 +897,75 @@ var _ = Describe("backup pending state", func() {
 			Expect(env.client.Get(ctx, client.ObjectKeyFromObject(completedBackup), &stored)).To(Succeed())
 			Expect(stored.Status.Phase).To(BeEquivalentTo(apiv1.BackupPhaseCompleted))
 		})
+	})
+})
+
+var _ = Describe("major version recorded in a backup", func() {
+	var env *testingEnvironment
+	BeforeEach(func() {
+		env = buildTestEnvironment()
+	})
+
+	// A major version upgrade has been requested and is not done yet: the
+	// cluster asks for PostgreSQL 18, and the data still belongs to 17.
+	clusterUpgradingTo18 := func(namespace string) *apiv1.Cluster {
+		return &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: namespace},
+			Spec:       apiv1.ClusterSpec{ImageName: "postgres:18.1"},
+			Status: apiv1.ClusterStatus{
+				PGDataImageInfo: &apiv1.ImageInfo{Image: "postgres:17.6", MajorVersion: 17},
+			},
+		}
+	}
+
+	primaryPod := func(namespace string) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example-1", Namespace: namespace},
+			Status: corev1.PodStatus{
+				ContainerStatuses: []corev1.ContainerStatus{
+					{Name: specs.PostgresContainerName, ContainerID: "containerd://abc"},
+				},
+			},
+		}
+	}
+
+	newBackup := func(ctx context.Context, namespace string, method apiv1.BackupMethod) *apiv1.Backup {
+		GinkgoHelper()
+		backup := &apiv1.Backup{
+			ObjectMeta: metav1.ObjectMeta{Name: "backup-example", Namespace: namespace},
+			Spec: apiv1.BackupSpec{
+				Cluster: apiv1.LocalObjectReference{Name: "cluster-example"},
+				Method:  method,
+			},
+		}
+		Expect(env.client.Create(ctx, backup)).To(Succeed())
+		return backup
+	}
+
+	It("is the one of the data for a volume snapshot backup", func(ctx context.Context) {
+		ns := newFakeNamespace(env.client)
+		backup := newBackup(ctx, ns, apiv1.BackupMethodVolumeSnapshot)
+
+		Expect(env.backupReconciler.startSnapshotBackup(
+			ctx, clusterUpgradingTo18(ns), backup, primaryPod(ns))).To(Succeed())
+
+		var stored apiv1.Backup
+		Expect(env.client.Get(ctx, client.ObjectKeyFromObject(backup), &stored)).To(Succeed())
+		Expect(stored.Status.MajorVersion).To(Equal(17))
+	})
+
+	It("is the one of the data for a backup taken by the instance manager", func(ctx context.Context) {
+		ns := newFakeNamespace(env.client)
+		backup := newBackup(ctx, ns, apiv1.BackupMethodBarmanObjectStore)
+		env.backupReconciler.execInstanceBackup = func(context.Context, *corev1.Pod, string) (string, string, error) {
+			return "", "", nil
+		}
+
+		Expect(env.backupReconciler.startInstanceManagerBackup(
+			ctx, backup, primaryPod(ns), clusterUpgradingTo18(ns), "session")).To(Succeed())
+
+		var stored apiv1.Backup
+		Expect(env.client.Get(ctx, client.ObjectKeyFromObject(backup), &stored)).To(Succeed())
+		Expect(stored.Status.MajorVersion).To(Equal(17))
 	})
 })
