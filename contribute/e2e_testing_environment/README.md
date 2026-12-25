@@ -81,6 +81,18 @@ The `-d`/`--deployment-method` flag accepts:
 > source tree (config/helm) so they always match the locally built operator binary.
 > The chart's built-in CRD management is disabled via `--set crds.create=false`.
 
+On `kind`, the cluster is dual-stack (IPv4 and IPv6) by default, and Kind
+chooses the pod and service subnets. To change this, set the `IP_FAMILY`
+environment variable to `ipv4`, `ipv6` or `dual` (there is no flag for it).
+For example, to create an IPv4-only cluster:
+
+``` shell
+IP_FAMILY=ipv4 hack/setup-cluster.sh create
+```
+
+> [!NOTE]
+> The `k3d` engine ignores `IP_FAMILY` and always creates an IPv4-only cluster.
+
 > **NOTE:** on ARM64 architecture like Apple M1/M2/M3, `kind` provides different
 > images for AMD64 and ARM64 nodes. If the **x86/amd64 emulation** is not enabled,
 > the `./hack/setup-cluster.sh` script will correctly detect the architecture
