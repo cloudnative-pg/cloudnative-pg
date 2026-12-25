@@ -53,7 +53,9 @@ func Deployment(pooler *apiv1.Pooler, cluster *apiv1.Cluster) (*appsv1.Deploymen
 		return nil, err
 	}
 
-	podTemplate := podspec.NewFrom(pooler.Spec.Template).
+	template := pooler.Spec.Template.DeepCopy()
+	scratchVolume := poolerScratchVolume(template)
+	podTemplate := podspec.NewFrom(template).
 		WithLabel(utils.PgbouncerNameLabel, pooler.Name).
 		WithLabel(utils.ClusterLabelName, cluster.Name).
 		WithLabel(utils.PodRoleLabelName, string(utils.PodRolePooler)).
@@ -99,12 +101,7 @@ func Deployment(pooler *apiv1.Pooler, cluster *apiv1.Cluster) (*appsv1.Deploymen
 		WithInitContainerResources(specs.BootstrapControllerContainerName, pooler.GetResourcesRequirements(), false).
 		WithInitContainerSecurityContext(specs.BootstrapControllerContainerName,
 			specs.GetSecurityContext(cluster), true).
-		WithVolume(&corev1.Volume{
-			Name: "scratch-data",
-			VolumeSource: corev1.VolumeSource{
-				EmptyDir: &corev1.EmptyDirVolumeSource{},
-			},
-		}).
+		WithVolume(scratchVolume).
 		WithInitContainerVolumeMount(specs.BootstrapControllerContainerName, &corev1.VolumeMount{
 			Name:      "scratch-data",
 			MountPath: postgres.ScratchDataDirectory,
@@ -172,6 +169,26 @@ func Deployment(pooler *apiv1.Pooler, cluster *apiv1.Cluster) (*appsv1.Deploymen
 			Strategy: getDeploymentStrategy(pooler.Spec.DeploymentStrategy),
 		},
 	}, nil
+}
+
+func poolerScratchVolume(template *apiv1.PodTemplateSpec) *corev1.Volume {
+	volume := &corev1.Volume{
+		Name: "scratch-data",
+		VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{},
+		},
+	}
+	if template == nil {
+		return volume
+	}
+	for _, configuredVolume := range template.Spec.Volumes {
+		if configuredVolume.Name != volume.Name || configuredVolume.EmptyDir == nil {
+			continue
+		}
+		volume.EmptyDir = configuredVolume.EmptyDir.DeepCopy()
+		break
+	}
+	return volume
 }
 
 func computeTemplateHash(pooler *apiv1.Pooler, operatorImageName string) (string, error) {
