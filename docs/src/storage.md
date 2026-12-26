@@ -154,6 +154,9 @@ spec:
     size: 1Gi
 ```
 
+To change the storage class of an existing cluster, see
+[Changing the storage class](#changing-the-storage-class).
+
 ## Configuration via a PVC template
 
 To further customize the generated PVCs, you can provide a PVC template inside the custom resource,
@@ -344,6 +347,19 @@ cluster-example-2              1/1     Running     0          5m43s
 cluster-example-3-join-v2      0/1     Completed   0          17s
 cluster-example-3              1/1     Running     0          10s
 ```
+
+#### Changing the storage class
+
+To move an existing cluster to a different storage class, update
+`spec.storage.storageClass` in the `Cluster` resource. For a dedicated WAL
+volume that should also move, update `spec.walStorage.storageClass`. The new
+class applies to newly provisioned PVCs.
+
+Re-create storage as described above, starting with one replica at a time.
+Wait for each replacement to become healthy and verify that its new PVCs
+use the intended storage class before proceeding. Promote a healthy replica
+on the new storage class, then re-create storage for the former primary
+after it has become a standby.
 
 ## Volume reduction
 
