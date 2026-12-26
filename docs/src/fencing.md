@@ -107,6 +107,29 @@ This consists of an initial fast shutdown with a timeout set to
     started up again without performing a failover.
 
     Given that, we advise users to fence primary instances only if strictly required.
+
+    While the primary is fenced, its Pod keeps the primary role even though
+    PostgreSQL is stopped, so a switchover to another instance cannot
+    complete. For this reason, `kubectl cnpg promote` refuses to switch over
+    away from a fenced primary. Wait until the fence is lifted by whoever set
+    it, then run the promotion again. A cold backup sets and lifts its own
+    fence: do not lift it by hand while the backup runs. Choosing the target
+    of a failover that is already in progress is still allowed, and so is a
+    switchover of the designated primary in a replica cluster. If the node of
+    the fenced primary is lost, `--force` requests the switchover anyway. The
+    new primary then waits until the old one stops renewing the primary Lease.
+
+    If a switchover was already requested, lifting the fence lets it go on.
+    The instance manager of the former primary restarts without starting
+    PostgreSQL when all of these conditions are true: the fencing cleanly
+    shut down PostgreSQL, no WAL file waits to be archived, and the instance
+    manager can read these conditions in time. The instance then rejoins as a
+    replica. In any other case, for example after an immediate shutdown,
+    PostgreSQL starts again as before, and the instance is demoted when it
+    sees the new target. In both cases, the new primary checks that it has all
+    the WAL of the former one up to the position that the former primary
+    published when it released the primary Lease. If this position is not
+    known, the new primary cannot do this check.
 :::
 
 If a fenced instance is deleted, the pod will be recreated normally, but the
