@@ -29,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +64,14 @@ func isRetryableExecError(err error) bool {
 	// started, so running it again is not safe
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return false
+	}
+
+	// The API server, or a load balancer in front of it, closed the connection
+	// during the TLS handshake: the command was never sent. A connection lost
+	// later gives io.ErrUnexpectedEOF or a WebSocket close error, and the
+	// command may have started by then
+	if errors.Is(err, io.EOF) {
+		return true
 	}
 
 	errStr := strings.ToLower(err.Error())
