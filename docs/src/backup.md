@@ -16,15 +16,6 @@ title: Backup
     for guidance.
 :::
 
-:::info[Important]
-    Starting with version 1.26, native backup and recovery capabilities are
-    being **progressively phased out** of the core operator and moved to official
-    CNPG-I plugins. This transition aligns with CloudNativePG's shift towards a
-    **backup-agnostic architecture**, enabled by its extensible
-    interface—**CNPG-I**—which standardizes the management of **WAL archiving**,
-    **physical base backups**, and corresponding **recovery processes**.
-:::
-
 CloudNativePG currently supports **physical backups of PostgreSQL clusters** in
 two main ways:
 
@@ -32,14 +23,15 @@ two main ways:
   CloudNativePG Community officially supports the [**Barman Cloud Plugin**](https://cloudnative-pg.io/plugin-barman-cloud/)
   for integration with object storage services.
 
-- **Natively**, with support for:
+- **Natively**, through [Kubernetes Volume Snapshots](appendixes/backup_volumesnapshot.md),
+  if supported by the underlying storage class.
 
-    - [Object storage via Barman Cloud](appendixes/backup_barmanobjectstore.md)
-      *(deprecated from 1.26 in favor of the Barman Cloud Plugin; 1.31 is the
-      last minor release with native support, which is removed starting from
-      1.32.0)*
-    - [Kubernetes Volume Snapshots](appendixes/backup_volumesnapshot.md), if
-      supported by the underlying storage class
+:::warning
+    The native support for object stores via Barman Cloud, deprecated since
+    version 1.26, has been removed in CloudNativePG 1.32.0. See
+    ["Removal of the native Barman Cloud support"](installation_upgrade.md#removal-of-the-native-barman-cloud-support)
+    for details.
+:::
 
 Before selecting a backup strategy with CloudNativePG, it's important to
 familiarize yourself with the foundational concepts covered in the ["Main Concepts"](#main-concepts)
@@ -128,9 +120,7 @@ for your disaster recovery plans.
 CloudNativePG currently supports two main approaches for physical backups:
 
 - **Object store–based backups**, via the [**Barman Cloud
-  Plugin**](https://cloudnative-pg.io/plugin-barman-cloud/) or the
-  [**deprecated native integration**](appendixes/backup_barmanobjectstore.md)
-  (removed starting from 1.32.0)
+  Plugin**](https://cloudnative-pg.io/plugin-barman-cloud/)
 - [**Volume Snapshots**](appendixes/backup_volumesnapshot.md), using the
   Kubernetes CSI interface and supported storage classes
 
@@ -197,8 +187,7 @@ Consider the following factors:
 
 > **Notes:**
 >
-> 1. WAL archiving must currently use an object store through a plugin (or the
->    deprecated native one).
+> 1. WAL archiving must currently use an object store through a plugin.
 > 2. Availability of incremental and differential copies depends on the
 >    capabilities of the storage class used for PostgreSQL volumes.
 > 3. Snapshot recovery can be emulated by using the
@@ -239,7 +228,10 @@ spec:
   backupOwnerReference: self
   cluster:
     name: pg-backup
-  # method: plugin, volumeSnapshot, or barmanObjectStore (default)
+  # method: plugin or volumeSnapshot
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
 ```
 
 The schedule `"0 0 0 * * *"` triggers a backup every day at midnight
@@ -317,13 +309,15 @@ kind: Backup
 metadata:
   name: backup-example
 spec:
-  method: barmanObjectStore
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
   cluster:
     name: pg-backup
 ```
 
-In this example, the operator will orchestrate the backup process using the
-`barman-cloud-backup` tool and store the backup in the configured object store.
+In this example, the operator will orchestrate the backup process through the
+Barman Cloud Plugin, which stores the backup in the configured object store.
 
 ### Monitoring Backup Progress
 
@@ -387,23 +381,19 @@ and on-demand backups:
 
 - `plugin` – Uses a CNPG-I plugin (requires `.spec.plugins`)
 - `volumeSnapshot` – Uses native [Kubernetes volume snapshots](appendixes/backup_volumesnapshot.md#how-to-configure-volume-snapshot-backups)
-- `barmanObjectStore` – Uses [Barman Cloud for object storage](appendixes/backup_barmanobjectstore.md)
-  *(deprecated starting with v1.26 in favor of the
-  [Barman Cloud Plugin](https://cloudnative-pg.io/plugin-barman-cloud/),
-  but still the default for backward compatibility; 1.31 is the last minor
-  release with native support, which is removed starting from 1.32.0)*
 
 :::warning
     Native Barman Cloud support, including the `barmanObjectStore` backup
-    method and the `.spec.backup.barmanObjectStore` stanza, is removed starting
-    from CloudNativePG 1.32.0. Releases up to and including 1.31, and their
+    method and the `.spec.backup.barmanObjectStore` stanza, has been removed in
+    CloudNativePG 1.32.0. Releases up to and including 1.31, and their
     patch releases, keep native support for as long as they are supported.
     Follow [Migrating from Built-in CloudNativePG Backup](https://cloudnative-pg.io/plugin-barman-cloud/docs/migration/)
     to move to the Barman Cloud Plugin before upgrading to 1.32 or later.
 :::
 
-Specify the method using the `.spec.method` field (defaults to
-`barmanObjectStore`).
+Specify the method using the `.spec.method` field. For backward compatibility
+of the API the field still defaults to `barmanObjectStore`, a value that is
+now rejected: always set the method explicitly.
 
 If your cluster is configured to support volume snapshots, you can enable
 scheduled snapshot backups like this:
@@ -496,6 +486,7 @@ metadata:
 spec:
   cluster:
     name: [...]
+  method: [...]
   target: "primary"
 ```
 
@@ -512,6 +503,8 @@ built-in capabilities and scope of CloudNativePG.
 
 As part of this transition, the `spec.backup.retentionPolicy` field in the
 `Cluster` resource is **deprecated** and will be removed in a future release.
+The field was enforced only by the native Barman Cloud support, removed in
+CloudNativePG 1.32.0, and no longer has any effect.
 
 For more details on available retention features, refer to your chosen plugin’s documentation.
 For example: ["Retention Policies" with Barman Cloud Plugin](https://cloudnative-pg.io/plugin-barman-cloud/docs/retention/).

@@ -71,7 +71,7 @@ metadata:
 spec:
   images:
     - major: 18
-      image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+      image: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
   componentImages:
     - key: pgbouncer
       image: ghcr.io/cloudnative-pg/pgbouncer:1.25.1
@@ -103,13 +103,13 @@ metadata:
 spec:
   images:
     - major: 15
-      image: ghcr.io/cloudnative-pg/postgresql:15.14-system-trixie
+      image: ghcr.io/cloudnative-pg/postgresql:15.14-minimal-trixie
     - major: 16
-      image: ghcr.io/cloudnative-pg/postgresql:16.10-system-trixie
+      image: ghcr.io/cloudnative-pg/postgresql:16.10-minimal-trixie
     - major: 17
-      image: ghcr.io/cloudnative-pg/postgresql:17.6-system-trixie
+      image: ghcr.io/cloudnative-pg/postgresql:17.6-minimal-trixie
     - major: 18
-      image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+      image: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
 ```
 
 The following example defines a cluster-wide `ClusterImageCatalog`:
@@ -122,13 +122,13 @@ metadata:
 spec:
   images:
     - major: 15
-      image: ghcr.io/cloudnative-pg/postgresql:15.14-system-trixie
+      image: ghcr.io/cloudnative-pg/postgresql:15.14-minimal-trixie
     - major: 16
-      image: ghcr.io/cloudnative-pg/postgresql:16.10-system-trixie
+      image: ghcr.io/cloudnative-pg/postgresql:16.10-minimal-trixie
     - major: 17
-      image: ghcr.io/cloudnative-pg/postgresql:17.6-system-trixie
+      image: ghcr.io/cloudnative-pg/postgresql:17.6-minimal-trixie
     - major: 18
-      image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+      image: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
 ```
 
 ### Referencing a Catalog in a Cluster

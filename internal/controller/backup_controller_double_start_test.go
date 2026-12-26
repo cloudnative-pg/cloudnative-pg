@@ -78,9 +78,10 @@ func (l *laggingBackupClient) Get(
 var _ = Describe("backup_controller starting a backup", func() {
 	const (
 		clusterName = "cluster-example"
+		pluginName  = "barman-cloud.cloudnative-pg.io"
 		podName     = "cluster-example-1"
 		backupName  = "backup-example"
-		image       = "ghcr.io/cloudnative-pg/postgresql:18.1"
+		image       = "ghcr.io/cloudnative-pg/postgresql:19.0"
 	)
 
 	var (
@@ -105,7 +106,7 @@ var _ = Describe("backup_controller starting a backup", func() {
 		var stored apiv1.Backup
 		Expect(lagging.Client.Get(ctx, key, &stored)).To(Succeed())
 		Expect(string(stored.Status.Phase)).To(Equal(apiv1.BackupPhaseStarted))
-		Expect(stored.Status.MajorVersion).To(Equal(18))
+		Expect(stored.Status.MajorVersion).To(Equal(19))
 
 		var startingEvents int
 		for len(recorder.Events) > 0 {
@@ -141,9 +142,9 @@ var _ = Describe("backup_controller starting a backup", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace},
 			Spec: apiv1.ClusterSpec{
 				ImageName: image,
-				Backup: &apiv1.BackupConfiguration{
-					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{DestinationPath: "s3://bucket"},
-				},
+				// The plugin is disabled so that the reconciler doesn't need a
+				// plugin repository: the start logic under test doesn't call it.
+				Plugins: []apiv1.PluginConfiguration{{Name: pluginName, Enabled: ptr.To(false)}},
 			},
 			Status: apiv1.ClusterStatus{
 				TargetPrimary:   podName,
@@ -189,8 +190,9 @@ var _ = Describe("backup_controller starting a backup", func() {
 		backup = &apiv1.Backup{
 			ObjectMeta: metav1.ObjectMeta{Name: backupName, Namespace: namespace},
 			Spec: apiv1.BackupSpec{
-				Cluster: apiv1.LocalObjectReference{Name: clusterName},
-				Method:  apiv1.BackupMethodBarmanObjectStore,
+				Cluster:             apiv1.LocalObjectReference{Name: clusterName},
+				Method:              apiv1.BackupMethodPlugin,
+				PluginConfiguration: &apiv1.BackupPluginConfiguration{Name: pluginName},
 			},
 		}
 		Expect(store.Create(ctx, backup)).To(Succeed())
@@ -300,12 +302,15 @@ var _ = Describe("backup_controller starting a backup", func() {
 
 			var cluster apiv1.Cluster
 			Expect(store.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: clusterName}, &cluster)).To(Succeed())
-			cluster.Spec.Backup.VolumeSnapshot = &apiv1.VolumeSnapshotConfiguration{}
+			cluster.Spec.Backup = &apiv1.BackupConfiguration{
+				VolumeSnapshot: &apiv1.VolumeSnapshotConfiguration{},
+			}
 			Expect(store.Update(ctx, &cluster)).To(Succeed())
 
 			reconciler.vsr = volumesnapshot.NewReconcilerBuilder(lagging, recorder).Build()
 
 			backup.Spec.Method = apiv1.BackupMethodVolumeSnapshot
+			backup.Spec.PluginConfiguration = nil
 			Expect(store.Update(ctx, backup)).To(Succeed())
 		})
 
@@ -315,7 +320,7 @@ var _ = Describe("backup_controller starting a backup", func() {
 			var stored apiv1.Backup
 			Expect(store.Get(ctx, key, &stored)).To(Succeed())
 			Expect(stored.Status.InstanceID).ToNot(BeNil())
-			Expect(stored.Status.MajorVersion).To(Equal(18))
+			Expect(stored.Status.MajorVersion).To(Equal(19))
 		})
 
 		It("does not start the backup again when a stale reconciliation sees it unstarted", func(ctx context.Context) {
@@ -361,13 +366,13 @@ var _ = Describe("backup_controller starting a backup", func() {
 		func(ctx context.Context, oldPod, oldContainer string) {
 			var stored apiv1.Backup
 			Expect(store.Get(ctx, key, &stored)).To(Succeed())
-			stored.Status.SetAsStarted(oldPod, oldContainer, "session", apiv1.BackupMethodBarmanObjectStore)
+			stored.Status.SetAsStarted(oldPod, oldContainer, "session", apiv1.BackupMethodPlugin)
 			Expect(store.Status().Update(ctx, &stored)).To(Succeed())
 			lagging.freeze(ctx, key)
 
 			// Another reconciliation already restarted it on the current container
 			Expect(store.Get(ctx, key, &stored)).To(Succeed())
-			stored.Status.SetAsStarted(podName, "", "session", apiv1.BackupMethodBarmanObjectStore)
+			stored.Status.SetAsStarted(podName, "", "session", apiv1.BackupMethodPlugin)
 			Expect(store.Status().Update(ctx, &stored)).To(Succeed())
 			res := reconcileOnce(ctx)
 
@@ -383,7 +388,7 @@ var _ = Describe("backup_controller starting a backup", func() {
 		func(ctx context.Context, oldPod, oldContainer string) {
 			var stored apiv1.Backup
 			Expect(store.Get(ctx, key, &stored)).To(Succeed())
-			stored.Status.SetAsStarted(oldPod, oldContainer, "session", apiv1.BackupMethodBarmanObjectStore)
+			stored.Status.SetAsStarted(oldPod, oldContainer, "session", apiv1.BackupMethodPlugin)
 			Expect(store.Status().Update(ctx, &stored)).To(Succeed())
 			reconcileOnce(ctx)
 

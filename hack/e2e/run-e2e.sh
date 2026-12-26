@@ -78,7 +78,6 @@ ensure_image_pull_secret() {
 }
 
 # Process the e2e templates
-export E2E_PRE_ROLLING_UPDATE_IMG=${E2E_PRE_ROLLING_UPDATE_IMG:-${POSTGRES_IMG%.*}}
 export AZURE_STORAGE_ACCOUNT=${AZURE_STORAGE_ACCOUNT:-''}
 
 go_bin="$(go env GOPATH)/bin"
@@ -87,7 +86,7 @@ if notinpath "${go_bin}"; then
 fi
 
 # renovate: datasource=github-releases depName=onsi/ginkgo
-go install github.com/onsi/ginkgo/v2/ginkgo@v2.35.0
+go install github.com/onsi/ginkgo/v2/ginkgo@v2.40.1
 
 # Build kubectl-cnpg and export its path
 make build-plugin
@@ -120,7 +119,7 @@ if [[ "${TEST_UPGRADE_TO_V1}" != "false" ]] && [[ "${TEST_CLOUD_VENDOR}" != "ocp
   #
   # Here we build a manifest for the new controller, with the `-prime` suffix
   # added to the tag by convention, which assumes the image is in place.
-  # This manifest is used to upgrade into in the upgrade_test E2E.
+  # This manifest is used to upgrade into in the upgrade E2E.
   CONTROLLER_IMG="${CONTROLLER_IMG}-prime" \
     CONTROLLER_IMG_DIGEST="${CONTROLLER_IMG_PRIME_DIGEST}" \
     POSTGRES_IMG="${POSTGRES_IMG}" \
@@ -136,7 +135,6 @@ if [[ "${TEST_UPGRADE_TO_V1}" != "false" ]] && [[ "${TEST_CLOUD_VENDOR}" != "ocp
   cd "${ROOT_DIR}/tests"
   ginkgo --nodes=1 --timeout 2h --poll-progress-after=1200s --poll-progress-interval=150s \
    --github-output --force-newlines \
-   --focus-file "${ROOT_DIR}/tests/e2e/upgrade_test.go" \
    --focus-file "${ROOT_DIR}/tests/e2e/upgrade_plugin_barman_cloud_test.go" \
    --output-dir "${ROOT_DIR}/tests/e2e/out" \
    --json-report  "upgrade_report.json" -v ./e2e/... || RC_GINKGO1=$?
@@ -145,12 +143,17 @@ if [[ "${TEST_UPGRADE_TO_V1}" != "false" ]] && [[ "${TEST_CLOUD_VENDOR}" != "ocp
   jq -e -c -f "${ROOT_DIR}/hack/e2e/test-report.jq" "${ROOT_DIR}/tests/e2e/out/upgrade_report.json" || RC=$?
 fi
 
-if [[ "${TEST_CLOUD_VENDOR}" != "ocp" ]]; then
-  K8S_CLI=kubectl
-  bright=${bright:-}
-  reset=${reset:-}
-  source "${ROOT_DIR}/hack/testing-tools/common/20-utils-k8s.sh"
+# Helpers shared by every vendor. OpenShift is driven with oc, as in run-e2e-ocp.sh.
+K8S_CLI=kubectl
+if [[ "${TEST_CLOUD_VENDOR}" == "ocp" ]]; then
+  K8S_CLI=oc
+fi
+bright=${bright:-}
+reset=${reset:-}
+source "${ROOT_DIR}/hack/testing-tools/common/20-utils-k8s.sh"
 
+# On OpenShift the operator is installed through OLM by run-e2e-ocp.sh
+if [[ "${TEST_CLOUD_VENDOR}" != "ocp" ]]; then
   # Getting the operator images needs a pull secret
   reset_operator_namespace
   kubectl create namespace cnpg-system
@@ -168,6 +171,9 @@ if [[ "${TEST_CLOUD_VENDOR}" != "ocp" ]]; then
   # Install plugin-barman-cloud for the plugin-based backup tests.
   install_barman_cloud_plugin
 fi
+
+# Needs the operator, which provides the CRD.
+install_official_image_catalogs
 
 # Run the main (non-upgrade) test suite via run-e2e-suite.sh,
 # which handles ginkgo install and test execution.

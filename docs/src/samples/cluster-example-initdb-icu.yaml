@@ -8,8 +8,6 @@ spec:
   bootstrap:
     initdb:
       encoding: UTF8
-      localeCollate: en_US.UTF8
-      localeCType: en_US.UTF8
       localeProvider: icu
       icuLocale: en-US
       # we want to order g and G after A (and before b)

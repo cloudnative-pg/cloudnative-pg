@@ -75,6 +75,11 @@ var _ = Describe("Storage configuration", func() {
 	})
 })
 
+var walArchiverPlugin = apiv1.PluginConfiguration{
+	Name:          "barman-cloud.cloudnative-pg.io",
+	IsWALArchiver: ptr.To(true),
+}
+
 var _ = Describe("Storage source", func() {
 	pgDataSnapshotVolumeName := "pgdata-snapshot"
 	pgWalSnapshotVolumeName := "pgwal-snapshot"
@@ -102,11 +107,7 @@ var _ = Describe("Storage source", func() {
 					},
 				},
 			},
-			Backup: &apiv1.BackupConfiguration{
-				BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-					DestinationPath: "s3://test",
-				},
-			},
+			Plugins: []apiv1.PluginConfiguration{walArchiverPlugin},
 		},
 	}
 
@@ -117,11 +118,7 @@ var _ = Describe("Storage source", func() {
 		Spec: apiv1.ClusterSpec{
 			StorageConfiguration: apiv1.StorageConfiguration{},
 			WalStorage:           &apiv1.StorageConfiguration{},
-			Backup: &apiv1.BackupConfiguration{
-				BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-					DestinationPath: "s3://test",
-				},
-			},
+			Plugins:              []apiv1.PluginConfiguration{walArchiverPlugin},
 		},
 	}
 
@@ -480,11 +477,7 @@ var _ = Describe("major version filtering in candidate backup selection", func()
 				CreationTimestamp: metav1.NewTime(time.Now().Add(-1 * time.Hour)),
 			},
 			Spec: apiv1.ClusterSpec{
-				Backup: &apiv1.BackupConfiguration{
-					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-						DestinationPath: "s3://test",
-					},
-				},
+				Plugins: []apiv1.PluginConfiguration{walArchiverPlugin},
 			},
 			// Status.PGDataImageInfo is nil here on purpose
 		}
@@ -506,11 +499,7 @@ var _ = Describe("major version filtering in candidate backup selection", func()
 				CreationTimestamp: metav1.NewTime(time.Now().Add(-1 * time.Hour)),
 			},
 			Spec: apiv1.ClusterSpec{
-				Backup: &apiv1.BackupConfiguration{
-					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-						DestinationPath: "s3://test",
-					},
-				},
+				Plugins: []apiv1.PluginConfiguration{walArchiverPlugin},
 			},
 			Status: apiv1.ClusterStatus{
 				PGDataImageInfo: &apiv1.ImageInfo{},
@@ -533,11 +522,7 @@ var _ = Describe("major version filtering in candidate backup selection", func()
 				CreationTimestamp: metav1.NewTime(time.Now().Add(-1 * time.Hour)),
 			},
 			Spec: apiv1.ClusterSpec{
-				Backup: &apiv1.BackupConfiguration{
-					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-						DestinationPath: "s3://test",
-					},
-				},
+				Plugins: []apiv1.PluginConfiguration{walArchiverPlugin},
 			},
 			Status: apiv1.ClusterStatus{
 				PGDataImageInfo: &apiv1.ImageInfo{},

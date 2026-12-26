@@ -40,6 +40,7 @@ import (
 	pluginClient "github.com/cloudnative-pg/cloudnative-pg/internal/cnpi/plugin/client"
 	rolloutManager "github.com/cloudnative-pg/cloudnative-pg/internal/controller/rollout"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
@@ -89,7 +90,7 @@ var _ = Describe("In-place resize of the instance pods", func() {
 			},
 			Spec: apiv1.ClusterSpec{
 				Instances:               2,
-				ImageName:               "postgres:13.11",
+				ImageName:               pgversions.CurrentImage,
 				ResourcesUpdateStrategy: apiv1.ResourcesUpdateStrategyInPlace,
 				Resources: corev1.ResourceRequirements{
 					Requests: corev1.ResourceList{
@@ -103,7 +104,7 @@ var _ = Describe("In-place resize of the instance pods", func() {
 				},
 			},
 			Status: apiv1.ClusterStatus{
-				Image:          "postgres:13.11",
+				Image:          pgversions.CurrentImage,
 				CurrentPrimary: "cluster-resize-1",
 				TargetPrimary:  "cluster-resize-1",
 			},

@@ -282,11 +282,6 @@ With this configuration, the old archive at `cluster-example-pg16` remains
 intact for pre-upgrade recovery, while the upgraded cluster writes to
 `cluster-example-pg18`.
 
-:::info
-The deprecated in-tree `barmanObjectStore` implementation also requires manual
-`serverName` changes to separate archives during major upgrades.
-:::
-
 ### Example: Performing a Major Upgrade
 
 Consider the following PostgreSQL cluster running version 16:

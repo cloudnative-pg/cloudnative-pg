@@ -177,9 +177,6 @@ func (r *InstanceReconciler) Reconcile(
 		return reconcile.Result{}, err
 	}
 
-	// Refresh the cache
-	requeueOnMissingPermissions := r.updateCacheFromCluster(ctx, cluster)
-
 	// Reconcile monitoring section
 	r.reconcileMetrics(ctx, cluster)
 	r.reconcileMonitoringQueries(ctx, cluster)
@@ -313,7 +310,8 @@ func (r *InstanceReconciler) Reconcile(
 		//
 		// For this reason, before applying a new configuration we
 		// reset the FailoverQuorum object - de facto preventing any failover -
-		// and we update it after.
+		// and we update it after. The object is left as it is when the new
+		// configuration does not change the synchronous replication setup.
 		//
 		// These are the first two steps of the protocol described in
 		// updateFailoverQuorumObject, which also explains why the object
@@ -413,7 +411,7 @@ func (r *InstanceReconciler) Reconcile(
 		return reconcile.Result{RequeueAfter: failoverQuorumRequeueDelay}, nil
 	}
 
-	if requeueOnMissingPermissions || r.shouldRequeueForMissingTopology(ctx, cluster) {
+	if r.shouldRequeueForMissingTopology(ctx, cluster) {
 		return reconcile.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 

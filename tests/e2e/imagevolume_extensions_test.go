@@ -22,10 +22,8 @@ package e2e
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/cloudnative-pg/machinery/pkg/image/reference"
 	"github.com/cloudnative-pg/machinery/pkg/postgres/version"
 	corev1 "k8s.io/api/core/v1"
@@ -76,15 +74,8 @@ var _ = Describe("ImageVolume Extensions", Label(tests.LabelImageVolumeExtension
 		if env.PostgresVersion > defaultVersion.Major() {
 			Skip("Running on a version newer than the default image, skipping this test")
 		}
-		// Require K8S 1.33 or greater
-		versionInfo, err := env.Interface.Discovery().ServerVersion()
-		Expect(err).NotTo(HaveOccurred())
-		currentVersion, err := semver.NewVersion(strings.TrimPrefix(versionInfo.String(), "v"))
-		Expect(err).NotTo(HaveOccurred())
-		k8s133, err := semver.NewVersion("1.33.0")
-		Expect(err).NotTo(HaveOccurred())
-		if currentVersion.LessThan(k8s133) {
-			Skip("This test runs only on Kubernetes 1.33 or greater")
+		if !imageVolumesSupported() {
+			Skip("This test runs only on Kubernetes clusters supporting image volumes")
 		}
 	})
 	var namespace, clusterName, databaseName string

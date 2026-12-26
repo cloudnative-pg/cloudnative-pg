@@ -23,14 +23,15 @@ import (
 	"os"
 	"path"
 	"slices"
-	"strings"
 
-	barmanApi "github.com/cloudnative-pg/barman-cloud/pkg/api"
 	"github.com/cloudnative-pg/machinery/pkg/fileutils"
 	"github.com/thoas/go-funk"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
-	"github.com/cloudnative-pg/cloudnative-pg/internal/management/cache"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -155,91 +156,6 @@ var _ = Describe("testing restore InitInfo methods", func() {
 	})
 })
 
-var _ = Describe("buildRestoreDataDirOptions", func() {
-	baseBackup := &apiv1.Backup{
-		Status: apiv1.BackupStatus{
-			DestinationPath: "s3://bucket/path",
-			ServerName:      "server-a",
-			BackupID:        "20230101T000000",
-		},
-	}
-	info := InitInfo{PgData: "/pgdata"}
-
-	DescribeTable("building the barman-cloud-restore options",
-		func(
-			ctx SpecContext,
-			backup *apiv1.Backup,
-			barmanConfiguration *apiv1.BarmanObjectStoreConfiguration,
-			expected string,
-		) {
-			options, err := info.buildRestoreDataDirOptions(ctx, backup, barmanConfiguration)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(strings.Join(options, " ")).To(Equal(expected))
-		},
-		Entry("nil barman configuration",
-			baseBackup, nil,
-			"s3://bucket/path server-a 20230101T000000 /pgdata"),
-		Entry("barman configuration with nil data",
-			baseBackup, &apiv1.BarmanObjectStoreConfiguration{},
-			"s3://bucket/path server-a 20230101T000000 /pgdata"),
-		Entry("barman configuration with data set but no restore additional args",
-			baseBackup, &apiv1.BarmanObjectStoreConfiguration{
-				Data: &apiv1.DataBackupConfiguration{},
-			},
-			"s3://bucket/path server-a 20230101T000000 /pgdata"),
-		Entry("barman configuration with restore additional args, placed after the positional arguments",
-			baseBackup, &apiv1.BarmanObjectStoreConfiguration{
-				Data: &apiv1.DataBackupConfiguration{
-					RestoreAdditionalCommandArgs: []string{"--read-timeout=60"},
-				},
-			},
-			"s3://bucket/path server-a 20230101T000000 --read-timeout=60 /pgdata"),
-		Entry("endpoint URL placement is unchanged",
-			&apiv1.Backup{
-				Status: apiv1.BackupStatus{
-					DestinationPath: "s3://bucket/path",
-					ServerName:      "server-a",
-					BackupID:        "20230101T000000",
-					EndpointURL:     "https://example.com",
-				},
-			},
-			nil,
-			"--endpoint-url https://example.com s3://bucket/path server-a 20230101T000000 /pgdata"),
-		Entry("a user-supplied duplicate of the endpoint URL is dropped",
-			&apiv1.Backup{
-				Status: apiv1.BackupStatus{
-					DestinationPath: "s3://bucket/path",
-					ServerName:      "server-a",
-					BackupID:        "20230101T000000",
-					EndpointURL:     "https://example.com",
-				},
-			},
-			&apiv1.BarmanObjectStoreConfiguration{
-				Data: &apiv1.DataBackupConfiguration{
-					RestoreAdditionalCommandArgs: []string{"--endpoint-url=https://attacker.example.com", "--read-timeout=60"},
-				},
-			},
-			"--endpoint-url https://example.com s3://bucket/path server-a 20230101T000000 --read-timeout=60 /pgdata"),
-		Entry("a user-supplied duplicate of a cloud-provider option is dropped",
-			&apiv1.Backup{
-				Status: apiv1.BackupStatus{
-					DestinationPath: "s3://bucket/path",
-					ServerName:      "server-a",
-					BackupID:        "20230101T000000",
-					BarmanCredentials: barmanApi.BarmanCredentials{
-						AWS: &barmanApi.S3Credentials{},
-					},
-				},
-			},
-			&apiv1.BarmanObjectStoreConfiguration{
-				Data: &apiv1.DataBackupConfiguration{
-					RestoreAdditionalCommandArgs: []string{"--cloud-provider=aws-s3", "--read-timeout=60"},
-				},
-			},
-			"s3://bucket/path server-a 20230101T000000 --cloud-provider aws-s3 --read-timeout=60 /pgdata"),
-	)
-})
-
 var _ = Describe("getRestoreWalConfig", func() {
 	It("delegates WAL recovery to the instance manager wal-restore command", func() {
 		out := getRestoreWalConfig()
@@ -254,92 +170,6 @@ var _ = Describe("getRestoreWalConfig", func() {
 		Expect(out).To(ContainSubstring("recovery_target_action"))
 		Expect(out).To(ContainSubstring("promote"))
 		Expect(out).ToNot(ContainSubstring("barman-cloud-wal-restore"))
-	})
-})
-
-var _ = Describe("setupBootstrapWALRestoreCache", func() {
-	AfterEach(func() {
-		cache.Delete(cache.WALRestoreKey)
-		cache.Delete(cache.WALRestoreConfigKey)
-	})
-
-	backup := func() *apiv1.Backup {
-		return &apiv1.Backup{
-			Status: apiv1.BackupStatus{
-				BarmanCredentials: apiv1.BarmanCredentials{AWS: &apiv1.S3Credentials{}},
-				EndpointURL:       "https://source-endpoint",
-				DestinationPath:   "s3://source/path",
-				ServerName:        "source-server",
-			},
-		}
-	}
-
-	loadCachedStore := func() *apiv1.BarmanObjectStoreConfiguration {
-		cached, err := cache.Load(cache.WALRestoreConfigKey)
-		Expect(err).ToNot(HaveOccurred())
-		store, ok := cached.(*apiv1.BarmanObjectStoreConfiguration)
-		Expect(ok).To(BeTrue())
-		return store
-	}
-
-	It("caches the recovery source store and credentials for a recovery.backup reference", func() {
-		// recovery.backup: no Source, so no Wal config is available.
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
-				Bootstrap: &apiv1.BootstrapConfiguration{
-					Recovery: &apiv1.BootstrapRecovery{
-						Backup: &apiv1.BackupSource{
-							LocalObjectReference: apiv1.LocalObjectReference{Name: "a-backup"},
-						},
-					},
-				},
-			},
-		}
-		env := []string{"AWS_ACCESS_KEY_ID=source-key"}
-
-		setupBootstrapWALRestoreCache(cluster, backup(), env)
-
-		cachedEnv, err := cache.LoadEnv(cache.WALRestoreKey)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cachedEnv).To(Equal(env))
-
-		// The cached store must target the recovery SOURCE, not the cluster's own
-		// backup store, and carries no Wal config for a recovery.backup reference.
-		store := loadCachedStore()
-		Expect(store.DestinationPath).To(Equal("s3://source/path"))
-		Expect(store.ServerName).To(Equal("source-server"))
-		Expect(store.EndpointURL).To(Equal("https://source-endpoint"))
-		Expect(store.Wal).To(BeNil())
-	})
-
-	It("carries the source store's Wal config for a recovery.source", func() {
-		// recovery.source: the source store's Wal config lives in the external
-		// cluster definition and must be carried over, just like the plugin does.
-		cluster := &apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
-				Bootstrap: &apiv1.BootstrapConfiguration{
-					Recovery: &apiv1.BootstrapRecovery{Source: "origin"},
-				},
-				ExternalClusters: []apiv1.ExternalCluster{
-					{
-						Name: "origin",
-						BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-							Wal: &apiv1.WalBackupConfiguration{
-								MaxParallel:                  2,
-								RestoreAdditionalCommandArgs: []string{"--read-timeout=60"},
-							},
-						},
-					},
-				},
-			},
-		}
-
-		setupBootstrapWALRestoreCache(cluster, backup(), []string{"X=y"})
-
-		store := loadCachedStore()
-		Expect(store.Wal).ToNot(BeNil())
-		Expect(store.Wal.MaxParallel).To(Equal(2))
-		Expect(store.Wal.RestoreAdditionalCommandArgs).To(ContainElement("--read-timeout=60"))
 	})
 })
 
@@ -423,5 +253,57 @@ var _ = Describe("restoreCustomWalDir without a WAL volume", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(changed).To(BeFalse())
 		Expect(pgDataWal).ToNot(BeAnExistingFile())
+	})
+})
+
+var _ = Describe("recovery through the native Barman Cloud support", func() {
+	const (
+		namespace   = "default"
+		clusterName = "cluster-example"
+		sourceName  = "origin"
+	)
+
+	newClient := func(plugin *apiv1.PluginConfiguration) client.Client {
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace},
+			Spec: apiv1.ClusterSpec{
+				Bootstrap: &apiv1.BootstrapConfiguration{
+					Recovery: &apiv1.BootstrapRecovery{Source: sourceName},
+				},
+				ExternalClusters: []apiv1.ExternalCluster{{
+					Name:                sourceName,
+					BarmanObjectStore:   &apiv1.BarmanObjectStoreConfiguration{DestinationPath: "s3://bucket/path"},
+					PluginConfiguration: plugin,
+				}},
+			},
+		}
+		return fake.NewClientBuilder().
+			WithScheme(scheme.BuildWithAllKnownScheme()).
+			WithObjects(cluster).
+			Build()
+	}
+
+	newInitInfo := func() InitInfo {
+		return InitInfo{
+			ClusterName: clusterName,
+			Namespace:   namespace,
+			PgData:      GinkgoT().TempDir(),
+		}
+	}
+
+	It("fails a recovery from an object store", func(ctx SpecContext) {
+		Expect(newInitInfo().Restore(ctx, newClient(nil))).To(MatchError(ErrNativeBarmanCloudRemoved))
+	})
+
+	It("fails a recovery from a snapshot taking the WAL files from an object store", func(ctx SpecContext) {
+		Expect(newInitInfo().RestoreSnapshot(ctx, newClient(nil), false)).
+			To(MatchError(ErrNativeBarmanCloudRemoved))
+	})
+
+	It("hands the recovery to the plugin when the source has one", func(ctx SpecContext) {
+		plugin := &apiv1.PluginConfiguration{Name: "barman-cloud.cloudnative-pg.io"}
+		err := newInitInfo().Restore(ctx, newClient(plugin))
+		Expect(err).To(MatchError(ContainSubstring("restore job hooks")))
+		Expect(err).ToNot(MatchError(ErrNativeBarmanCloudRemoved))
 	})
 })

@@ -50,8 +50,53 @@ var _ = Describe("synchronous replica configuration with the new API", func() {
 			Expect(explicitSynchronousStandbyNames(cluster)).To(Equal(postgres.SynchronousStandbyNamesConfig{
 				Method:       "ANY",
 				NumSync:      2,
-				StandbyNames: []string{"three", "two", "one"},
+				StandbyNames: []string{"one", "three", "two"},
 			}))
+		})
+
+		It("keeps the ANY order when a standby readiness changes", func() {
+			anyConfig := func(healthy, failed []string) []string {
+				cluster := createFakeCluster("example")
+				cluster.Spec.PostgresConfiguration.Synchronous = &apiv1.SynchronousReplicaConfiguration{
+					Method: apiv1.SynchronousReplicaConfigurationMethodAny,
+					Number: 1,
+				}
+				cluster.Status = apiv1.ClusterStatus{
+					CurrentPrimary: "one",
+					InstanceNames:  []string{"one", "two", "three"},
+					InstancesStatus: map[apiv1.PodStatus][]string{
+						apiv1.PodHealthy: healthy,
+						apiv1.PodFailed:  failed,
+					},
+				}
+				return explicitSynchronousStandbyNames(cluster).StandbyNames
+			}
+
+			// "three" is listed before "two" when both are ready, and after
+			// it when only "two" is
+			allReady := anyConfig([]string{"one", "two", "three"}, nil)
+			threeDown := anyConfig([]string{"one", "two"}, []string{"three"})
+			Expect(threeDown).To(Equal(allReady))
+		})
+
+		It("selects the ANY standbys by readiness when the names are capped", func() {
+			cluster := createFakeCluster("example")
+			cluster.Spec.PostgresConfiguration.Synchronous = &apiv1.SynchronousReplicaConfiguration{
+				Method:                     apiv1.SynchronousReplicaConfigurationMethodAny,
+				Number:                     1,
+				MaxStandbyNamesFromCluster: ptr.To(2),
+			}
+			cluster.Status = apiv1.ClusterStatus{
+				CurrentPrimary: "one",
+				InstanceNames:  []string{"one", "two", "three"},
+				InstancesStatus: map[apiv1.PodStatus][]string{
+					apiv1.PodHealthy: {"one", "two"},
+					apiv1.PodFailed:  {"three"},
+				},
+			}
+
+			// The primary comes first by name, but it is the last to be selected
+			Expect(explicitSynchronousStandbyNames(cluster).StandbyNames).To(Equal([]string{"three", "two"}))
 		})
 
 		It("creates configuration with the FIRST clause", func() {

@@ -208,30 +208,6 @@ cnpg_metrics_exporter {{.Username}} cnpg_metrics_exporter
 	// server certificates
 	ServerCACertificateLocation = CertificatesDir + "server-ca.crt"
 
-	// BarmanBackupEndpointCACertificateLocation is the location where the barman endpoint
-	// CA certificate is stored
-	BarmanBackupEndpointCACertificateLocation = CertificatesDir + BarmanBackupEndpointCACertificateFileName
-
-	// BarmanBackupEndpointCACertificateFileName is the name of the file in which the barman endpoint
-	// CA certificate for backups is stored
-	BarmanBackupEndpointCACertificateFileName = "backup-" + BarmanEndpointCACertificateFileName
-
-	// BarmanRestoreEndpointCACertificateLocation is the location where the barman endpoint
-	// CA certificate is stored
-	BarmanRestoreEndpointCACertificateLocation = CertificatesDir + BarmanRestoreEndpointCACertificateFileName
-
-	// BarmanRestoreEndpointCACertificateFileName is the name of the file in which the barman endpoint
-	// CA certificate for restores is stored
-	BarmanRestoreEndpointCACertificateFileName = "restore-" + BarmanEndpointCACertificateFileName
-
-	// BarmanEndpointCACertificateFileName is the name of the file in which the barman endpoint
-	// CA certificate is stored
-	BarmanEndpointCACertificateFileName = "barman-ca.crt"
-
-	// BackupTemporaryDirectory provides a path to backup temporary files
-	// needed in the recovery process
-	BackupTemporaryDirectory = ScratchDataDirectory + "/backup"
-
 	// RecoveryTemporaryDirectory provides a path to store temporary files
 	// needed in the recovery process
 	RecoveryTemporaryDirectory = ScratchDataDirectory + "/recovery"
@@ -520,6 +496,7 @@ var (
 		"unix_socket_permissions":   blockedConfigurationParameter,
 
 		// The following parameters need a reload to be applied
+		"allow_alter_system":                     fixedConfigurationParameter,
 		"archive_cleanup_command":                blockedConfigurationParameter,
 		"archive_command":                        fixedConfigurationParameter,
 		"log_destination":                        blockedConfigurationParameter,
@@ -714,7 +691,8 @@ func CreatePostgresqlConfiguration(info ConfigurationInfo) *PgConfiguration {
 	// Apply all the values from the user, overriding defaults,
 	// ignoring those which are fixed if ignoreFixedSettingsFromUser is true
 	for key, value := range info.UserSettings {
-		_, isFixed := FixedConfigurationParameters[key]
+		// PostgreSQL ignores the case of the parameter names
+		_, isFixed := FixedConfigurationParameters[strings.ToLower(key)]
 		if isFixed && ignoreFixedSettingsFromUser {
 			continue
 		}

@@ -20,9 +20,12 @@ SPDX-License-Identifier: Apache-2.0
 package specs
 
 import (
+	"strconv"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -40,7 +43,7 @@ var _ = Describe("POD Disruption Budget specifications", func() {
 			Namespace: "default",
 		},
 		Spec: apiv1.ClusterSpec{
-			ImageName: "postgres:18.0",
+			ImageName: pgversions.CurrentImage,
 			Instances: instancesNum,
 		},
 	}
@@ -52,7 +55,7 @@ var _ = Describe("POD Disruption Budget specifications", func() {
 			utils.ClusterLabelName:                cluster.Name,
 			utils.KubernetesAppLabelName:          utils.AppName,
 			utils.KubernetesAppInstanceLabelName:  cluster.Name,
-			utils.KubernetesAppVersionLabelName:   "18",
+			utils.KubernetesAppVersionLabelName:   strconv.Itoa(pgversions.CurrentMajor),
 			utils.KubernetesAppComponentLabelName: utils.DatabaseComponentName,
 			utils.KubernetesAppManagedByLabelName: utils.ManagerName,
 		}))

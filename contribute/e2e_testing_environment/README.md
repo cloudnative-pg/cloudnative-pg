@@ -177,7 +177,13 @@ The script can be configured through the following environment variables:
 - `POSTGRES_IMG`: the PostgreSQL image used by default in the clusters, i.e.
   the image actually under test
 - `E2E_PRE_ROLLING_UPDATE_IMG`: test a rolling upgrade from this version to the
-  latest minor
+  latest minor. Defaults to the same major and flavor as `POSTGRES_IMG`,
+  without the minor and the build timestamp (e.g. `19-minimal-trixie`). A
+  prerelease keeps its marker (e.g. `19beta1-minimal-trixie`). Set it
+  explicitly when the default is the same as `POSTGRES_IMG` (bare major tag,
+  prerelease without timestamp): the rolling update specs then have nothing to
+  roll. When unset, local runs do not preload this image into the cluster:
+  the nodes pull it on demand
 - `POSTGRES_IMG_REPOSITORY`: repository used to build the PostgreSQL images
   the suite needs but is not testing — currently only the major upgrade
   tests' starting-version images (see `env.OfficialStandardImageName` and
@@ -226,6 +232,22 @@ The script can be configured through the following environment variables:
   as `v0.12.0`, `pr-<number>` to install the testing images its CI publishes
   for a pull request, or the name of a `plugin-barman-cloud` branch to install
   the testing images its CI publishes for that branch.
+- `IMAGE_CATALOGS_OS`, `IMAGE_CATALOGS_FAMILY` and `IMAGE_CATALOGS_PUBLISHER`:
+  the Debian release (default `trixie`), the family (default `postgresql`) and
+  the publisher (default `cnpg.io`) of the official `ClusterImageCatalog`s the
+  tests create clusters from. `hack/e2e/run-e2e.sh` installs them in the test
+  cluster (`hack/setup-cluster.sh image-catalogs` does the same on a cluster
+  created by hand), and the tests find them by their `images.cnpg.io` labels.
+- `IMAGE_CATALOGS_URLS`: the whitespace-separated list of the URLs of the
+  catalogs to install. Defaults to the minimal and standard catalogs of
+  `cloudnative-pg/artifacts`, and the PostGIS standard catalog of
+  `cloudnative-pg/postgis-containers`, matching `IMAGE_CATALOGS_OS`. The specs
+  testing the catalogs fail when any of the three is missing: change the list
+  to install them from other places, for example a local `file://` path to
+  try a catalog change before it is merged.
+- `IMAGE_CATALOGS_BASE_URL`: the root of the `cloudnative-pg/artifacts`
+  repository the default minimal and standard catalog URLs are built from,
+  which can be a mirror.
 - `BARMAN_PLUGIN_VERSION_RESOLVED`: the `plugin-barman-cloud` version that was
   actually installed once `BARMAN_PLUGIN_VERSION` has been resolved to a
   concrete tag (e.g. `release`/`main`/`pr-<number>` resolve to a version
@@ -264,8 +286,7 @@ anything in this repository's own CI:
 - `POSTGRES_MAJOR_UPGRADE_POSTGIS_SUFFIX`: tag suffix of the PostGIS image
   flavor. Default `-postgis-trixie`
 - `POSTGRES_MAJOR_UPGRADE_SKIP_ARCHIVE_SCENARIO`: when set to any non-empty
-  value, skips the "system" (barman-cloud-archive) scenario in the major
-  upgrade suite
+  value, skips the scenario using the system image in the major upgrade suite
 
 To run E2E testing you can also use `TEST_UPGRADE_TO_V1=false make e2e-test-kind`.
 Replace `-kind` with `-k3d` to run it on `k3d`.
@@ -294,10 +315,14 @@ the file. All fields are optional:
 
 ``` yaml
 postgres:
-  image: ghcr.io/cloudnative-pg/postgresql:18.1-standard-trixie
-  preRollingUpdateImage: ghcr.io/cloudnative-pg/postgresql:18
+  image: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
+  preRollingUpdateImage: ghcr.io/cloudnative-pg/postgresql:19-minimal-trixie
   imageRepository: ghcr.io/cloudnative-pg/postgresql
   postgisImageRepository: ghcr.io/cloudnative-pg/postgis
+imageCatalogs:
+  os: trixie
+  family: postgresql
+  publisher: cnpg.io
 storage:
   storageClass: standard        # empty: autodetected from the cluster
   csiStorageClass: csi-hostpath-sc

@@ -59,9 +59,9 @@ CONTROLLER_TOOLS_VERSION ?= v0.23.0
 # renovate: datasource=go depName=github.com/elastic/crd-ref-docs
 CRDREFDOCS_VERSION ?= v0.3.0
 # renovate: datasource=go depName=github.com/goreleaser/goreleaser
-GORELEASER_VERSION ?= v2.20.3
+GORELEASER_VERSION ?= v2.20.6
 # renovate: datasource=docker depName=jonasbn/github-action-spellcheck versioning=docker
-SPELLCHECK_VERSION ?= 1.0.0@sha256:18d7bd36dc8c7dfa4108de91fd3d6af0710f92d40184e51bed3e18866909275a
+SPELLCHECK_VERSION ?= 1.0.2@sha256:1eafc91c22d874deaa5e9c1fe0646d6f3d530cb03739d74f4bc49e6924feac70
 # renovate: datasource=docker depName=getwoke/woke versioning=docker
 WOKE_VERSION ?= 0.19.0@sha256:5cdd550a166c9e11f2f53c3f6c23dfafdf879e9bcaffd07c2f8bfef095c1b579
 # renovate: datasource=github-releases depName=operator-framework/operator-sdk versioning=loose
@@ -71,7 +71,7 @@ OPM_VERSION ?= v1.74.0
 # renovate: datasource=github-tags depName=redhat-openshift-ecosystem/openshift-preflight
 PREFLIGHT_VERSION ?= 1.23.0
 # renovate: datasource=docker depName=cuelang/cue versioning=docker
-CUE_VERSION ?= 0.18.0@sha256:6e394433bfcfb87848ab824f294264b667535c3de53051715637d328d01eddc7
+CUE_VERSION ?= 0.18.1@sha256:c4fcfeeac532d63f4c6621a6e0708cf1ab9e8eb0ceda62f49fc9666ac8bf800a
 # renovate: datasource=go depName=github.com/gemaraproj/gemara
 GEMARA_VERSION ?= v1.6.0
 ARCH ?= amd64

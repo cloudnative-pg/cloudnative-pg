@@ -167,4 +167,16 @@ var _ = Describe("backup command", func() {
 			ImmediateCheckpoint: ptr.To(true),
 		}))
 	})
+
+	It("requires the backup method", func(ctx SpecContext) {
+		plugin.Client = fake.NewClientBuilder().
+			WithScheme(scheme.BuildWithAllKnownScheme()).
+			Build()
+
+		cmd := NewCmd()
+		cmd.SetArgs([]string{clusterName})
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		Expect(cmd.ExecuteContext(ctx)).To(MatchError(ContainSubstring("backup-method is required")))
+	})
 })

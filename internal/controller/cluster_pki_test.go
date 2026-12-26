@@ -141,4 +141,47 @@ var _ = Describe("setupPostgresPKI", func() {
 			Expect(validateLeafCertificate(serverCA, replication, clientAuthOpts())).ToNot(Succeed(),
 				"the replication certificate must not be signed by the server CA")
 		})
+
+	It("issues the leaf certificates again when the CA secret has been replaced",
+		func(ctx SpecContext) {
+			cluster.Status.PoolerIntegrations = &apiv1.PoolerIntegrations{
+				PgBouncerIntegration: apiv1.PgBouncerIntegrationStatus{
+					Secrets: []string{cluster.Name + apiv1.DefaultPgBouncerPoolerSecretSuffix},
+				},
+			}
+
+			r := &ClusterReconciler{
+				Client: fake.NewClientBuilder().
+					WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+					Build(),
+				Recorder: record.NewFakeRecorder(10),
+			}
+
+			get := func(name string) *corev1.Secret {
+				var secret corev1.Secret
+				Expect(r.Client.Get(ctx,
+					client.ObjectKey{Namespace: cluster.Namespace, Name: name}, &secret)).To(Succeed())
+				return &secret
+			}
+			opts := func(usage x509.ExtKeyUsage) *x509.VerifyOptions {
+				return &x509.VerifyOptions{KeyUsages: []x509.ExtKeyUsage{usage}}
+			}
+
+			Expect(r.setupPostgresPKI(ctx, cluster)).To(Succeed())
+			Expect(r.reconcilePoolerSecrets(ctx, cluster)).To(Succeed())
+
+			Expect(r.Client.Delete(ctx, get(cluster.GetServerCASecretName()))).To(Succeed())
+
+			Expect(r.setupPostgresPKI(ctx, cluster)).To(Succeed())
+			Expect(r.reconcilePoolerSecrets(ctx, cluster)).To(Succeed())
+
+			ca := get(cluster.GetServerCASecretName())
+			Expect(validateLeafCertificate(
+				ca, get(cluster.GetServerTLSSecretName()), opts(x509.ExtKeyUsageServerAuth))).To(Succeed())
+			Expect(validateLeafCertificate(
+				ca, get(cluster.GetReplicationSecretName()), opts(x509.ExtKeyUsageClientAuth))).To(Succeed())
+			Expect(validateLeafCertificate(
+				ca, get(cluster.Name+apiv1.DefaultPgBouncerPoolerSecretSuffix),
+				opts(x509.ExtKeyUsageClientAuth))).To(Succeed())
+		})
 })

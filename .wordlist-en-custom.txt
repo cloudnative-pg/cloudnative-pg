@@ -693,6 +693,7 @@ alloc
 allocator
 allowConnections
 allowPrivilegeEscalation
+allowPublicConnectToPostgres
 allowVolumeExpansion
 alm
 amd
@@ -1102,6 +1103,7 @@ imageinfo
 imagevolume
 img
 immediateCheckpoint
+immediateShutdownTimeout
 impactful
 importsource
 inPlace
@@ -1518,6 +1520,7 @@ resizingPVC
 resourceRequirements
 resourceVersion
 resourcerequirements
+resourcesUpdateStrategy
 resourcesupdatestrategy
 restoreAdditionalCommandArgs
 restoreJobHookCapabilities
@@ -1771,6 +1774,7 @@ validatingwebhookconfigurations
 validator
 valueFrom
 verifier
+verifiers
 virtualized
 virtualxid
 volumeMode

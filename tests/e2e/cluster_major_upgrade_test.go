@@ -22,7 +22,6 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,14 +44,11 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/tests"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/config"
 	clusterasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/cluster"
-	objectstoreasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/objectstore"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/environment"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/exec"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objects"
-	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/objectstore"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/postgres"
-	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/secrets"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/storage"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/timeouts"
 
@@ -87,7 +83,14 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 	}
 	scenarios := map[string]*scenario{}
 
-	generateBaseCluster := func(namespace string, storageClass string, enableBackup bool) *apiv1.Cluster {
+	type versionInfo struct {
+		currentMajor uint64
+		currentTag   string
+		targetMajor  uint64
+		targetTag    string
+	}
+
+	generateBaseCluster := func(namespace string, storageClass string) *apiv1.Cluster {
 		cluster := &apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "pg-major-upgrade",
@@ -122,48 +125,13 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 				},
 			},
 		}
-		if enableBackup {
-			cluster.Spec.Backup = &apiv1.BackupConfiguration{
-				Target: apiv1.BackupTargetPrimary,
-				BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-					BarmanCredentials: apiv1.BarmanCredentials{
-						AWS: &apiv1.S3Credentials{
-							AccessKeyIDReference: &apiv1.SecretKeySelector{
-								LocalObjectReference: apiv1.LocalObjectReference{
-									Name: "backup-storage-creds",
-								},
-								Key: "ID",
-							},
-							SecretAccessKeyReference: &apiv1.SecretKeySelector{
-								LocalObjectReference: apiv1.LocalObjectReference{
-									Name: "backup-storage-creds",
-								},
-								Key: "KEY",
-							},
-						},
-					},
-					DestinationPath: "s3://pg-major-upgrade/",
-					EndpointURL:     "https://object-store.object-store:9000",
-					EndpointCA: &apiv1.SecretKeySelector{
-						LocalObjectReference: apiv1.LocalObjectReference{
-							Name: "object-store-ca-secret",
-						},
-						Key: "ca.crt",
-					},
-					Wal: &apiv1.WalBackupConfiguration{
-						Compression: "gzip",
-					},
-				},
-				RetentionPolicy: "30d",
-			}
-		}
 		return cluster
 	}
 
 	generatePostgreSQLCluster := func(
-		namespace string, storageClass string, tagVersion string, enableBackup bool,
+		namespace string, storageClass string, tagVersion string,
 	) *apiv1.Cluster {
-		cluster := generateBaseCluster(namespace, storageClass, enableBackup)
+		cluster := generateBaseCluster(namespace, storageClass)
 		cluster.Spec.ImageName = env.OfficialStandardImageName(tagVersion)
 		cluster.Spec.Bootstrap.InitDB.PostInitSQL = []string{
 			"CREATE EXTENSION IF NOT EXISTS pg_stat_statements;",
@@ -174,34 +142,49 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 	}
 
 	generatePostgreSQLMinimalCluster := func(
-		namespace string, storageClass string, tagVersion string, enableBackup bool,
+		namespace string, storageClass string, tagVersion string,
 	) *apiv1.Cluster {
-		cluster := generatePostgreSQLCluster(namespace, storageClass, tagVersion, enableBackup)
+		cluster := generatePostgreSQLCluster(namespace, storageClass, tagVersion)
 		cluster.Spec.ImageName = env.OfficialMinimalImageName(tagVersion)
 		return cluster
 	}
 
 	generatePostgreSQLSystemCluster := func(
-		namespace string, storageClass string, tagVersion string, enableBackup bool,
+		namespace string, storageClass string, tagVersion string,
 	) *apiv1.Cluster {
-		cluster := generatePostgreSQLCluster(namespace, storageClass, tagVersion, enableBackup)
+		cluster := generatePostgreSQLCluster(namespace, storageClass, tagVersion)
 		cluster.Spec.ImageName = env.OfficialSystemImageName(tagVersion)
 		return cluster
 	}
 
+	// generatePostGISCluster creates the cluster from an official catalog
+	// having PostGIS for both the starting and the target major, if any is
+	// installed: the upgrade then changes the catalog major. Otherwise, or
+	// when the majorUpgrade configuration overrides the registry, the cluster
+	// uses the PostGIS image of the starting major, and the upgrade changes
+	// the image.
 	generatePostGISCluster := func(
-		namespace string, storageClass string, tagVersion string, enableBackup bool,
+		namespace string, storageClass string, info versionInfo,
 	) *apiv1.Cluster {
-		cluster := generateBaseCluster(namespace, storageClass, enableBackup)
-		cluster.Spec.ImageName = env.PostGISImageName(tagVersion)
+		cluster := generateBaseCluster(namespace, storageClass)
+		cluster.Spec.ImageName = env.PostGISImageName(strconv.FormatUint(info.currentMajor, 10))
+		if config.Current().MajorUpgrade.ImageRegistry == "" {
+			catalogRef, extensions := selectOfficialCatalog("postgis", environment.CatalogFamilyPostGIS,
+				catalogsOptional, int(info.currentMajor), int(info.targetMajor))
+			if catalogRef != nil {
+				cluster.Spec.ImageName = ""
+				cluster.Spec.ImageCatalogRef = catalogRef
+				cluster.Spec.PostgresConfiguration.Extensions = extensions
+			}
+		}
+		// address_standardizer and postgis_tiger_geocoder are left out until
+		// they ship as image volume extensions too: see
+		// github.com/cloudnative-pg/postgres-extensions-containers/issues/468 and 469
 		cluster.Spec.Bootstrap.InitDB.PostInitApplicationSQL = []string{
 			"CREATE EXTENSION postgis",
 			"CREATE EXTENSION postgis_raster",
 			"CREATE EXTENSION postgis_sfcgal",
 			"CREATE EXTENSION fuzzystrmatch",
-			"CREATE EXTENSION address_standardizer",
-			"CREATE EXTENSION address_standardizer_data_us",
-			"CREATE EXTENSION postgis_tiger_geocoder",
 			"CREATE EXTENSION postgis_topology",
 			"CREATE TABLE geometries (name varchar, geom geometry)",
 			"INSERT INTO geometries VALUES" +
@@ -211,36 +194,19 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 				" ('PolygonWithHole', 'POLYGON((0 0, 10 0, 10 10, 0 10, 0 0),(1 1, 1 2, 2 2, 2 1, 1 1))')," +
 				" ('Collection', 'GEOMETRYCOLLECTION(POINT(2 0),POLYGON((0 0, 1 0, 1 1, 0 1, 0 0)))');",
 		}
-
-		// Debian does not package the tiger geocoder for PostgreSQL 15
-		major, err := strconv.Atoi(tagVersion)
-		Expect(err).ToNot(HaveOccurred())
-		if major < 16 {
-			cluster.Spec.Bootstrap.InitDB.PostInitApplicationSQL = slices.DeleteFunc(
-				cluster.Spec.Bootstrap.InitDB.PostInitApplicationSQL,
-				func(stmt string) bool { return stmt == "CREATE EXTENSION postgis_tiger_geocoder" },
-			)
-		}
 		return cluster
 	}
 
 	generateRollbackCluster := func(
-		namespace string, storageClass string, tagVersion string, enableBackup bool,
+		namespace string, storageClass string, tagVersion string,
 	) *apiv1.Cluster {
-		cluster := generatePostgreSQLCluster(namespace, storageClass, tagVersion, enableBackup)
+		cluster := generatePostgreSQLCluster(namespace, storageClass, tagVersion)
 		cluster.Spec.Bootstrap.InitDB.PostInitApplicationSQL = []string{
 			"CREATE EXTENSION vector;",
 			"CREATE TABLE items (id serial PRIMARY KEY,embedding vector(3));",
 			"INSERT INTO items (embedding) VALUES ('[1,2,3]');",
 		}
 		return cluster
-	}
-
-	type versionInfo struct {
-		currentMajor uint64
-		currentTag   string
-		targetMajor  uint64
-		targetTag    string
 	}
 
 	determineVersionsForTesting := func() versionInfo {
@@ -327,28 +293,28 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 
 		return map[string]*scenario{
 			postgisEntry: {
-				startingCluster: generatePostGISCluster(namespace, storageClass, strconv.FormatUint(info.currentMajor, 10), false),
+				startingCluster: generatePostGISCluster(namespace, storageClass, info),
 				startingMajor:   int(info.currentMajor),
 				targetImage:     targetImages[postgisEntry],
 				targetMajor:     int(info.targetMajor),
 			},
 			postgresqlEntry: {
 				startingCluster: generatePostgreSQLCluster(namespace, storageClass,
-					strconv.FormatUint(info.currentMajor, 10), false),
+					strconv.FormatUint(info.currentMajor, 10)),
 				startingMajor: int(info.currentMajor),
 				targetImage:   targetImages[postgresqlEntry],
 				targetMajor:   int(info.targetMajor),
 			},
 			postgresqlMinimalEntry: {
 				startingCluster: generatePostgreSQLMinimalCluster(namespace, storageClass,
-					strconv.FormatUint(info.currentMajor, 10), false),
+					strconv.FormatUint(info.currentMajor, 10)),
 				startingMajor: int(info.currentMajor),
 				targetImage:   targetImages[postgresqlMinimalEntry],
 				targetMajor:   int(info.targetMajor),
 			},
 			postgresqlSystemEntry: {
 				startingCluster: generatePostgreSQLSystemCluster(namespace, storageClass,
-					strconv.FormatUint(info.currentMajor, 10), true),
+					strconv.FormatUint(info.currentMajor, 10)),
 				startingMajor: int(info.currentMajor),
 				targetImage:   targetImages[postgresqlSystemEntry],
 				targetMajor:   int(info.targetMajor),
@@ -357,7 +323,7 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 			// upgrade job to fail, then reverts to the original image.
 			rollbackEntry: {
 				startingCluster: generateRollbackCluster(namespace, storageClass,
-					strconv.FormatUint(info.currentMajor, 10), false),
+					strconv.FormatUint(info.currentMajor, 10)),
 				startingMajor: int(info.currentMajor),
 				targetImage:   targetImages[postgresqlMinimalEntry],
 				targetMajor:   int(info.targetMajor),
@@ -494,23 +460,6 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 		storageClass := env.DefaultStorageClass
 		Expect(storageClass).ToNot(BeEmpty())
 
-		By("creating the certificates for the object store", func() {
-			err := objectStoreEnv.CreateCaSecret(env, namespace)
-			Expect(err).ToNot(HaveOccurred())
-		})
-
-		By("creating the credentials for the object store", func() {
-			_, err = secrets.CreateObjectStorageSecret(
-				env.Ctx,
-				env.Client,
-				namespace,
-				"backup-storage-creds",
-				objectstore.AccessKeyID,
-				objectstore.SecretAccessKey,
-			)
-			Expect(err).ToNot(HaveOccurred())
-		})
-
 		// We cannot use generated entries in the DescribeTable, so we use the scenario key as a constant, but
 		// define the actual content here.
 		// See https://onsi.github.io/ginkgo/#mental-model-table-specs-are-just-syntactic-sugar
@@ -523,7 +472,7 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 		startingImage := scenario.startingCluster.Spec.ImageName
 
 		if scenarioName == postgresqlSystemEntry && config.Current().MajorUpgrade.SkipArchiveScenario {
-			Skip("Skipping the archiving scenario")
+			Skip("Skipping the system image scenario")
 		}
 
 		cluster := scenario.startingCluster
@@ -531,19 +480,6 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 		_, err := objects.Create(env.Ctx, env.Client, cluster)
 		Expect(err).NotTo(HaveOccurred())
 		clusterasserts.AssertClusterIsReady(env, cluster.Namespace, cluster.Name, testTimeouts[timeouts.ClusterIsReady])
-
-		if cluster.Spec.Backup != nil {
-			By("verifying connectivity of barman to the object store", func() {
-				primaryPod, err := clusterutils.GetPrimary(env.Ctx, env.Client, cluster.Namespace, cluster.Name)
-				Expect(err).ToNot(HaveOccurred())
-				Eventually(func() (bool, error) {
-					connectionStatus, err := objectstore.TestBarmanConnectivity(
-						cluster.Namespace, cluster.Name, primaryPod.Name,
-						objectstore.AccessKeyID, objectstore.SecretAccessKey, objectStoreEnv.ServiceName)
-					return connectionStatus, err
-				}, 60).Should(BeTrue())
-			})
-		}
 
 		By("Performing switchover to move to timeline 2")
 		clusterasserts.AssertSwitchover(env, testTimeouts, cluster.Namespace, cluster.Name)
@@ -591,13 +527,16 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 			if err != nil {
 				return err
 			}
-			cluster.Spec.ImageName = scenario.targetImage
+			if cluster.Spec.ImageCatalogRef != nil {
+				cluster.Spec.ImageCatalogRef.Major = scenario.targetMajor
+			} else {
+				cluster.Spec.ImageName = scenario.targetImage
+			}
 			return env.Client.Update(env.Ctx, cluster)
 		}).WithTimeout(1*time.Minute).WithPolling(10*time.Second).Should(
 			Succeed(),
-			"Failed to update cluster image from %s to %s",
-			cluster.Spec.ImageName,
-			scenario.targetImage,
+			"Failed to update cluster to major %d",
+			scenario.targetMajor,
 		)
 
 		By("Waiting for the cluster to be in the major upgrade phase")
@@ -605,7 +544,7 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 			cluster, err = clusterutils.Get(env.Ctx, env.Client, cluster.Namespace, cluster.Name)
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(cluster.Status.Phase).To(Equal(apiv1.PhaseMajorUpgrade))
-		}).WithTimeout(1 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
+		}).WithTimeout(1 * time.Minute).WithPolling(1 * time.Second).Should(Succeed())
 
 		if scenarioName == rollbackEntry {
 			By("Rolling back the cluster to the initial major version")
@@ -647,13 +586,6 @@ var _ = Describe("Postgres Major Upgrade", Ordered, ContinueOnFailure, Label(tes
 		// Expect temporary files to be deleted
 		By("Checking no leftovers exist from the upgrade")
 		verifyCleanupAfterUpgrade(env.Ctx, env.Client, primary)
-
-		// Verify WAL archiving continues to work after the major upgrade
-		if cluster.Spec.Backup != nil {
-			By("Verifying WAL archiving works after the major upgrade")
-			objectstoreasserts.AssertArchiveWalOnObjectStore(env, testTimeouts, objectStoreEnv,
-				cluster.Namespace, cluster.Name, cluster.Name)
-		}
 	},
 		Entry("PostGIS", postgisEntry),
 		Entry("PostgreSQL", postgresqlEntry),

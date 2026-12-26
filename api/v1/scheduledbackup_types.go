@@ -61,8 +61,9 @@ type ScheduledBackupSpec struct {
 	// +optional
 	Target BackupTarget `json:"target,omitempty"`
 
-	// The backup method to be used, possible options are `barmanObjectStore`,
-	// `volumeSnapshot` or `plugin`. Defaults to: `barmanObjectStore`.
+	// The backup method to be used, possible options are `volumeSnapshot`
+	// or `plugin`. The `barmanObjectStore` method, which is the default, is
+	// not supported and is rejected: always set the method explicitly.
 	// +optional
 	// +kubebuilder:validation:Enum=barmanObjectStore;volumeSnapshot;plugin
 	// +kubebuilder:default:=barmanObjectStore

@@ -35,6 +35,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
@@ -401,7 +402,7 @@ var _ = Describe("Unrecoverable replicas", func() {
 		cluster := &apiv1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:17.2",
+				ImageName: pgversions.CurrentImage,
 				Instances: 1,
 			},
 			Status: apiv1.ClusterStatus{

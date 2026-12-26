@@ -184,11 +184,6 @@ CloudNativePG manages the following predefined annotations:
 :   List of the instances that need to be fenced, expressed in JSON format.
     The whole cluster is fenced if the list contains the `*` element.
 
-`cnpg.io/forceLegacyBackup`
-:   Applied to a `Cluster` resource for testing purposes only, to
-    simulate the behavior of `barman-cloud-backup` prior to version 3.4 (Jan 2023)
-    when the `--name` option wasn't available.
-
 `cnpg.io/hash`
 :   The hash value of the resource.
 

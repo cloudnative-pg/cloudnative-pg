@@ -26,6 +26,8 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 
+	pgpostgres "github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -61,6 +63,42 @@ var _ = Describe("replication LSN helpers", func() {
 
 			_, err := getCurrentWALInsertLSN(ctx, db)
 			Expect(err).To(MatchError(ContainSubstring("boom")))
+		})
+	})
+
+	Describe("querySynchronousReplicationMetadata", func() {
+		const query = "SELECT metadata($1)"
+
+		It("decodes the metadata of the setting", func(ctx context.Context) {
+			mock.ExpectQuery("SELECT metadata").
+				WithArgs("cnpg.synchronous_standby_names_metadata").
+				WillReturnRows(sqlmock.NewRows([]string{"metadata"}).
+					AddRow(`{"method":"FIRST","number":1,"standbyNames":["cluster-2","cluster-3","cluster-1"]}`))
+
+			metadata, err := querySynchronousReplicationMetadata(ctx, db, query)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(metadata).To(Equal(&pgpostgres.SynchronousStandbyNamesConfig{
+				Method:       "FIRST",
+				NumSync:      1,
+				StandbyNames: []string{"cluster-2", "cluster-3", "cluster-1"},
+			}))
+		})
+
+		It("returns nil when the setting is empty", func(ctx context.Context) {
+			mock.ExpectQuery("SELECT metadata").
+				WillReturnRows(sqlmock.NewRows([]string{"metadata"}).AddRow(""))
+
+			metadata, err := querySynchronousReplicationMetadata(ctx, db, query)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(metadata).To(BeNil())
+		})
+
+		It("fails when the metadata can't be decoded", func(ctx context.Context) {
+			mock.ExpectQuery("SELECT metadata").
+				WillReturnRows(sqlmock.NewRows([]string{"metadata"}).AddRow("ANY 1 (a, b)"))
+
+			_, err := querySynchronousReplicationMetadata(ctx, db, query)
+			Expect(err).To(MatchError(ContainSubstring("while decoding synchronous_standby_names metadata")))
 		})
 	})
 

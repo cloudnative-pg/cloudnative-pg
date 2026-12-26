@@ -36,6 +36,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/persistentvolumeclaim"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
@@ -933,7 +934,7 @@ var _ = Describe("Filtering cluster", func() {
 
 	cluster := apiv1.Cluster{
 		Spec: apiv1.ClusterSpec{
-			ImageName: "postgres:13.0",
+			ImageName: pgversions.CurrentImage,
 		},
 		Status: apiv1.ClusterStatus{
 			SecretsResourceVersion:   apiv1.SecretsResourceVersion{Metrics: metrics},

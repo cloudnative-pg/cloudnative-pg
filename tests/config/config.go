@@ -25,8 +25,12 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 
+	"github.com/cloudnative-pg/machinery/pkg/image/reference"
+	"github.com/cloudnative-pg/machinery/pkg/postgres/version"
 	"sigs.k8s.io/yaml"
 
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
@@ -47,6 +51,9 @@ const VendorKind = "kind"
 type Config struct {
 	// Postgres selects the PostgreSQL images under test
 	Postgres PostgresConfiguration `json:"postgres"`
+
+	// ImageCatalogs selects the official image catalogs the tests use
+	ImageCatalogs ImageCatalogsConfiguration `json:"imageCatalogs"`
 
 	// Storage selects the storage and volume snapshot classes used by the
 	// tests. Empty fields are autodetected from the cluster before the
@@ -104,8 +111,9 @@ type PostgresConfiguration struct {
 	Image string `json:"image,omitempty"`
 
 	// PreRollingUpdateImage is the image the rolling update tests start
-	// from before updating to Image. When empty, tests exercising a
-	// rolling update fall back to Image.
+	// from before updating to Image. Defaults to the same repository,
+	// major version and flavor as Image (e.g. 19-minimal-trixie). It stays
+	// empty when the tag of Image has no version.
 	PreRollingUpdateImage string `json:"preRollingUpdateImage,omitempty"`
 
 	// ImageRepository is the repository the official PostgreSQL images are
@@ -116,6 +124,23 @@ type PostgresConfiguration struct {
 	// PostGISImageRepository is the repository the PostGIS images are
 	// pulled from
 	PostGISImageRepository string `json:"postgisImageRepository,omitempty"`
+}
+
+// ImageCatalogsConfiguration selects the official ClusterImageCatalogs
+// installed in the test cluster, which the tests look up by their
+// images.cnpg.io labels
+type ImageCatalogsConfiguration struct {
+	// OS is the Debian release of the catalogs (images.cnpg.io/os).
+	// Defaults to trixie.
+	OS string `json:"os,omitempty"`
+
+	// Family is the family of the catalogs (images.cnpg.io/family).
+	// Defaults to postgresql.
+	Family string `json:"family,omitempty"`
+
+	// Publisher is the publisher of the catalogs (images.cnpg.io/publisher).
+	// Defaults to cnpg.io.
+	Publisher string `json:"publisher,omitempty"`
 }
 
 // StorageConfiguration selects the storage and volume snapshot classes
@@ -182,8 +207,8 @@ type MajorUpgradeConfiguration struct {
 	// PostGISSuffix is the tag suffix of the PostGIS image flavor
 	PostGISSuffix string `json:"postgisSuffix,omitempty"`
 
-	// SkipArchiveScenario skips the WAL archiving scenario of the major
-	// upgrade tests
+	// SkipArchiveScenario skips the scenario using the system image in the
+	// major upgrade tests
 	SkipArchiveScenario bool `json:"skipArchiveScenario,omitempty"`
 }
 
@@ -221,15 +246,54 @@ func (c *Config) setDefaults() {
 	if c.Postgres.Image == "" {
 		c.Postgres.Image = versions.DefaultImageName
 	}
+	if c.Postgres.PreRollingUpdateImage == "" {
+		c.Postgres.PreRollingUpdateImage = preRollingUpdateImage(c.Postgres.Image)
+	}
 	if c.Postgres.ImageRepository == "" {
 		c.Postgres.ImageRepository = "ghcr.io/cloudnative-pg/postgresql"
 	}
 	if c.Postgres.PostGISImageRepository == "" {
 		c.Postgres.PostGISImageRepository = "ghcr.io/cloudnative-pg/postgis"
 	}
+	if c.ImageCatalogs.OS == "" {
+		c.ImageCatalogs.OS = "trixie"
+	}
+	if c.ImageCatalogs.Family == "" {
+		c.ImageCatalogs.Family = "postgresql"
+	}
+	if c.ImageCatalogs.Publisher == "" {
+		c.ImageCatalogs.Publisher = "cnpg.io"
+	}
 	if c.CloudVendor == "" {
 		c.CloudVendor = VendorKind
 	}
+}
+
+// preRollingUpdateImage returns the image with the same repository, major
+// version and flavor as image, without minor version, build timestamp and
+// digest. A prerelease keeps its marker, because the bare major tag does not
+// exist until the first release (19beta1-minimal-trixie, not
+// 19-minimal-trixie). It returns "" when the tag of image has no version.
+//
+// It is meant for the tags of the PostgreSQL images. Other tags may have
+// numeric parts with a different meaning, like the PostGIS version in
+// postgis:18-3-system-trixie, which it drops as well.
+func preRollingUpdateImage(image string) string {
+	ref := reference.New(image)
+	if _, err := version.FromTag(ref.Tag); err != nil {
+		return ""
+	}
+
+	pgVersion, variant, _ := strings.Cut(ref.Tag, "-")
+	tag, _, _ := strings.Cut(pgVersion, ".")
+	for part := range strings.SplitSeq(variant, "-") {
+		// In a PostgreSQL image tag a numeric part is a build timestamp
+		if _, err := strconv.ParseUint(part, 10, 64); part != "" && err != nil {
+			tag += "-" + part
+		}
+	}
+
+	return ref.Name + ":" + tag
 }
 
 // Set installs cfg as the configuration returned by Current

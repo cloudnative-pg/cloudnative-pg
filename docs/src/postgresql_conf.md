@@ -339,6 +339,10 @@ postgresql:
 #
 ```
 
+The default `minimal` image does not include `pgaudit`: see the
+["PGAudit" logs section](logging.md#pgaudit-logs) for a complete example that
+adds it as an image volume extension.
+
 #### Enabling `pg_failover_slots`
 
 The [`pg_failover_slots`](https://github.com/EnterpriseDB/pg_failover_slots)
@@ -633,6 +637,12 @@ error message might look like this:
 ``` output
 ERROR:  could not open file "postgresql.auto.conf": Permission denied
 ```
+
+:::note
+    The `allow_alter_system` parameter is a [fixed parameter](#fixed-parameters):
+    you can't set it in `.spec.postgresql.parameters`, and `enableAlterSystem`
+    is the only way to control it.
+:::
 
 ## Dynamic Shared Memory settings
 

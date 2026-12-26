@@ -555,7 +555,7 @@ function ensure_cert_manager() {
     # Split so renovate's regex (needs a bare "X_VERSION=", not "local X_VERSION=") still matches.
     local CERT_MANAGER_DEFAULT_VERSION
     # renovate: datasource=github-releases depName=cert-manager/cert-manager
-    CERT_MANAGER_DEFAULT_VERSION="v1.21.3"
+    CERT_MANAGER_DEFAULT_VERSION="v1.22.0"
     local cert_manager_version="${CERT_MANAGER_VERSION:-${CERT_MANAGER_DEFAULT_VERSION}}"
 
     # shellcheck disable=SC2154
@@ -723,4 +723,57 @@ EOF
     export BARMAN_PLUGIN_VERSION_RESOLVED="${image##*:}"
     printf '%bplugin-barman-cloud installed: selector=%s resolved=%s (image %s)%b\n' \
         "${bright}" "${selector}" "${BARMAN_PLUGIN_VERSION_RESOLVED}" "${image}" "${reset}"
+}
+
+# Configuration of install_official_image_catalogs, through environment
+# variables:
+#   - IMAGE_CATALOGS_OS:         Debian release of the catalogs
+#   - IMAGE_CATALOGS_FAMILY:     family of the catalogs
+#   - IMAGE_CATALOGS_PUBLISHER:  publisher of the catalogs
+#   - IMAGE_CATALOGS_BASE_URL:   root of the artifacts repository the default
+#                                minimal and standard catalog URLs are built
+#                                from. The repository has no releases: its
+#                                main branch is always the one to use.
+#   - IMAGE_CATALOGS_URLS:       whitespace-separated list of the URLs of the
+#                                catalogs to install. Defaults to the minimal
+#                                (with the image volume extensions) and
+#                                standard catalogs of cloudnative-pg/artifacts,
+#                                and the PostGIS standard catalog of
+#                                cloudnative-pg/postgis-containers, for
+#                                IMAGE_CATALOGS_OS.
+# The OS, the family and the publisher are exported for the e2e tests, which
+# find the catalogs by their images.cnpg.io labels. The catalogs are applied
+# as published, with their upstream names.
+export IMAGE_CATALOGS_OS="${IMAGE_CATALOGS_OS:-trixie}"
+export IMAGE_CATALOGS_FAMILY="${IMAGE_CATALOGS_FAMILY:-postgresql}"
+export IMAGE_CATALOGS_PUBLISHER="${IMAGE_CATALOGS_PUBLISHER:-cnpg.io}"
+IMAGE_CATALOGS_BASE_URL="${IMAGE_CATALOGS_BASE_URL:-https://raw.githubusercontent.com/cloudnative-pg/artifacts/refs/heads/main}"
+IMAGE_CATALOGS_URLS="${IMAGE_CATALOGS_URLS:-${IMAGE_CATALOGS_BASE_URL%/}/image-catalogs-extensions/catalog-minimal-${IMAGE_CATALOGS_OS}.yaml
+${IMAGE_CATALOGS_BASE_URL%/}/image-catalogs/catalog-standard-${IMAGE_CATALOGS_OS}.yaml
+https://raw.githubusercontent.com/cloudnative-pg/postgis-containers/refs/heads/main/image-catalogs/postgis-standard-${IMAGE_CATALOGS_OS}.yaml}"
+
+# install_official_image_catalogs: installs the ClusterImageCatalogs listed
+# in IMAGE_CATALOGS_URLS, exactly as they are published. See above for how to
+# configure it.
+# Requires the operator to be installed first, as it provides the CRD. Any
+# download or apply failure aborts the run.
+function install_official_image_catalogs() {
+    local url catalog_file
+    local -a urls
+    read -r -d '' -a urls <<< "${IMAGE_CATALOGS_URLS}" || true
+    if [ "${#urls[@]}" -eq 0 ]; then
+        printf '%bError: IMAGE_CATALOGS_URLS lists no catalog%b\n' "${bright}" "${reset}" >&2
+        return 1
+    fi
+    for url in "${urls[@]}"; do
+        printf '%bInstalling the official ClusterImageCatalog from %s%b\n' "${bright}" "${url}" "${reset}"
+        catalog_file="$(mktemp)"
+        if ! _curl_github -fsSL -o "${catalog_file}" "${url}"; then
+            printf '%bError: catalog not found at %s%b\n' "${bright}" "${url}" "${reset}" >&2
+            rm -f "${catalog_file}"
+            return 1
+        fi
+        retry 5 "${K8S_CLI}" apply --server-side --force-conflicts -f "${catalog_file}"
+        rm -f "${catalog_file}"
+    done
 }

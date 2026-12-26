@@ -26,7 +26,7 @@ from subprocess import check_output
 
 min_supported_major = 15
 os_name = "trixie"
-image_type = "system"
+image_type = "minimal"
 
 pg_repo_name = "cloudnative-pg/postgresql"
 pg_version_re = r"(\d+)(?:\.\d+|beta\d+|rc\d+|alpha\d+)(-\d{12})?"

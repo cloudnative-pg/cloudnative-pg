@@ -112,14 +112,16 @@ method or the `recovery` one. An external cluster needs to have:
 - at least one of the following:
 
     - information about streaming connection
-    - information about the **recovery object store**, which is a Barman Cloud
-      compatible object store that contains:
+    - the configuration of a CNPG-I plugin giving access to the **recovery
+      object store**, which is a Barman Cloud compatible object store that
+      contains:
         - the WAL archive (required for Point In Time Recovery)
         - the catalog of physical base backups for the Postgres cluster
 
 :::note
     A recovery object store is normally an AWS S3, Azure Blob Storage,
-    or Google Cloud Storage source that is managed by Barman Cloud.
+    or Google Cloud Storage source that is managed through the Barman Cloud
+    Plugin.
 :::
 
 When only the streaming connection is defined, the source can be used for the
@@ -450,8 +452,8 @@ spec:
       database: app
       owner: app
       dataChecksums: true
-      localeCollate: 'en_US'
-      localeCType: 'en_US'
+      localeCollate: 'C.UTF-8'
+      localeCType: 'C.UTF-8'
       postInitSQL:
         - CREATE DATABASE angus
   storage:
@@ -677,7 +679,7 @@ metadata:
   name: target-db
 spec:
   instances: 3
-  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
 
   bootstrap:
     pg_basebackup:
@@ -728,7 +730,7 @@ metadata:
   name: cluster-clone-tls
 spec:
   instances: 3
-  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
 
   bootstrap:
     pg_basebackup:

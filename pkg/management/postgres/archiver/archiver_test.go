@@ -93,3 +93,23 @@ var _ = Describe("isCheckWalArchiveFlagFilePresent", func() {
 		Expect(isCheckWalArchiveFlagFilePresent(context.Background(), pgData)).To(BeFalse())
 	})
 })
+
+var _ = Describe("internalRun", func() {
+	const walName = "000000010000000000000001"
+
+	It("fails when the cluster asks for the native Barman Cloud support", func(ctx SpecContext) {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Backup: &apiv1.BackupConfiguration{
+					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{},
+				},
+			},
+		}
+		Expect(internalRun(ctx, GinkgoT().TempDir(), cluster, walName)).
+			To(MatchError(ErrNativeBarmanCloudRemoved))
+	})
+
+	It("succeeds when the cluster has no WAL archive", func(ctx SpecContext) {
+		Expect(internalRun(ctx, GinkgoT().TempDir(), &apiv1.Cluster{}, walName)).To(Succeed())
+	})
+})

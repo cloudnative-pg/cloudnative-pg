@@ -21,8 +21,13 @@ package v1
 
 import (
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/webhook/guard"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -128,27 +133,36 @@ var _ = Describe("Validate schedule", func() {
 	})
 })
 
-var _ = Describe("ScheduledBackup in-tree Barman Cloud warnings", func() {
+var _ = Describe("native Barman Cloud support removal on scheduled backups", func() {
 	v := &ScheduledBackupCustomValidator{}
 
+	newScheduledBackup := func(method apiv1.BackupMethod) *apiv1.ScheduledBackup {
+		return &apiv1.ScheduledBackup{Spec: apiv1.ScheduledBackupSpec{
+			Schedule: "0 0 0 * * *",
+			Method:   method,
+		}}
+	}
+
+	BeforeEach(func() {
+		utils.SetVolumeSnapshot(true)
+	})
+
 	DescribeTable("on create and update",
-		func(ctx SpecContext, method apiv1.BackupMethod, warned bool) {
-			sb := &apiv1.ScheduledBackup{Spec: apiv1.ScheduledBackupSpec{
-				Schedule: "0 0 0 * * *",
-				Method:   method,
-			}}
-			utils.SetVolumeSnapshot(true)
+		func(ctx SpecContext, method apiv1.BackupMethod, removed bool) {
+			sb := newScheduledBackup(method)
 
-			createWarnings, err := v.ValidateCreate(ctx, sb)
-			Expect(err).ToNot(HaveOccurred())
-			updateWarnings, err := v.ValidateUpdate(ctx, sb, sb)
-			Expect(err).ToNot(HaveOccurred())
+			createWarnings, createErr := v.ValidateCreate(ctx, sb)
+			updateWarnings, updateErr := v.ValidateUpdate(ctx, sb, sb)
+			// one that was using it before the removal can still be updated
+			Expect(updateErr).ToNot(HaveOccurred())
 
-			if warned {
+			if removed {
+				Expect(forbiddenFields(createErr)).To(ConsistOf("spec.method"))
 				Expect(createWarnings).To(HaveLen(1))
 				Expect(createWarnings[0]).To(ContainSubstring("removed in CloudNativePG 1.32.0"))
 				Expect(updateWarnings).To(Equal(createWarnings))
 			} else {
+				Expect(createErr).ToNot(HaveOccurred())
 				Expect(createWarnings).To(BeEmpty())
 				Expect(updateWarnings).To(BeEmpty())
 			}
@@ -157,4 +171,34 @@ var _ = Describe("ScheduledBackup in-tree Barman Cloud warnings", func() {
 		Entry("volumeSnapshot", apiv1.BackupMethodVolumeSnapshot, false),
 		Entry("plugin", apiv1.BackupMethodPlugin, false),
 	)
+
+	It("rejects an update that starts using the barmanObjectStore method", func(ctx SpecContext) {
+		_, err := v.ValidateUpdate(
+			ctx,
+			newScheduledBackup(apiv1.BackupMethodVolumeSnapshot),
+			newScheduledBackup(apiv1.BackupMethodBarmanObjectStore),
+		)
+		Expect(forbiddenFields(err)).To(ConsistOf("spec.method"))
+	})
+
+	It("flags as invalid a stored scheduled backup using it", func(ctx SpecContext) {
+		sb := newScheduledBackup(apiv1.BackupMethodBarmanObjectStore)
+		sb.Name, sb.Namespace = "scheduled-backup-example", "default"
+		sb.Spec.Cluster.Name = "cluster-example"
+		cli := fake.NewClientBuilder().
+			WithScheme(scheme.BuildWithAllKnownScheme()).
+			WithObjects(sb).
+			WithStatusSubresource(&apiv1.ScheduledBackup{}).
+			Build()
+
+		_, err := NewScheduledBackupAdmissionGuard().EnsureResourceIsAdmitted(
+			ctx,
+			guard.AdmissionParams[*apiv1.ScheduledBackup]{Object: sb, Client: cli, ApplyChanges: true},
+		)
+		Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+
+		var stored apiv1.ScheduledBackup
+		Expect(cli.Get(ctx, client.ObjectKeyFromObject(sb), &stored)).To(Succeed())
+		Expect(stored.GetAdmissionError()).To(ContainSubstring("spec.method"))
+	})
 })

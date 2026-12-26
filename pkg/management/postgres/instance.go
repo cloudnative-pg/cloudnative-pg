@@ -1299,10 +1299,40 @@ func (instance *Instance) GetSynchronousReplicationMetadata(
 		return nil, err
 	}
 
+	return querySynchronousReplicationMetadata(
+		ctx, db, "SELECT COALESCE(current_setting($1, true), '')")
+}
+
+// GetSynchronousReplicationMetadataInFiles is like
+// GetSynchronousReplicationMetadata, but it reads the configuration files
+// instead of the configuration in force: it returns what the next reload
+// will apply.
+func (instance *Instance) GetSynchronousReplicationMetadataInFiles(
+	ctx context.Context,
+) (*postgres.SynchronousStandbyNamesConfig, error) {
+	db, err := instance.GetSuperUserDB()
+	if err != nil {
+		return nil, err
+	}
+
+	return querySynchronousReplicationMetadata(
+		ctx,
+		db,
+		"SELECT COALESCE((SELECT setting FROM pg_catalog.pg_file_settings WHERE name = $1 AND applied), '')")
+}
+
+// querySynchronousReplicationMetadata decodes the synchronous replication
+// metadata returned by the passed query, whose only parameter is the name of
+// the setting
+func querySynchronousReplicationMetadata(
+	ctx context.Context,
+	db *sql.DB,
+	query string,
+) (*postgres.SynchronousStandbyNamesConfig, error) {
 	var metadata string
 	row := db.QueryRowContext(
 		ctx,
-		"SELECT COALESCE(current_setting($1, true), '')",
+		query,
 		postgres.CNPGSynchronousStandbyNamesMetadata,
 	)
 	if err := row.Scan(&metadata); err != nil {

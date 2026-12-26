@@ -32,12 +32,19 @@ import (
 	pgversion "github.com/cloudnative-pg/machinery/pkg/postgres/version"
 	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/webhook/guard"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
 
@@ -451,7 +458,7 @@ var _ = Describe("Image name validation", func() {
 	It("doesn't complain if the tag is valid", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:10.4",
+				ImageName: pgversions.CurrentImage,
 			},
 		}
 		Expect(v.validateImageName(cluster)).To(BeEmpty())
@@ -460,7 +467,7 @@ var _ = Describe("Image name validation", func() {
 	It("doesn't complain if the tag is valid", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:14.4-1",
+				ImageName: pgversions.CurrentImage + "-1",
 			},
 		}
 		Expect(v.validateImageName(cluster)).To(BeEmpty())
@@ -469,7 +476,7 @@ var _ = Describe("Image name validation", func() {
 	It("doesn't complain if the tag is valid and has sha", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:10.4@sha256:cff94de382ca538861622bbe84cfe03f44f307a9846a5c5eda672cf4dc692866",
+				ImageName: pgversions.CurrentImage + "@sha256:cff94de382ca538861622bbe84cfe03f44f307a9846a5c5eda672cf4dc692866",
 			},
 		}
 		Expect(v.validateImageName(cluster)).To(BeEmpty())
@@ -523,6 +530,7 @@ var _ = Describe("configuration change validation", func() {
 						"work_mem":                      "16MB",
 						"auto_explain.log_min_duration": "100ms",
 						"some$ext.param$1":              "value",
+						"DateStyle":                     "ISO, DMY",
 					},
 				},
 				StorageConfiguration: apiv1.StorageConfiguration{
@@ -531,6 +539,52 @@ var _ = Describe("configuration change validation", func() {
 			},
 		}
 		Expect(v.validateConfiguration(clusterNew)).To(BeEmpty())
+	})
+
+	DescribeTable("rejects allow_alter_system, which is controlled by enableAlterSystem",
+		func(image string) {
+			clusterNew := &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					ImageName: image,
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Parameters: map[string]string{
+							"allow_alter_system": "on",
+						},
+					},
+					StorageConfiguration: apiv1.StorageConfiguration{
+						Size: "10Gi",
+					},
+				},
+			}
+			errs := v.validateConfiguration(clusterNew)
+			Expect(errs).To(HaveLen(1))
+			Expect(errs[0].Type).To(Equal(field.ErrorTypeInvalid))
+			Expect(errs[0].Field).To(Equal("spec.postgresql.parameters.allow_alter_system"))
+			Expect(errs[0].Detail).To(ContainSubstring("Can't set fixed configuration parameter"))
+		},
+		Entry("with PostgreSQL 17, which has the parameter", "ghcr.io/cloudnative-pg/postgresql:17.0"),
+		Entry("with PostgreSQL 16, which doesn't", "ghcr.io/cloudnative-pg/postgresql:16.0"),
+	)
+
+	It("ignores the case of the name when looking for fixed parameters", func() {
+		clusterNew := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Parameters: map[string]string{
+						"Archive_Command": "/bin/true",
+						// same value as the operator's, so accepted
+						"Archive_Mode": "on",
+					},
+				},
+				StorageConfiguration: apiv1.StorageConfiguration{
+					Size: "10Gi",
+				},
+			},
+		}
+		errs := v.validateConfiguration(clusterNew)
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Field).To(Equal("spec.postgresql.parameters.Archive_Command"))
+		Expect(errs[0].Detail).To(ContainSubstring("Can't set fixed configuration parameter"))
 	})
 
 	DescribeTable("rejects a parameter name that could inject a directive",
@@ -890,7 +944,6 @@ var _ = Describe("configuration change validation", func() {
 				},
 			},
 		}
-		Expect(cluster.Spec.Backup.IsBarmanBackupConfigured()).To(BeTrue())
 		Expect(v.validateConfiguration(cluster)).To(HaveLen(1))
 	})
 
@@ -911,7 +964,6 @@ var _ = Describe("configuration change validation", func() {
 				},
 			},
 		}
-		Expect(cluster.Spec.Backup.IsBarmanBackupConfigured()).To(BeTrue())
 		Expect(v.validateConfiguration(cluster)).To(BeEmpty())
 	})
 
@@ -932,7 +984,6 @@ var _ = Describe("configuration change validation", func() {
 				},
 			},
 		}
-		Expect(cluster.Spec.Backup.IsBarmanBackupConfigured()).To(BeTrue())
 		Expect(v.validateConfiguration(cluster)).To(BeEmpty())
 	})
 
@@ -1151,13 +1202,13 @@ var _ = Describe("configuration change validation", func() {
 	It("complains when changing image and settings simultaneously if PrimaryUpdateMethodSwitchover", func() {
 		clusterOld := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				ImageName: "postgres:10.4",
+				ImageName: pgversions.PreviousOlderImage,
 			},
 		}
 		clusterNew := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				PrimaryUpdateMethod: apiv1.PrimaryUpdateMethodSwitchover,
-				ImageName:           "postgres:10.5",
+				ImageName:           pgversions.PreviousImage,
 				PostgresConfiguration: apiv1.PostgresConfiguration{
 					Parameters: map[string]string{
 						"shared_buffers": "4G",
@@ -1290,19 +1341,19 @@ var _ = Describe("validate image name change", func() {
 		It("complains if it can't upgrade between mayor versions", func() {
 			clusterOld := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:17.0",
+					ImageName: pgversions.CurrentImage,
 				},
 				Status: apiv1.ClusterStatus{
 					Image: "test",
 					PGDataImageInfo: &apiv1.ImageInfo{
-						Image:        "postgres:17.0",
-						MajorVersion: 17,
+						Image:        pgversions.CurrentImage,
+						MajorVersion: pgversions.CurrentMajor,
 					},
 				},
 			}
 			clusterNew := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:16.0",
+					ImageName: pgversions.PreviousImage,
 				},
 			}
 			Expect(v.validateImageChange(clusterNew, clusterOld)).To(HaveLen(1))
@@ -1311,19 +1362,19 @@ var _ = Describe("validate image name change", func() {
 		It("doesn't complain if image change is valid", func() {
 			clusterOld := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:17.1",
+					ImageName: pgversions.PreviousImage,
 				},
 				Status: apiv1.ClusterStatus{
 					Image: "test",
 					PGDataImageInfo: &apiv1.ImageInfo{
-						Image:        "postgres:17.1",
-						MajorVersion: 17,
+						Image:        pgversions.PreviousImage,
+						MajorVersion: pgversions.PreviousMajor,
 					},
 				},
 			}
 			clusterNew := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:17.0",
+					ImageName: pgversions.PreviousOlderImage,
 				},
 			}
 			Expect(v.validateImageChange(clusterNew, clusterOld)).To(BeEmpty())
@@ -1338,14 +1389,14 @@ var _ = Describe("validate image name change", func() {
 							Name: "test",
 							Kind: "ImageCatalog",
 						},
-						Major: 16,
+						Major: pgversions.CurrentMajor,
 					},
 				},
 				Status: apiv1.ClusterStatus{
 					Image: "test",
 					PGDataImageInfo: &apiv1.ImageInfo{
 						Image:        "test",
-						MajorVersion: 16,
+						MajorVersion: pgversions.CurrentMajor,
 					},
 				},
 			}
@@ -1356,7 +1407,7 @@ var _ = Describe("validate image name change", func() {
 							Name: "test",
 							Kind: "ImageCatalog",
 						},
-						Major: 15,
+						Major: pgversions.PreviousMajor,
 					},
 				},
 			}
@@ -1367,13 +1418,13 @@ var _ = Describe("validate image name change", func() {
 		It("doesn't complain when the major is the same", func() {
 			clusterOld := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:16.1",
+					ImageName: pgversions.CurrentImage,
 				},
 				Status: apiv1.ClusterStatus{
 					Image: "test",
 					PGDataImageInfo: &apiv1.ImageInfo{
-						Image:        "postgres:16.1",
-						MajorVersion: 16,
+						Image:        pgversions.CurrentImage,
+						MajorVersion: pgversions.CurrentMajor,
 					},
 				},
 			}
@@ -1384,7 +1435,7 @@ var _ = Describe("validate image name change", func() {
 							Name: "test",
 							Kind: "ImageCatalog",
 						},
-						Major: 16,
+						Major: pgversions.CurrentMajor,
 					},
 				},
 			}
@@ -1393,13 +1444,13 @@ var _ = Describe("validate image name change", func() {
 		It("complains on major downgrades", func() {
 			clusterOld := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:17.1",
+					ImageName: pgversions.CurrentImage,
 				},
 				Status: apiv1.ClusterStatus{
-					Image: "postgres:17.1",
+					Image: pgversions.CurrentImage,
 					PGDataImageInfo: &apiv1.ImageInfo{
-						Image:        "postgres:17.1",
-						MajorVersion: 17,
+						Image:        pgversions.CurrentImage,
+						MajorVersion: pgversions.CurrentMajor,
 					},
 				},
 			}
@@ -1410,7 +1461,7 @@ var _ = Describe("validate image name change", func() {
 							Name: "test",
 							Kind: "ImageCatalog",
 						},
-						Major: 16,
+						Major: pgversions.PreviousMajor,
 					},
 				},
 			}
@@ -1436,7 +1487,7 @@ var _ = Describe("validate image name change", func() {
 							Name: "test",
 							Kind: "ImageCatalog",
 						},
-						Major: 16,
+						Major: pgversions.PreviousMajor,
 					},
 				},
 			}
@@ -1473,20 +1524,20 @@ var _ = Describe("validate image name change", func() {
 							Name: "test",
 							Kind: "ImageCatalog",
 						},
-						Major: 17,
+						Major: pgversions.PreviousMajor,
 					},
 				},
 				Status: apiv1.ClusterStatus{
 					Image: "test",
 					PGDataImageInfo: &apiv1.ImageInfo{
 						Image:        "test",
-						MajorVersion: 17,
+						MajorVersion: pgversions.PreviousMajor,
 					},
 				},
 			}
 			clusterNew := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:17.1",
+					ImageName: pgversions.PreviousImage,
 				},
 			}
 			Expect(v.validateImageChange(clusterNew, clusterOld)).To(BeEmpty())
@@ -1499,20 +1550,20 @@ var _ = Describe("validate image name change", func() {
 							Name: "test",
 							Kind: "ImageCatalog",
 						},
-						Major: 17,
+						Major: pgversions.CurrentMajor,
 					},
 				},
 				Status: apiv1.ClusterStatus{
 					Image: "test",
 					PGDataImageInfo: &apiv1.ImageInfo{
 						Image:        "test",
-						MajorVersion: 17,
+						MajorVersion: pgversions.CurrentMajor,
 					},
 				},
 			}
 			clusterNew := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
-					ImageName: "postgres:16.1",
+					ImageName: pgversions.PreviousImage,
 				},
 			}
 			Expect(v.validateImageChange(clusterNew, clusterOld)).To(HaveLen(1))
@@ -3652,7 +3703,7 @@ var _ = Describe("Backup retention policy validation", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy: "90d",
+					RetentionPolicy: "90d", //nolint:staticcheck // deprecated, still validated until removal
 				},
 			},
 		}
@@ -3664,7 +3715,7 @@ var _ = Describe("Backup retention policy validation", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy: "09",
+					RetentionPolicy: "09", //nolint:staticcheck // deprecated, still validated until removal
 				},
 			},
 		}
@@ -6802,12 +6853,204 @@ var _ = Describe("getInTreeBarmanWarnings", func() {
 	})
 })
 
+var _ = Describe("native Barman Cloud support removal on clusters", func() {
+	const barmanPath = "spec.backup.barmanObjectStore"
+
+	v := &ClusterCustomValidator{}
+
+	newCluster := func(inBackup, inExternalClusters bool, mutators ...func(*apiv1.Cluster)) *apiv1.Cluster {
+		objectStore := &apiv1.BarmanObjectStoreConfiguration{
+			DestinationPath: "s3://bucket/path",
+			BarmanCredentials: apiv1.BarmanCredentials{
+				AWS: &apiv1.S3Credentials{InheritFromIAMRole: true},
+			},
+		}
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
+			Spec: apiv1.ClusterSpec{
+				Instances:            3,
+				StorageConfiguration: apiv1.StorageConfiguration{Size: "1Gi"},
+			},
+		}
+		if inBackup {
+			cluster.Spec.Backup = &apiv1.BackupConfiguration{BarmanObjectStore: objectStore}
+		}
+		if inExternalClusters {
+			cluster.Spec.ExternalClusters = []apiv1.ExternalCluster{
+				{Name: "origin", BarmanObjectStore: objectStore},
+			}
+		}
+		for _, mutate := range mutators {
+			mutate(cluster)
+		}
+		Expect((&ClusterCustomDefaulter{}).Default(context.Background(), cluster)).To(Succeed())
+		return cluster
+	}
+
+	It("rejects a new cluster using it for backups", func(ctx SpecContext) {
+		_, err := v.ValidateCreate(ctx, newCluster(true, false))
+		Expect(forbiddenFields(err)).To(ConsistOf(barmanPath))
+	})
+
+	It("admits a new cluster carrying it only in the external clusters", func(ctx SpecContext) {
+		_, err := v.ValidateCreate(ctx, newCluster(false, true))
+		Expect(err).ToNot(HaveOccurred())
+	})
+
+	DescribeTable("on a cluster recovering from an external cluster",
+		func(ctx SpecContext, usePlugin, initialized, rejected bool) {
+			cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
+				cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
+					Recovery: &apiv1.BootstrapRecovery{Source: "origin"},
+				}
+				if usePlugin {
+					cluster.Spec.ExternalClusters[0].PluginConfiguration = &apiv1.PluginConfiguration{
+						Name: "barman-cloud.cloudnative-pg.io",
+					}
+				}
+				if initialized {
+					meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{
+						Type:   string(apiv1.ConditionInitialized),
+						Status: metav1.ConditionTrue,
+						Reason: string(apiv1.BootstrapCompleted),
+					})
+				}
+			})
+
+			_, err := v.ValidateCreate(ctx, cluster)
+			if rejected {
+				Expect(forbiddenFields(err)).To(ConsistOf("spec.externalClusters[0].barmanObjectStore"))
+			} else {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		},
+		Entry("rejects a new one using only the object store", false, false, true),
+		Entry("admits a new one with a plugin in charge of the source", true, false, false),
+		Entry("admits an initialized one, that kept the object store", false, true, false),
+	)
+
+	DescribeTable("on a new replica cluster",
+		func(ctx SpecContext, canStream, rejected bool) {
+			cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
+				cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{
+					Enabled: ptr.To(true),
+					Source:  "origin",
+				}
+				cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
+					Recovery: &apiv1.BootstrapRecovery{Source: "origin"},
+				}
+				if canStream {
+					cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{
+						PgBaseBackup: &apiv1.BootstrapPgBaseBackup{Source: "origin"},
+					}
+					cluster.Spec.ExternalClusters[0].ConnectionParameters = map[string]string{
+						"host": "origin-rw",
+					}
+				}
+			})
+
+			_, err := v.ValidateCreate(ctx, cluster)
+			if rejected {
+				Expect(forbiddenFields(err)).To(ConsistOf("spec.externalClusters[0].barmanObjectStore"))
+			} else {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		},
+		Entry("rejects the one following its source only through it", false, true),
+		Entry("admits the one that can also stream from its source", true, false),
+	)
+
+	DescribeTable("on update",
+		func(ctx SpecContext, oldUsesIt, newUsesIt, rejected bool) {
+			_, err := v.ValidateUpdate(ctx, newCluster(oldUsesIt, false), newCluster(newUsesIt, false))
+			if rejected {
+				Expect(forbiddenFields(err)).To(ConsistOf(barmanPath))
+			} else {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		},
+		Entry("rejects a cluster that starts using it", false, true, true),
+		Entry("admits a cluster that was already using it", true, true, false),
+		Entry("admits a cluster that stops using it", true, false, false),
+	)
+
+	It("rejects an update that adds a new use of it to a cluster already using it", func(ctx SpecContext) {
+		old := newCluster(true, true)
+		updated := newCluster(true, true, func(cluster *apiv1.Cluster) {
+			cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{
+				Enabled: ptr.To(true),
+				Source:  "origin",
+			}
+		})
+
+		_, err := v.ValidateUpdate(ctx, old, updated)
+		Expect(forbiddenFields(err)).To(ConsistOf("spec.externalClusters[0].barmanObjectStore"))
+	})
+
+	DescribeTable("on a cluster stored before the upgrade",
+		func(ctx SpecContext, inBackup, inExternalClusters, validationDisabled bool, expectedPhase string) {
+			cluster := newCluster(inBackup, inExternalClusters)
+			if validationDisabled {
+				cluster.Annotations = map[string]string{
+					utils.WebhookValidationAnnotationName: "disabled",
+				}
+			}
+			cli := fake.NewClientBuilder().
+				WithScheme(scheme.BuildWithAllKnownScheme()).
+				WithObjects(cluster).
+				WithStatusSubresource(&apiv1.Cluster{}).
+				Build()
+
+			_, err := NewClusterAdmissionGuard().EnsureResourceIsAdmitted(
+				ctx,
+				guard.AdmissionParams[*apiv1.Cluster]{Object: cluster, Client: cli, ApplyChanges: true},
+			)
+			if expectedPhase == "" {
+				Expect(err).ToNot(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+			}
+
+			var stored apiv1.Cluster
+			Expect(cli.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
+			Expect(stored.Status.Phase).To(Equal(expectedPhase))
+		},
+		Entry("flags as invalid the one using it for backups", true, false, false, apiv1.PhaseDefinitionInvalid),
+		Entry("admits the one carrying it only in the external clusters", false, true, false, ""),
+		Entry("admits the one using it for backups with the validation disabled", true, false, true, ""),
+	)
+
+	It("flags as invalid a stored replica cluster following its source only through it", func(ctx SpecContext) {
+		cluster := newCluster(false, true, func(cluster *apiv1.Cluster) {
+			cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{
+				Enabled: ptr.To(true),
+				Source:  "origin",
+			}
+		})
+		cli := fake.NewClientBuilder().
+			WithScheme(scheme.BuildWithAllKnownScheme()).
+			WithObjects(cluster).
+			WithStatusSubresource(&apiv1.Cluster{}).
+			Build()
+
+		_, err := NewClusterAdmissionGuard().EnsureResourceIsAdmitted(
+			ctx,
+			guard.AdmissionParams[*apiv1.Cluster]{Object: cluster, Client: cli, ApplyChanges: true},
+		)
+		Expect(err).To(MatchError(reconcile.TerminalError(nil)))
+
+		var stored apiv1.Cluster
+		Expect(cli.Get(ctx, client.ObjectKeyFromObject(cluster), &stored)).To(Succeed())
+		Expect(stored.Status.Phase).To(Equal(apiv1.PhaseDefinitionInvalid))
+	})
+})
+
 var _ = Describe("getRetentionPolicyWarnings", func() {
 	It("returns no warnings if the retention policy is used with the in-tree backup support", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy:   "this retention policy",
+					RetentionPolicy:   "this retention policy", //nolint:staticcheck // deprecated, still validated until removal
 					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{},
 				},
 			},
@@ -6821,7 +7064,7 @@ var _ = Describe("getRetentionPolicyWarnings", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
 				Backup: &apiv1.BackupConfiguration{
-					RetentionPolicy: "this retention policy",
+					RetentionPolicy: "this retention policy", //nolint:staticcheck // deprecated, still validated until removal
 				},
 			},
 		}
@@ -7436,6 +7679,63 @@ var _ = Describe("getPrimaryIsolationTimingWarnings", func() {
 		})
 		v := &ClusterCustomValidator{}
 		Expect(v.getAdmissionWarnings(cluster)).To(ContainElement(ContainSubstring("isolated primary")))
+	})
+})
+
+var _ = Describe("getLivenessProbeGracePeriodWarnings", func() {
+	clusterWith := func(leaseDuration *int32, gracePeriod *int64) *apiv1.Cluster {
+		cluster := &apiv1.Cluster{Spec: apiv1.ClusterSpec{Instances: 3}}
+		if leaseDuration != nil {
+			cluster.Spec.PrimaryLease = &apiv1.PrimaryLeaseConfiguration{LeaseDurationSeconds: leaseDuration}
+		}
+		if gracePeriod != nil {
+			cluster.Spec.Probes = &apiv1.ProbesConfiguration{
+				Liveness: &apiv1.LivenessProbe{Probe: apiv1.Probe{TerminationGracePeriodSeconds: gracePeriod}},
+			}
+		}
+		return cluster
+	}
+
+	It("returns no warning with the default timings", func() {
+		Expect(getLivenessProbeGracePeriodWarnings(&apiv1.Cluster{})).To(BeEmpty())
+	})
+
+	DescribeTable("checks the default grace period derived from the lease",
+		func(leaseDuration int32, expectWarning bool) {
+			warnings := getLivenessProbeGracePeriodWarnings(clusterWith(ptr.To(leaseDuration), nil))
+			if expectWarning {
+				Expect(warnings).To(HaveLen(1))
+				return
+			}
+			Expect(warnings).To(BeEmpty())
+		},
+		// The default is a third of the lease: 2s for 7s and 6s, against a
+		// limit of 2s and 1s.
+		Entry("at the shortest lease the default fits", int32(7), false),
+		Entry("below it", int32(6), true),
+		Entry("with a long lease", int32(60), false),
+	)
+
+	DescribeTable("checks the grace period set by the user",
+		func(leaseDuration *int32, gracePeriod int64, expectWarning bool) {
+			warnings := getLivenessProbeGracePeriodWarnings(clusterWith(leaseDuration, ptr.To(gracePeriod)))
+			if expectWarning {
+				Expect(warnings).To(HaveLen(1))
+				Expect(warnings[0]).To(ContainSubstring("%ds", gracePeriod))
+				return
+			}
+			Expect(warnings).To(BeEmpty())
+		},
+		Entry("at the limit of the default lease", nil, int64(10), false),
+		Entry("past the limit of the default lease", nil, int64(11), true),
+		Entry("a short lease with a value that fits", ptr.To(int32(6)), int64(1), false),
+		Entry("a long lease with a value past its limit", ptr.To(int32(30)), int64(26), true),
+	)
+
+	It("is reported through the admission warnings", func() {
+		v := &ClusterCustomValidator{}
+		Expect(v.getAdmissionWarnings(clusterWith(nil, ptr.To(int64(30))))).
+			To(ContainElement(ContainSubstring("stuck primary")))
 	})
 })
 

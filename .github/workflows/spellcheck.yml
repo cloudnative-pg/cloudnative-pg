@@ -34,4 +34,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Spellcheck
-        uses: rojopolis/spellcheck-github-actions@78be9dbb78217f6319c989414ffa21aae05abf37 # v1
+        uses: rojopolis/spellcheck-github-actions@e168b6cb3ffd277524f28dbcfec201ebe2095577 # v1
+
+  # The wordlist must stay sorted, as `make wordlist-ordered` expects
+  wordlist-ordered:
+    name: Check wordlist order
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check order
+        run: LC_ALL=C sort -c .wordlist-en-custom.txt

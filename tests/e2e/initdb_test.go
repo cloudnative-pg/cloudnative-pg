@@ -43,6 +43,7 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 	const (
 		fixturesInitdbDir = fixturesDir + "/initdb"
 		level             = tests.Medium
+		clusterName       = "p-postinit-sql"
 	)
 
 	BeforeEach(func() {
@@ -53,10 +54,8 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 
 	assertPostInitData := func(
 		namespace,
-		clusterName,
 		tableName string,
 		dbName exec.DatabaseName,
-		expectedCount int,
 	) {
 		query := fmt.Sprintf("SELECT count(*) FROM %s", tableName)
 
@@ -79,13 +78,12 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 			)
 			Expect(err).ToNot(HaveOccurred())
 			nRows, atoiErr := strconv.Atoi(strings.Trim(stdout, "\n"))
-			Expect(nRows, atoiErr).To(BeEquivalentTo(expectedCount))
+			Expect(nRows, atoiErr).To(BeEquivalentTo(10000))
 		})
 	}
 
 	Context("initdb custom post-init SQL scripts", func() {
 		const (
-			clusterName                        = "p-postinit-sql"
 			postInitSQLCluster                 = fixturesInitdbDir + "/cluster-postinit-sql.yaml.template"
 			postInitApplicationSQLSecretRef    = fixturesInitdbDir + "/cluster_post_init_application_secret.yaml"
 			postInitApplicationSQLConfigMapRef = fixturesInitdbDir + "/cluster_post_init_application_configmap.yaml"
@@ -114,30 +112,30 @@ var _ = Describe("InitDB settings", Label(tests.LabelSmoke, tests.LabelBasic), f
 			clusterasserts.AssertCreateCluster(env, testTimeouts, namespace, clusterName, postInitSQLCluster)
 
 			// Data defined by postInitSQL, postInitApplicationSQL and postInitTemplateSQL
-			assertPostInitData(namespace, clusterName, "sql",
-				"postgres", 10000)
-			assertPostInitData(namespace, clusterName, "application_sql",
-				"app", 10000)
-			assertPostInitData(namespace, clusterName, "template_sql",
-				"app", 10000)
+			assertPostInitData(namespace, "sql",
+				"postgres")
+			assertPostInitData(namespace, "application_sql",
+				"app")
+			assertPostInitData(namespace, "template_sql",
+				"app")
 
 			// Data defined by postInitSQLRefs, postInitApplicationSQLRefs and postInitTemplateSQLRefs
 			// via secret
-			assertPostInitData(namespace, clusterName, "secrets",
-				"postgres", 10000)
-			assertPostInitData(namespace, clusterName, "application_secrets",
-				"app", 10000)
-			assertPostInitData(namespace, clusterName, "template_secrets",
-				"app", 10000)
+			assertPostInitData(namespace, "secrets",
+				"postgres")
+			assertPostInitData(namespace, "application_secrets",
+				"app")
+			assertPostInitData(namespace, "template_secrets",
+				"app")
 
 			// Data defined by postInitSQLRefs, postInitApplicationSQLRefs and postInitTemplateSQLRefs
 			// via configmap
-			assertPostInitData(namespace, clusterName, "configmaps",
-				"postgres", 10000)
-			assertPostInitData(namespace, clusterName, "application_configmaps",
-				"app", 10000)
-			assertPostInitData(namespace, clusterName, "template_configmaps",
-				"app", 10000)
+			assertPostInitData(namespace, "configmaps",
+				"postgres")
+			assertPostInitData(namespace, "application_configmaps",
+				"app")
+			assertPostInitData(namespace, "template_configmaps",
+				"app")
 
 			By("checking inside the database the default locale", func() {
 				primary, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)

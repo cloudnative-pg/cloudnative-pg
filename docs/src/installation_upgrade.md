@@ -14,12 +14,12 @@ title: Installation and upgrades
 The operator can be installed like any other resource in Kubernetes,
 through a YAML manifest applied via `kubectl`.
 
-You can install the [latest operator manifest](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.31.0-rc2.yaml)
+You can install the [latest operator manifest](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.31/releases/cnpg-1.31.0.yaml)
 for this minor release as follows:
 
 ```sh
 kubectl apply --server-side -f \
-  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/releases/cnpg-1.31.0-rc2.yaml
+  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.31/releases/cnpg-1.31.0.yaml
 ```
 
 You can verify that with:
@@ -267,6 +267,83 @@ removed before installing the new one. This won't affect user data but
 only the operator itself.
 
 
+### Upgrading to 1.32.0
+
+:::warning
+CloudNativePG 1.32.0 removes the native support for Barman Cloud. Migrate
+every cluster that defines `.spec.backup.barmanObjectStore` to the Barman Cloud
+Plugin **before** upgrading the operator, following
+[Migrating from Built-in CloudNativePG Backup](https://cloudnative-pg.io/plugin-barman-cloud/docs/migration/).
+A cluster that is not migrated is no longer managed by the operator after the
+upgrade, as described below.
+:::
+
+#### Removal of the native Barman Cloud support
+
+Starting from version 1.32.0, CloudNativePG no longer archives WAL files, takes
+backups or recovers a cluster through Barman Cloud on its own: these tasks are
+delegated to CNPG-I plugins such as the
+[Barman Cloud Plugin](https://cloudnative-pg.io/plugin-barman-cloud/).
+The `.spec.backup.barmanObjectStore` and
+`.spec.externalClusters[*].barmanObjectStore` stanzas and the
+`barmanObjectStore` backup method are still part of the API, but can no longer
+be used:
+
+- A `Cluster` that defines `.spec.backup.barmanObjectStore` is rejected on
+  creation, and on an update that adds the stanza. The same applies to a
+  replica cluster whose source external cluster defines `barmanObjectStore`
+  without connection parameters or a plugin.
+- A `Backup` or a `ScheduledBackup` using the `barmanObjectStore` method is
+  rejected on creation. As this is still the default value of `.spec.method`,
+  the method must be set explicitly.
+- A new `Cluster` whose recovery source is an external cluster that defines
+  only `barmanObjectStore` is rejected on creation. A recovery taken from a
+  `Backup` with the `barmanObjectStore` method is not rejected: it fails.
+
+A `Cluster` that still depends on the native support when the operator is
+upgraded is flagged as invalid. This applies to a cluster that defines
+`.spec.backup.barmanObjectStore`, to a replica cluster that follows its source
+only through an object store, and to a cluster that has not completed a
+recovery from an object store. Its phase becomes `Invalid cluster definition`
+and the operator stops reconciling it.
+
+- The instance Pods are left as they are. They keep running the instance
+  manager of the previous version, which continues to archive the WAL files.
+- The operator no longer manages the cluster. In particular, it does not
+  perform a failover, it does not recreate a missing instance and it does not
+  apply any change of the cluster definition.
+- The `ScheduledBackup` resources using the `barmanObjectStore` method stop
+  scheduling backups and report the error in their status. The `Backup`
+  resources that already completed are left untouched.
+
+The cluster can still be updated. Once it no longer depends on the native
+support, the operator starts reconciling it again and rolls out the new
+instance manager.
+
+To migrate the cluster, remove `.spec.backup.barmanObjectStore` and add the
+plugin in a single update. A WAL archiver plugin is rejected while
+`.spec.backup.barmanObjectStore` is set, so the two changes cannot be applied
+one after the other:
+
+```yaml
+spec:
+  plugins:
+  - name: barman-cloud.cloudnative-pg.io
+    isWALArchiver: true
+    parameters:
+      barmanObjectName: <OBJECT-STORE-NAME>
+```
+
+To fix a replica cluster, add `connectionParameters` or a `plugin` to the
+source external cluster, as described in the
+["Replica clusters"](replica_cluster.md) section.
+
+:::info[Important]
+An object store left in `.spec.externalClusters` by a past recovery does not
+prevent the operator from reconciling the cluster. It is reported by a warning
+when the cluster is created or updated.
+:::
+
 ### Upgrading to 1.31.0
 
 :::warning
@@ -282,17 +359,17 @@ out all the clusters at the same time.
 #### Default termination grace period of the liveness probe
 
 Starting from version 1.31.0, the liveness probe of the `postgres` container
-sets `terminationGracePeriodSeconds` to 5 seconds by default, the difference
-between the default `leaseDurationSeconds` and `renewDeadlineSeconds` of the
-primary lease. Previously the kubelet used the pod-level grace period
+sets `terminationGracePeriodSeconds` by default to a third of the
+`leaseDurationSeconds` of the primary lease (5 seconds with the default lease
+of 15 seconds). Previously the kubelet used the pod-level grace period
 (`.spec.stopDelay`, 1800 seconds by default) when it killed a container whose
 liveness probe failed. An instance manager that could no longer receive signals
 could keep the container running for that long while a replica was promoted.
 
 Clusters that already set
-`.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. If you
-change `.spec.primaryLease`, review the value as described in
-[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe).
+`.spec.probes.liveness.terminationGracePeriodSeconds` keep their value. See
+[Termination grace period of the liveness probe](instance_manager.md#termination-grace-period-of-the-liveness-probe)
+for details.
 
 #### The `ServiceAccount` token is no longer mounted automatically
 
@@ -573,14 +650,13 @@ kubectl delete secret -n <namespace> \
   <cluster-name>-pooler
 ```
 
-Omit `<cluster-name>-pooler` if the cluster has no `Pooler`. If the pooler
-secret is left in place, it keeps a certificate signed by the previous CA, and
-PostgreSQL rejects the connections of the pooler.
+Omit `<cluster-name>-pooler` if the cluster has no `Pooler`.
 
-The order matters. The operator does not sign a valid certificate again when
-its CA changes, so a certificate deleted before the CA is issued again under
-the old CA. Expect a short window of connection errors while the instances
-load the new secrets. The instances are not restarted.
+The operator issues the certificates again when the CA that signed them is no
+longer the one in the CA secret, so the order in which the secrets are deleted
+does not matter: a certificate left in place is signed again by the new CA on
+the next reconciliation. Expect a short window of connection errors while the
+instances load the new secrets. The instances are not restarted.
 
 See ["Certificates"](certificates.md) for how to check the key algorithm in use.
 

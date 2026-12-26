@@ -206,12 +206,10 @@ var _ = Describe("Role synchronizer tests", func() {
 		roleSynchronizer RoleSynchronizer
 	)
 	const (
-		secretName                        = "vinci-secret-name"
-		secretNameWithUpdates             = "vinci-secret-with-updates-name"
-		secretNameWithUpdatesPassthrough  = "vinci-secret-with-updates-passthrough-name"
-		secretInDBName                    = "vinci-secret-in-db-name"
-		wantedLogStatementSuppressionStmt = "SET LOCAL log_statement = 'none'"
-		wantedLogPreventionStmt           = "SET LOCAL log_min_error_statement = 'PANIC'"
+		secretName                       = "vinci-secret-name"
+		secretNameWithUpdates            = "vinci-secret-with-updates-name"
+		secretNameWithUpdatesPassthrough = "vinci-secret-with-updates-passthrough-name"
+		secretInDBName                   = "vinci-secret-in-db-name"
 	)
 	testDate := time.Date(2023, 4, 4, 0, 0, 0, 0, time.UTC)
 	BeforeEach(func() {
@@ -352,11 +350,7 @@ var _ = Describe("Role synchronizer tests", func() {
 			Expect(roleSynchronizer.client.Get(ctx,
 				client.ObjectKey{Namespace: namespace, Name: secretName},
 				&secret)).To(Succeed())
-			mock.ExpectBegin()
-			mock.ExpectExec(wantedLogStatementSuppressionStmt).
-				WillReturnResult(sqlmock.NewResult(0, 1))
-			mock.ExpectExec(wantedLogPreventionStmt).
-				WillReturnResult(sqlmock.NewResult(0, 1))
+			expectSuppressedLogging(mock)
 			alterStmt := fmt.Sprintf(
 				"ALTER ROLE \"%s\"  NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT NOLOGIN NOREPLICATION SUPERUSER "+
 					"CONNECTION LIMIT -1 PASSWORD '%s'",
@@ -364,6 +358,7 @@ var _ = Describe("Role synchronizer tests", func() {
 			mock.ExpectExec(alterStmt).WillReturnResult(sqlmock.NewResult(2, 3))
 			rows := mock.NewRows([]string{"xmin"}).AddRow("11")
 			mock.ExpectCommit()
+			mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 			lastTransactionQuery := "SELECT xmin FROM pg_catalog.pg_authid WHERE rolname = $1"
 			mock.ExpectQuery(lastTransactionQuery).WithArgs("role_to_test1").WillReturnRows(rows)
 			_, _, err := roleSynchronizer.synchronizeRoles(ctx, db, &managedConf, map[string]apiv1.PasswordState{
@@ -395,11 +390,7 @@ var _ = Describe("Role synchronizer tests", func() {
 				Expect(roleSynchronizer.client.Get(ctx,
 					client.ObjectKey{Namespace: namespace, Name: secretName},
 					&secret)).To(Succeed())
-				mock.ExpectBegin()
-				mock.ExpectExec(wantedLogStatementSuppressionStmt).
-					WillReturnResult(sqlmock.NewResult(0, 1))
-				mock.ExpectExec(wantedLogPreventionStmt).
-					WillReturnResult(sqlmock.NewResult(0, 1))
+				expectSuppressedLogging(mock)
 				alterStmt := fmt.Sprintf(
 					"ALTER ROLE \"%s\"  NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT NOLOGIN NOREPLICATION SUPERUSER "+
 						"CONNECTION LIMIT -1 PASSWORD '%s'",
@@ -407,6 +398,7 @@ var _ = Describe("Role synchronizer tests", func() {
 				mock.ExpectExec(alterStmt).WillReturnResult(sqlmock.NewResult(2, 3))
 				rows := mock.NewRows([]string{"xmin"}).AddRow("11")
 				mock.ExpectCommit()
+				mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 				lastTransactionQuery := "SELECT xmin FROM pg_catalog.pg_authid WHERE rolname = $1"
 				mock.ExpectQuery(lastTransactionQuery).WithArgs("role_to_test1").WillReturnRows(rows)
 				_, _, err := roleSynchronizer.synchronizeRoles(ctx, db, &managedConf, map[string]apiv1.PasswordState{
@@ -437,17 +429,14 @@ var _ = Describe("Role synchronizer tests", func() {
 			Expect(roleSynchronizer.client.Get(ctx,
 				client.ObjectKey{Namespace: namespace, Name: secretName},
 				&secret)).To(Succeed())
-			mock.ExpectBegin()
-			mock.ExpectExec(wantedLogStatementSuppressionStmt).
-				WillReturnResult(sqlmock.NewResult(0, 1))
-			mock.ExpectExec(wantedLogPreventionStmt).
-				WillReturnResult(sqlmock.NewResult(0, 1))
+			expectSuppressedLogging(mock)
 			alterStmt := fmt.Sprintf(
 				"ALTER ROLE \"%s\"  NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT NOLOGIN NOREPLICATION SUPERUSER "+
 					"CONNECTION LIMIT -1 PASSWORD '%s'",
 				"role_to_test1", "${SCRAM}")
 			mock.ExpectExec(alterStmt).WillReturnResult(sqlmock.NewResult(2, 3))
 			mock.ExpectCommit()
+			mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 			// xmin set to 12 where the old value was 11
 			rows := mock.NewRows([]string{"xmin"}).AddRow("13")
 			lastTransactionQuery := "SELECT xmin FROM pg_catalog.pg_authid WHERE rolname = $1"
@@ -481,17 +470,14 @@ var _ = Describe("Role synchronizer tests", func() {
 				Expect(roleSynchronizer.client.Get(ctx,
 					client.ObjectKey{Namespace: namespace, Name: secretName},
 					&secret)).To(Succeed())
-				mock.ExpectBegin()
-				mock.ExpectExec(wantedLogStatementSuppressionStmt).
-					WillReturnResult(sqlmock.NewResult(0, 1))
-				mock.ExpectExec(wantedLogPreventionStmt).
-					WillReturnResult(sqlmock.NewResult(0, 1))
+				expectSuppressedLogging(mock)
 				alterStmt := fmt.Sprintf(
 					"ALTER ROLE \"%s\"  NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT NOLOGIN NOREPLICATION SUPERUSER "+
 						"CONNECTION LIMIT -1 PASSWORD '%s'",
 					"role_to_test1", password)
 				mock.ExpectExec(alterStmt).WillReturnResult(sqlmock.NewResult(2, 3))
 				mock.ExpectCommit()
+				mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 				// xmin set to 12 where the old value was 11
 				rows := mock.NewRows([]string{"xmin"}).AddRow("13")
 				lastTransactionQuery := "SELECT xmin FROM pg_catalog.pg_authid WHERE rolname = $1"

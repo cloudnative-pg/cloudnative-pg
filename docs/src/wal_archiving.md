@@ -30,20 +30,16 @@ archiving plugin maintained by the CloudNativePG Community.
 For full documentation, configuration options, and best practices, see the
 [Barman Cloud Plugin documentation](https://cloudnative-pg.io/plugin-barman-cloud/docs/intro/).
 
-## Deprecation Notice: Native Barman Cloud
+## Removal Notice: Native Barman Cloud
 
-CloudNativePG still supports WAL archiving natively through the
-`.spec.backup.barmanObjectStore` field. While still functional, **this
-interface is deprecated**: CloudNativePG 1.31 is the last minor release that
-ships with it, and it is removed starting from 1.32.0.
+CloudNativePG no longer archives WAL files natively through the
+`.spec.backup.barmanObjectStore` field: CloudNativePG 1.31 was the last minor
+release shipping this interface, which has been removed in 1.32.0.
 
-:::info[Important]
-    All new deployments are strongly encouraged to adopt the plugin-based
-    architecture, which offers a more flexible and maintainable approach.
-:::
-
-If you are currently using the native `.spec.backup.barmanObjectStore`
-approach, refer to the official guide for a smooth transition:
+A cluster that still defines `.spec.backup.barmanObjectStore` must be migrated
+to the plugin-based architecture before upgrading the operator, as described in
+["Removal of the native Barman Cloud support"](installation_upgrade.md#removal-of-the-native-barman-cloud-support).
+Refer to the official guide for the transition:
 [Migrating from Built-in CloudNativePG Backup](https://cloudnative-pg.io/plugin-barman-cloud/docs/migration/).
 
 ## About the archive timeout

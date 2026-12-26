@@ -6,5 +6,8 @@ spec:
   schedule: "0 0 0 * * *"
   cluster:
     name: cluster-sample
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
 status:
   lastCheckTime:

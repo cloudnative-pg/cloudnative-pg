@@ -25,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/testutils/pgversions"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -52,8 +53,8 @@ var _ = Describe("ResolveFromCatalog", func() {
 			Spec: apiv1.ImageCatalogSpec{
 				Images: []apiv1.CatalogImage{
 					{
-						Image: "postgres:16",
-						Major: 16,
+						Image: pgversions.CurrentMajorImage,
+						Major: pgversions.CurrentMajor,
 						Extensions: []apiv1.ExtensionConfiguration{
 							{
 								Name: "postgis",
@@ -74,7 +75,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			{Name: "postgis"},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts).To(HaveLen(1))
 		Expect(exts[0].Name).To(Equal("postgis"))
@@ -92,7 +93,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts[0].ImageVolumeSource.Reference).To(Equal("postgis:custom"))
 		// Catalog defaults should still be preserved for non-overridden fields
@@ -109,7 +110,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts[0].ImageVolumeSource.PullPolicy).To(Equal(corev1.PullAlways))
 		Expect(exts[0].ImageVolumeSource.Reference).To(Equal("postgis:3.4"))
@@ -123,7 +124,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts[0].ExtensionControlPath).To(Equal([]string{"/custom/share"}))
 	})
@@ -136,7 +137,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts[0].DynamicLibraryPath).To(Equal([]string{"/custom/lib"}))
 	})
@@ -149,7 +150,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts[0].LdLibraryPath).To(Equal([]string{"/custom/ldpath"}))
 	})
@@ -162,7 +163,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts[0].BinPath).To(Equal([]string{"/custom/bin"}))
 	})
@@ -181,7 +182,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts[0].Env).To(Equal(envVars))
 	})
@@ -196,7 +197,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts).To(HaveLen(1))
 		Expect(exts[0].Name).To(Equal("pgvector"))
@@ -206,7 +207,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 	It("returns empty when no extensions are requested", func() {
 		cluster.Spec.PostgresConfiguration.Extensions = nil
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts).To(BeEmpty())
 	})
@@ -216,7 +217,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			{Name: "pgvector"},
 		}
 
-		_, err := ResolveFromCatalog(cluster, catalog, 16)
+		_, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("pgvector"))
 		Expect(err.Error()).To(ContainSubstring("ImageVolumeSource.Reference"))
@@ -228,7 +229,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			{Name: "postgis"},
 		}
 
-		_, err := ResolveFromCatalog(cluster, catalog, 16)
+		_, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("postgis"))
 		Expect(err.Error()).To(ContainSubstring("ImageCatalog/catalog"))
@@ -245,7 +246,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 16)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.CurrentMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts).To(HaveLen(2))
 		Expect(exts[0].Name).To(Equal("postgis"))
@@ -256,8 +257,8 @@ var _ = Describe("ResolveFromCatalog", func() {
 
 	It("uses empty catalog extensions when major version has no extensions", func() {
 		catalog.Spec.Images = append(catalog.Spec.Images, apiv1.CatalogImage{
-			Image: "postgres:15",
-			Major: 15,
+			Image: pgversions.PreviousMajorImage,
+			Major: pgversions.PreviousMajor,
 		})
 		cluster.Spec.PostgresConfiguration.Extensions = []apiv1.ExtensionConfiguration{
 			{
@@ -268,7 +269,7 @@ var _ = Describe("ResolveFromCatalog", func() {
 			},
 		}
 
-		exts, err := ResolveFromCatalog(cluster, catalog, 15)
+		exts, err := ResolveFromCatalog(cluster, catalog, pgversions.PreviousMajor)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exts).To(HaveLen(1))
 		Expect(exts[0].Name).To(Equal("pgvector"))
