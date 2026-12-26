@@ -52,8 +52,7 @@ func Promote(ctx context.Context, cli client.Client,
 	transitionInProgress := currentPrimary != "" && currentPrimary != targetPrimary
 	// A failover is not a switchover: it has no target yet (pending) or has
 	// chosen it. Promoting lets it proceed. There is nothing to cancel.
-	failoverInProgress := transitionInProgress &&
-		(targetPrimary == apiv1.PendingFailoverMarker || cluster.Status.Phase == apiv1.PhaseFailOver)
+	failoverInProgress := isFailoverInProgress(&cluster)
 	switchoverInProgress := transitionInProgress && !failoverInProgress
 
 	// The marker is not an instance: messages must not name it
@@ -67,6 +66,10 @@ func Promote(ctx context.Context, cli client.Client,
 			fmt.Printf("A switchover was canceled and the promotion of %s is already in progress\n", serverName)
 		case switchoverInProgress:
 			fmt.Printf("A switchover from %s to %s is already in progress\n", currentPrimary, serverName)
+			if cluster.IsInstanceFenced(serverName) {
+				fmt.Printf("%s is fenced: it cannot take the primary role until its fence is lifted\n", serverName)
+			}
+			printFencedPrimaryHint(&cluster)
 		default:
 			fmt.Printf("%s is already the primary node in the cluster\n", serverName)
 		}
@@ -121,11 +124,14 @@ func Promote(ctx context.Context, cli client.Client,
 	// The Pod exists, let's update the cluster's status with the new target primary.
 	// The status is read again when it is patched: what was decided above
 	// does not hold if the primary changed in the meantime.
+	// A fence set in the meantime makes the patch conflict, and the retry sees it.
 	primaryChanged := false
+	var fencingErr error
 	reconcileTargetPrimaryFunc := func(cluster *apiv1.Cluster) {
 		primaryChanged = cluster.Status.CurrentPrimary != currentPrimary ||
 			cluster.Status.TargetPrimary != targetPrimary
-		if primaryChanged {
+		fencingErr = fencingError(cluster, serverName, force)
+		if primaryChanged || fencingErr != nil {
 			return
 		}
 		if canceling {
@@ -143,9 +149,13 @@ func Promote(ctx context.Context, cli client.Client,
 	if err := status.PatchWithOptimisticLock(ctx, cli, &cluster, reconcileTargetPrimaryFunc); err != nil {
 		return err
 	}
+	// A changed primary comes first: the fence advice can be for a stale target
 	if primaryChanged {
 		return fmt.Errorf("the primary of cluster %s changed while promoting %s: "+
 			"nothing was done, check the status of the cluster and try again", clusterName, serverName)
+	}
+	if fencingErr != nil {
+		return fencingErr
 	}
 	if canceling {
 		fmt.Printf("The switchover to %s in cluster %s is canceled, node %s will be promoted back\n",
@@ -154,4 +164,61 @@ func Promote(ctx context.Context, cli client.Client,
 	}
 	fmt.Printf("Node %s in cluster %s will be promoted\n", serverName, clusterName)
 	return nil
+}
+
+// fencingError refuses to promote a fenced instance, or, unless forced, to
+// move the primary role away from a fenced primary
+func fencingError(cluster *apiv1.Cluster, serverName string, force bool) error {
+	if cluster.IsInstanceFenced(serverName) {
+		return fmt.Errorf("%s is fenced and cannot be promoted", serverName)
+	}
+	if force {
+		// The fenced primary may be lost with its node: the new primary takes
+		// the Lease once the old one stops renewing it
+		return nil
+	}
+	return fencedPrimaryError(cluster, serverName)
+}
+
+// isFailoverInProgress is true when a failover has no target yet (pending)
+// or has chosen it but the new primary has not taken the role yet
+func isFailoverInProgress(cluster *apiv1.Cluster) bool {
+	currentPrimary := cluster.Status.CurrentPrimary
+	targetPrimary := cluster.Status.TargetPrimary
+	return currentPrimary != "" && currentPrimary != targetPrimary &&
+		(targetPrimary == apiv1.PendingFailoverMarker || cluster.Status.Phase == apiv1.PhaseFailOver)
+}
+
+// fencedPrimary returns the current primary when it is fenced and keeps the
+// primary Lease, so that a switchover away from it cannot complete. It is
+// empty whenever the status does not tell it for sure: in a replica cluster
+// the designated primary holds no Lease, and a failed primary does not renew
+// it during a failover. The marker of a canceled switchover is not fenced
+// unless every instance is, and then the instance being promoted is fenced too.
+func fencedPrimary(cluster *apiv1.Cluster) string {
+	currentPrimary := cluster.Status.CurrentPrimary
+	if cluster.IsReplica() || currentPrimary == "" ||
+		isFailoverInProgress(cluster) || !cluster.IsInstanceFenced(currentPrimary) {
+		return ""
+	}
+	return currentPrimary
+}
+
+// fencedPrimaryError refuses to move the primary role away from a fenced primary
+func fencedPrimaryError(cluster *apiv1.Cluster, serverName string) error {
+	primary := fencedPrimary(cluster)
+	if primary == "" || primary == serverName {
+		return nil
+	}
+	return fmt.Errorf("the primary %s is fenced and keeps the primary role until the fence is lifted: "+
+		"wait until whoever set the fence lifts it (a cold backup lifts its own fence), then promote %s again. "+
+		"Use --force only if %s is lost", primary, serverName, primary)
+}
+
+// printFencedPrimaryHint explains why a requested switchover does not complete
+func printFencedPrimaryHint(cluster *apiv1.Cluster) {
+	if primary := fencedPrimary(cluster); primary != "" {
+		fmt.Printf("The primary %s is fenced: the switchover cannot complete while %s holds the primary Lease\n",
+			primary, primary)
+	}
 }

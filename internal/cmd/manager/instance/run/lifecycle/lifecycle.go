@@ -25,7 +25,9 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 
@@ -40,6 +42,10 @@ type PostgresLifecycle struct {
 	globalCtx            context.Context
 	globalCancel         context.CancelFunc
 	systemInitialization concurrency.MultipleExecuted
+
+	// postmasterExited is set when the postmaster of the current session
+	// exited, while the session can still run its cleanup
+	postmasterExited atomic.Bool
 }
 
 // NewPostgres creates a new PostgresLifecycle
@@ -162,6 +168,29 @@ func (i *PostgresLifecycle) Start(ctx context.Context) error {
 
 				// We execute the requested operation
 				restartNeeded, err := i.instance.HandleInstanceCommandRequests(ctx, req)
+				if errors.Is(err, postgres.ErrExitAfterLiftingFence) {
+					// The checks found no PID file and a clean shutdown, so the exit
+					// status of the fencing shutdown can still be on its way
+					if postMasterErrChan != nil {
+						select {
+						case exitStatus := <-postMasterErrChan:
+							pgStopHandler(exitStatus)
+						case <-time.After(5 * time.Second):
+						}
+					}
+					// A slow cleanup of the session can delay its exit status after the
+					// postmaster exited: PostgreSQL is stopped also in that case
+					if postMasterErrChan == nil || i.postmasterExited.Load() {
+						// PostgreSQL is stopped. Exiting releases the primary lease, and
+						// the next instance manager demotes this former primary.
+						contextLogger.Info("The fence was lifted on a former primary, exiting so that it restarts as a replica")
+						return nil
+					}
+					// A postmaster session is still active, for example one that was
+					// starting when the fence was set: restart as before
+					i.instance.SetFencing(false)
+					restartNeeded, err = true, nil
+				}
 				if err != nil {
 					contextLogger.Error(err, "while handling instance command request")
 				}
