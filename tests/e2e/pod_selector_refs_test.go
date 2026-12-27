@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/tests"
@@ -55,6 +56,48 @@ var _ = Describe("Pod selector refs for pg_hba", Label(tests.LabelPostgresConfig
 	Context("Dynamic pg_hba address resolution via podSelectorRefs", Ordered, func() {
 		const appLabelKey = "app"
 		const appLabelValue = "myapp-client"
+
+		// appPodIPs returns the IPs of the app pods that are not being
+		// deleted, failing unless there are exactly expectedPods of them and
+		// each has an IP. A pod has one IP per IP family of the Kubernetes
+		// cluster, so on a dual-stack cluster each pod has two.
+		appPodIPs := func(g Gomega, expectedPods int) []string {
+			var pods corev1.PodList
+			g.Expect(env.Client.List(env.Ctx, &pods,
+				client.InNamespace(namespace),
+				client.MatchingLabels{appLabelKey: appLabelValue},
+			)).To(Succeed())
+
+			var ips []string
+			var alivePods int
+			for i := range pods.Items {
+				if pods.Items[i].DeletionTimestamp != nil {
+					continue
+				}
+				alivePods++
+				g.Expect(pods.Items[i].Status.PodIPs).ToNot(BeEmpty())
+				for _, podIP := range pods.Items[i].Status.PodIPs {
+					ips = append(ips, podIP.IP)
+				}
+			}
+			g.Expect(alivePods).To(Equal(expectedPods))
+			return ips
+		}
+
+		// expectResolvedIPs waits until the cluster status lists exactly the
+		// IPs of expectedPods app pods, and returns those IPs.
+		expectResolvedIPs := func(expectedPods int) []string {
+			var ips []string
+			Eventually(func(g Gomega) {
+				cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(cluster.Status.PodSelectorRefs).To(HaveLen(1))
+				g.Expect(cluster.Status.PodSelectorRefs[0].Name).To(Equal("app-clients"))
+				ips = appPodIPs(g, expectedPods)
+				g.Expect(cluster.Status.PodSelectorRefs[0].IPs).To(ConsistOf(ips))
+			}, RetryTimeout).Should(Succeed())
+			return ips
+		}
 
 		BeforeAll(func() {
 			var err error
@@ -152,18 +195,10 @@ var _ = Describe("Pod selector refs for pg_hba", Label(tests.LabelPostgresConfig
 
 			var resolvedIPs []string
 			By("verifying cluster status contains resolved pod IPs", func() {
-				Eventually(func(g Gomega) {
-					cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
-					g.Expect(err).ToNot(HaveOccurred())
-					g.Expect(cluster.Status.PodSelectorRefs).To(HaveLen(1))
-					g.Expect(cluster.Status.PodSelectorRefs[0].Name).To(Equal("app-clients"))
-					g.Expect(cluster.Status.PodSelectorRefs[0].IPs).To(HaveLen(2))
-
-					resolvedIPs = cluster.Status.PodSelectorRefs[0].IPs
-				}, RetryTimeout).Should(Succeed())
+				resolvedIPs = expectResolvedIPs(2)
 			})
 
-			By("verifying pg_hba.conf contains expanded rules with /32 per pod IP", func() {
+			By("verifying pg_hba.conf contains an expanded host rule per pod IP", func() {
 				podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(podList.Items).To(HaveLen(1))
@@ -201,15 +236,10 @@ var _ = Describe("Pod selector refs for pg_hba", Label(tests.LabelPostgresConfig
 				err := env.Client.Delete(env.Ctx, pod)
 				Expect(err).ToNot(HaveOccurred())
 
-				// The cluster status should update to have only 1 IP
-				Eventually(func(g Gomega) {
-					cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
-					g.Expect(err).ToNot(HaveOccurred())
-					g.Expect(cluster.Status.PodSelectorRefs).To(HaveLen(1))
-					g.Expect(cluster.Status.PodSelectorRefs[0].IPs).To(HaveLen(1))
-				}, RetryTimeout).Should(Succeed())
+				// The cluster status should only contain the IPs of the remaining pod
+				remainingIPs := expectResolvedIPs(1)
 
-				// pg_hba should now have only 1 expanded rule
+				// pg_hba should now have one expanded rule per remaining IP
 				podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
 				Expect(err).ToNot(HaveOccurred())
 				instancePod := &podList.Items[0]
@@ -217,7 +247,7 @@ var _ = Describe("Pod selector refs for pg_hba", Label(tests.LabelPostgresConfig
 					"WHERE type = 'hostssl' AND auth_method = 'scram-sha-256' " +
 					"AND address IS NOT NULL AND (netmask = '255.255.255.255' OR netmask = 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')"
 				Eventually(pgasserts.QueryMatchExpectationPredicate(env, instancePod, postgres.PostgresDBName,
-					query, "1"),
+					query, fmt.Sprintf("%d", len(remainingIPs))),
 					RetryTimeout).Should(Succeed())
 			})
 		})
@@ -268,12 +298,7 @@ var _ = Describe("Pod selector refs for pg_hba", Label(tests.LabelPostgresConfig
 
 			By("verifying the new rule is expanded in pg_hba", func() {
 				// app-client-2 should still be running
-				Eventually(func(g Gomega) {
-					cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
-					g.Expect(err).ToNot(HaveOccurred())
-					g.Expect(cluster.Status.PodSelectorRefs).To(HaveLen(1))
-					g.Expect(cluster.Status.PodSelectorRefs[0].IPs).To(HaveLen(1))
-				}, RetryTimeout).Should(Succeed())
+				remainingIPs := expectResolvedIPs(1)
 
 				podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
 				Expect(err).ToNot(HaveOccurred())
@@ -283,7 +308,7 @@ var _ = Describe("Pod selector refs for pg_hba", Label(tests.LabelPostgresConfig
 					"WHERE type = 'host' AND auth_method = 'trust' " +
 					"AND address IS NOT NULL AND (netmask = '255.255.255.255' OR netmask = 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')"
 				Eventually(pgasserts.QueryMatchExpectationPredicate(env, instancePod, postgres.PostgresDBName,
-					query, "1"),
+					query, fmt.Sprintf("%d", len(remainingIPs))),
 					RetryTimeout).Should(Succeed())
 			})
 		})

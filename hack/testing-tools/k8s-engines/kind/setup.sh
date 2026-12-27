@@ -39,6 +39,9 @@ source "${COMMON_DIR}/40-utils-registry.sh"
 NODES=${NODES:-3}
 ENABLE_APISERVER_AUDIT=${ENABLE_APISERVER_AUDIT:-}
 ENABLE_FLUENTD=${ENABLE_FLUENTD:-false}
+# IP family of the Kind cluster: ipv4, ipv6 or dual (Kind picks the default
+# pod and service subnets for each family)
+IP_FAMILY=${IP_FAMILY:-dual}
 
 # --------------------------------------------------------
 
@@ -50,6 +53,14 @@ function create_cluster_kind() {
   local k8s_version=$1
   local cluster_name=$2
 
+  case "${IP_FAMILY}" in
+  ipv4 | ipv6 | dual) ;;
+  *)
+    echo "ERROR: IP_FAMILY must be one of ipv4, ipv6 or dual, got: ${IP_FAMILY}" >&2
+    exit 1
+    ;;
+  esac
+
   # Generate Kind cluster configuration
   config_file="${TEMP_DIR}/kind-config.yaml"
   cat >"${config_file}" <<-EOF
@@ -57,6 +68,7 @@ kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 networking:
   apiServerAddress: "0.0.0.0"
+  ipFamily: ${IP_FAMILY}
 
 # add to the apiServer certSANs the name of the docker (dind) service in order to be able to reach the cluster through it
 kubeadmConfigPatchesJSON6902:
