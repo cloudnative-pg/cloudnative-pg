@@ -602,6 +602,18 @@ are the ones directly set by PgBouncer.
 - [`client_idle_timeout`](https://www.pgbouncer.org/config.html#client_idle_timeout)
 - [`client_login_timeout`](https://www.pgbouncer.org/config.html#client_login_timeout)
 - [`client_tls_ciphers`](https://www.pgbouncer.org/config.html#client_tls_ciphers)
+- [`client_tls_protocols`](https://www.pgbouncer.org/config.html#client_tls_protocols):
+  requires `client_tls_sslmode` to be set to `require`, `verify-ca`, or
+  `verify-full`. With the default `prefer` mode, clients could still connect
+  without TLS, regardless of the protocol versions allowed. For example, to
+  accept only TLS 1.3 connections from clients:
+
+  ```yaml
+  pgbouncer:
+    parameters:
+      client_tls_protocols: tlsv1.3
+      client_tls_sslmode: require
+  ```
 - [`client_tls_sslmode`](https://www.pgbouncer.org/config.html#client_tls_sslmode)
 - [`client_tls13_ciphers`](https://www.pgbouncer.org/config.html#client_tls13_ciphers) (1.25+)
 - [`default_pool_size`](https://www.pgbouncer.org/config.html#default_pool_size)
@@ -668,7 +680,8 @@ service.
     Every PgBouncer pod has the same configuration, aligned
     with the parameters in the specification. A mistake in these
     parameters might disrupt the operability of the whole pooler.
-    The operator doesn't validate the value of any option.
+    Except for the `client_tls_sslmode` requirement of `client_tls_protocols`
+    described above, the operator doesn't validate the value of any option.
 :::
 
 ## Monitoring
