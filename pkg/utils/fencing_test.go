@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 package utils
 
 import (
+	"context"
 	"encoding/json"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,6 +35,40 @@ var _ = Describe("Fencing annotation handling", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return string(s)
 	}
+
+	When("the instance name is empty or blank", func() {
+		It("should reject it when fencing and leave the annotation unchanged", func() {
+			for _, instanceName := range []string{"", " ", "  "} {
+				clusterMeta := metav1.ObjectMeta{Annotations: map[string]string{FencedInstanceAnnotation: jsonMarshal("cluster-example-1")}}
+				modified, err := AddFencedInstance(instanceName, &clusterMeta)
+				Expect(err).To(MatchError(ErrorEmptyFencedInstanceName))
+				Expect(modified).To(BeFalse())
+				Expect(clusterMeta.Annotations).To(HaveKeyWithValue(FencedInstanceAnnotation, jsonMarshal("cluster-example-1")))
+			}
+		})
+
+		It("should reject it when unfencing and leave the annotation unchanged", func() {
+			for _, instanceName := range []string{"", " ", "  "} {
+				clusterMeta := metav1.ObjectMeta{Annotations: map[string]string{FencedInstanceAnnotation: jsonMarshal("cluster-example-1")}}
+				modified, err := removeFencedInstance(instanceName, &clusterMeta)
+				Expect(err).To(MatchError(ErrorEmptyFencedInstanceName))
+				Expect(modified).To(BeFalse())
+				Expect(clusterMeta.Annotations).To(HaveKeyWithValue(FencedInstanceAnnotation, jsonMarshal("cluster-example-1")))
+			}
+		})
+
+		It("should reject the whole list in the executor before using the client", func() {
+			clusterMeta := metav1.ObjectMeta{Annotations: map[string]string{FencedInstanceAnnotation: jsonMarshal("cluster-example-1")}}
+			executor := &FencingMetadataExecutor{
+				cluster: &clusterMeta,
+				fenceFunc: AddFencedInstance,
+				instanceNames: []string{"cluster-example-2", " "},
+			}
+			err := executor.Execute(context.Background())
+			Expect(err).To(MatchError(ErrorEmptyFencedInstanceName))
+			Expect(clusterMeta.Annotations).To(HaveKeyWithValue(FencedInstanceAnnotation, jsonMarshal("cluster-example-1")))
+		})
+	})
 
 	When("An instance is already fenced", func() {
 		It("should correctly remove it when unfenced", func() {
