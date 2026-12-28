@@ -229,6 +229,107 @@ the changes that are pending on it: the `PendingRestart` condition goes back to
     pending restart instead, which covers both steps.
 :::
 
+### Maintenance windows
+
+Instead of authorizing each restart by hand, you can let the operator do it
+inside weekly maintenance windows, by listing them in the
+`.spec.maintenanceWindows` stanza of a cluster that requires the
+`BeforeRollout` approval:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-example
+spec:
+  instances: 3
+
+  rolloutStrategy:
+    approval: BeforeRollout
+
+  maintenanceWindows:
+    - daysOfWeek: [0, 6]
+      startAt: "02:00"
+      endAt: "08:00"
+    - daysOfWeek: [3]
+      startAt: "22:00"
+      endAt: "04:00"
+      reservedHours: 2
+
+  storage:
+    size: 1Gi
+```
+
+Each window is defined by:
+
+- `daysOfWeek`: the days in which the window starts, where `0` is Sunday and
+  `6` is Saturday;
+- `startAt` and `endAt`: the times of the day, as `HH:MM`, at which the window
+  starts and ends; when `endAt` is not after `startAt`, the window ends on the
+  following day;
+- `reservedHours`: the final hours of the window in which the operator does
+  not authorize a restart, three by default (see below).
+
+Days and times are in UTC. A window must last at least six hours, and its
+reserved hours must be shorter than the window. Maintenance windows require
+`.spec.rolloutStrategy.approval` to be `BeforeRollout`.
+
+While a window is open, outside its reserved hours, the operator authorizes the
+restart that is pending, exactly as if you had authorized it yourself: the
+instances are then updated as described in
+[Authorizing a restart](#authorizing-a-restart). Outside the windows, a pending
+restart waits, the instances keep running as they are, and the
+`PendingRestart` condition stays `True`. When the operator authorizes a
+restart, it emits a `MaintenanceWindowApproval` event on the cluster.
+
+The `kubectl cnpg status` command shows the pending restart and, when it is
+waiting for a maintenance window, the moment that window opens:
+
+```output
+Pending restart
+Reason:    Postgres needs a restart to apply some configuration changes
+Since:     2026-12-18 10:00:00 +0000 UTC
+Approval:  waiting for the next maintenance window, at 2026-12-19T02:00:00Z (in 16h0m0s; kubectl cnpg restart cluster-example to approve it now)
+```
+
+Once the operator has authorized a restart, it goes on until all the instances
+are updated, even if the window ends in the meantime, so that the cluster is not
+left with only a part of its instances updated. This is why the last hours of a
+window are reserved: they leave time to the updates in progress to complete.
+A change that requires a restart and is made while an update is in progress
+becomes part of it, and does not wait for the next window. An update in
+progress has no time limit: when it cannot complete, for example because an
+instance does not become ready, the cluster keeps waiting for it.
+
+To apply a pending restart without waiting for a window, authorize it as
+described above: the manual authorization keeps working with maintenance
+windows, whatever the time. To prevent the operator from authorizing a restart,
+remove the `maintenanceWindows` stanza, or change the windows so that none is
+open, before the restart becomes pending: an authorization already given
+cannot be withdrawn.
+
+The operator records its authorization in the `status.restartAuthorizedAt`
+field of the cluster, and never changes the `cnpg.io/restartAuthorizedAt`
+annotation, which is meant for you. Either of them authorizes the pending
+restart.
+
+All the clusters sharing a maintenance window start their updates when it
+opens. To spread them, set the `CLUSTERS_ROLLOUT_DELAY` and
+`INSTANCES_ROLLOUT_DELAY` options in the
+[operator configuration](operator_conf.md#available-options).
+
+:::info[Important]
+    Maintenance windows only decide when a pending restart is authorized, so
+    they do not apply to what is not subject to approval:
+    a restart that you explicitly request, the
+    [update of the operator](#updating-the-operator), the in-place resize of
+    the resources of the Pods, and a
+    [major version upgrade](#major-version-upgrades). An instance that is
+    created outside a window, for example to replace a failed one or to scale
+    up the cluster, uses the current definition of the cluster, including the
+    new PostgreSQL and extension images that are waiting for a window.
+:::
+
 ### Updating the operator
 
 The updates of the instance manager caused by a new version of the operator are
@@ -245,7 +346,8 @@ An [offline in-place major upgrade](postgres_upgrades.md#offline-in-place-major-
 is not subject to approval. As soon as you request a higher major version, the
 operator stops all the Pods of the cluster, replicas included, and starts the
 upgrade, even if the approval is `BeforeRollout`. While the upgrade is running,
-the `PendingRestart` condition is not updated.
+the `PendingRestart` condition is not updated. For the same reason, it does not
+wait for a [maintenance window](#maintenance-windows) either.
 
 :::warning
     Changing the image of a cluster to a new major version is not gated like

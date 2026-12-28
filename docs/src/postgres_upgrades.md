@@ -118,7 +118,9 @@ For details on supported image tags, see
     The upgrade starts as soon as the new major version is requested, even
     when the cluster
     [requires the approval of rollouts](rolling_update.md#approving-rollouts)
-    (`.spec.rolloutStrategy.approval: BeforeRollout`).
+    (`.spec.rolloutStrategy.approval: BeforeRollout`), and it does not wait for
+    the [maintenance windows](rolling_update.md#maintenance-windows) of the
+    cluster.
 :::
 
 :::warning

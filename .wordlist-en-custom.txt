@@ -314,6 +314,7 @@ LoadBalancer
 LocalObjectReference
 MAPPEDMETRIC
 MVCC
+MaintenanceWindow
 ManagedConfiguration
 ManagedRoles
 ManagedRolesStatus
@@ -1225,6 +1226,7 @@ lt
 lz
 mTLS
 macOS
+maintenancewindow
 majorVersion
 majorVersionUpgradeFromImage
 malcolm

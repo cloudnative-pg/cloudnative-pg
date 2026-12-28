@@ -80,6 +80,7 @@ and the following suite of E2E tests are performed on that cluster:
      * Rolling updates when changing PostgreSQL images
      * Rolling updates when changing ImageCatalog/ClusterImageCatalog images
      * Rolling updates on hot standby sensitive parameter changes
+     * Approval of pending restarts by maintenance windows
      * Database initialization via InitDB
 
 * **Pod Scheduling:**

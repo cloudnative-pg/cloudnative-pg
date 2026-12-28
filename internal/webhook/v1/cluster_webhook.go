@@ -182,6 +182,7 @@ func (v *ClusterCustomValidator) validate(r *apiv1.Cluster) (allErrs field.Error
 		v.validateImagePullPolicy,
 		v.validateRecoveryTarget,
 		v.validatePrimaryUpdateStrategy,
+		v.validateMaintenanceWindows,
 		v.validateMinSyncReplicas,
 		v.validateMaxSyncReplicas,
 		v.validateStorageSize,
@@ -1762,6 +1763,38 @@ func validateTargetExclusiveness(recoveryTarget *apiv1.RecoveryTarget) field.Err
 			recoveryTarget,
 			"Recovery target options are mutually exclusive"))
 	}
+	return result
+}
+
+// validateMaintenanceWindows checks that the maintenance windows are long
+// enough, and that the rollouts wait for an approval: the windows only
+// approve the restarts that are waiting for it
+func (v *ClusterCustomValidator) validateMaintenanceWindows(r *apiv1.Cluster) field.ErrorList {
+	var result field.ErrorList
+	path := field.NewPath("spec", "maintenanceWindows")
+
+	if len(r.Spec.MaintenanceWindows) > 0 && !r.IsRolloutApprovalRequired() {
+		result = append(result, field.Invalid(
+			path,
+			r.Spec.MaintenanceWindows,
+			"maintenance windows require 'spec.rolloutStrategy.approval' to be 'BeforeRollout'"))
+	}
+
+	for i, window := range r.Spec.MaintenanceWindows {
+		if window.GetLength() < apiv1.MaintenanceWindowMinimumLength {
+			result = append(result, field.Invalid(
+				path.Index(i),
+				window,
+				fmt.Sprintf("a maintenance window lasts at least %s", apiv1.MaintenanceWindowMinimumLength)))
+		}
+		if window.GetReservedTime() >= window.GetLength() {
+			result = append(result, field.Invalid(
+				path.Index(i).Child("reservedHours"),
+				window.ReservedHours,
+				"the reserved hours must be shorter than the maintenance window"))
+		}
+	}
+
 	return result
 }
 

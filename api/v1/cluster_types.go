@@ -482,6 +482,17 @@ type ClusterSpec struct {
 	// +optional
 	RolloutStrategy *RolloutStrategy `json:"rolloutStrategy,omitempty"`
 
+	// The weekly windows in which the operator approves, on behalf of the
+	// user, the restarts of PostgreSQL and the rollouts of the instances that
+	// wait for an approval. A pending restart is approved in the first part
+	// of a window, before its `reservedHours`, and once approved it goes on
+	// until every instance is updated, even after the end of the window.
+	// Outside the windows a pending restart waits, and can still be approved
+	// by hand. They require `.spec.rolloutStrategy.approval` to be
+	// `BeforeRollout`.
+	// +optional
+	MaintenanceWindows []MaintenanceWindow `json:"maintenanceWindows,omitempty"`
+
 	// The configuration to be used for backups
 	// +optional
 	Backup *BackupConfiguration `json:"backup,omitempty"`
@@ -1127,6 +1138,14 @@ type ClusterStatus struct {
 	// +optional
 	TargetPrimaryTimestamp string `json:"targetPrimaryTimestamp,omitempty"`
 
+	// The moment the `PendingRestart` condition last became true, when the
+	// operator has approved the restart on behalf of the user, because
+	// a maintenance window was open. It authorizes a restart exactly as the
+	// `cnpg.io/restartAuthorizedAt` annotation does, which is the way users
+	// approve a restart by hand. It is written by the operator only.
+	// +optional
+	RestartAuthorizedAt *metav1.Time `json:"restartAuthorizedAt,omitempty"`
+
 	// The integration needed by poolers referencing the cluster
 	// +optional
 	PoolerIntegrations *PoolerIntegrations `json:"poolerIntegrations,omitempty"`
@@ -1571,6 +1590,35 @@ type NodeMaintenanceWindow struct {
 	// +optional
 	// +kubebuilder:default:=false
 	InProgress bool `json:"inProgress,omitempty"`
+}
+
+// MaintenanceWindow is a weekly time window in which the operator approves
+// the pending restarts. Days and times are in UTC.
+type MaintenanceWindow struct {
+	// The days of the week in which the window starts, where 0 is Sunday
+	// and 6 is Saturday
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:items:Minimum=0
+	// +kubebuilder:validation:items:Maximum=6
+	// +listType=set
+	DaysOfWeek []int `json:"daysOfWeek"`
+
+	// The time of the day the window starts at, as `HH:MM`
+	// +kubebuilder:validation:Pattern=`^([01][0-9]|2[0-3]):[0-5][0-9]$`
+	StartAt string `json:"startAt"`
+
+	// The time of the day the window ends at, as `HH:MM`. When it is not
+	// after `startAt`, the window ends on the following day.
+	// +kubebuilder:validation:Pattern=`^([01][0-9]|2[0-3]):[0-5][0-9]$`
+	EndAt string `json:"endAt"`
+
+	// The final hours of the window in which no restart is approved, left to
+	// the updates in progress to complete. It must be shorter than the window.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=23
+	// +kubebuilder:default:=3
+	// +optional
+	ReservedHours *int32 `json:"reservedHours,omitempty"`
 }
 
 // PrimaryUpdateStrategy contains the strategy to follow when upgrading

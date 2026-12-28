@@ -267,6 +267,10 @@ cluster, including:
   instance manager; in the case of a standby, the `Current LSN` field corresponds
   to the latest write-ahead log location that has been replayed during recovery
   (replay LSN).
+- **pending restart**: for the clusters that
+  [require the approval of rollouts](rolling_update.md#approving-rollouts), what
+  is waiting to be authorized, since when, and whether it is waiting for you or
+  for the next [maintenance window](rolling_update.md#maintenance-windows)
 
 :::info[Important]
     The status information above is taken at different times and at different

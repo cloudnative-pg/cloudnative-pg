@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
@@ -341,5 +342,107 @@ var _ = Describe("printPluginStatus", func() {
 			Expect(capturePluginStatus(name)).ToNot(ContainSubstring(name),
 				"capability %s has no label in printPluginStatus", name)
 		}
+	})
+})
+
+var _ = Describe("getPendingRestartLines", func() {
+	pendingSince := time.Date(2026, 12, 19, 1, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	weekend := apiv1.MaintenanceWindow{DaysOfWeek: []int{0, 6}, StartAt: "02:00", EndAt: "08:00"}
+
+	newCluster := func(windows ...apiv1.MaintenanceWindow) *apiv1.Cluster {
+		return &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example"},
+			Spec: apiv1.ClusterSpec{
+				RolloutStrategy:    &apiv1.RolloutStrategy{Approval: apiv1.RolloutApprovalBeforeRollout},
+				MaintenanceWindows: windows,
+			},
+			Status: apiv1.ClusterStatus{
+				Conditions: []metav1.Condition{{
+					Type:               string(apiv1.ConditionPendingRestart),
+					Status:             metav1.ConditionTrue,
+					Message:            "a parameter changed",
+					LastTransitionTime: metav1.NewTime(pendingSince),
+				}},
+			},
+		}
+	}
+
+	lineValue := func(lines []pendingRestartLine, name string) string {
+		GinkgoHelper()
+		for _, line := range lines {
+			if line.name == name {
+				return line.value
+			}
+		}
+		Fail("no " + name + " line")
+		return ""
+	}
+
+	approval := func(lines []pendingRestartLine) string {
+		GinkgoHelper()
+		return lineValue(lines, "Approval")
+	}
+
+	It("is empty when the approval is not required", func() {
+		cluster := newCluster()
+		cluster.Spec.RolloutStrategy.Approval = apiv1.RolloutApprovalNotRequired
+		Expect(getPendingRestartLines(cluster, now)).To(BeEmpty())
+	})
+
+	It("is empty when nothing is pending", func() {
+		cluster := newCluster()
+		cluster.Status.Conditions[0].Status = metav1.ConditionFalse
+		Expect(getPendingRestartLines(cluster, now)).To(BeEmpty())
+
+		cluster.Status.Conditions = nil
+		Expect(getPendingRestartLines(cluster, now)).To(BeEmpty())
+	})
+
+	It("tells the reason and since when", func() {
+		lines := getPendingRestartLines(newCluster(), now)
+		Expect(lineValue(lines, "Reason")).To(Equal("a parameter changed"))
+		Expect(lineValue(lines, "Since")).To(ContainSubstring("2026-12-19 01:00:00"))
+	})
+
+	It("waits for the user without maintenance windows", func() {
+		Expect(approval(getPendingRestartLines(newCluster(), now))).
+			To(Equal("waiting for the user (kubectl cnpg restart cluster-example)"))
+	})
+
+	It("tells that the user approved", func() {
+		cluster := newCluster()
+		cluster.Annotations = map[string]string{
+			utils.RestartAuthorizedAtAnnotationName: pendingSince.Format(time.RFC3339),
+		}
+		Expect(approval(getPendingRestartLines(cluster, now))).To(Equal("authorized by the user"))
+	})
+
+	It("tells that the maintenance windows approved", func() {
+		cluster := newCluster(weekend)
+		cluster.Status.RestartAuthorizedAt = &metav1.Time{Time: pendingSince}
+		Expect(approval(getPendingRestartLines(cluster, now))).
+			To(Equal("authorized by the maintenance windows"))
+	})
+
+	It("tells when the next maintenance window opens", func() {
+		// 2026-12-19 is a Saturday
+		Expect(approval(getPendingRestartLines(newCluster(weekend), now))).To(Equal(
+			"waiting for the next maintenance window, at 2026-12-19T02:00:00Z (in 16h0m0s; " +
+				"kubectl cnpg restart cluster-example to approve it now)"))
+	})
+
+	It("tells that the operator is about to approve when a window is open", func() {
+		open := time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)
+		Expect(approval(getPendingRestartLines(newCluster(weekend), open))).
+			To(Equal("a maintenance window is open, waiting for the operator to approve it"))
+	})
+
+	It("tells that no window leaves time to approve", func() {
+		unusable := weekend
+		unusable.ReservedHours = ptr.To(int32(6))
+		Expect(approval(getPendingRestartLines(newCluster(unusable), now))).To(Equal(
+			"waiting for the user, no maintenance window leaves time to approve it " +
+				"(kubectl cnpg restart cluster-example to approve it now)"))
 	})
 })

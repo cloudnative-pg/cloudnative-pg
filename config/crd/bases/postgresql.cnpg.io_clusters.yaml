@@ -3429,6 +3429,57 @@ spec:
                 - debug
                 - trace
                 type: string
+              maintenanceWindows:
+                description: |-
+                  The weekly windows in which the operator approves, on behalf of the
+                  user, the restarts of PostgreSQL and the rollouts of the instances that
+                  wait for an approval. A pending restart is approved in the first part
+                  of a window, before its `reservedHours`, and once approved it goes on
+                  until every instance is updated, even after the end of the window.
+                  Outside the windows a pending restart waits, and can still be approved
+                  by hand. They require `.spec.rolloutStrategy.approval` to be
+                  `BeforeRollout`.
+                items:
+                  description: |-
+                    MaintenanceWindow is a weekly time window in which the operator approves
+                    the pending restarts. Days and times are in UTC.
+                  properties:
+                    daysOfWeek:
+                      description: |-
+                        The days of the week in which the window starts, where 0 is Sunday
+                        and 6 is Saturday
+                      items:
+                        maximum: 6
+                        minimum: 0
+                        type: integer
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    endAt:
+                      description: |-
+                        The time of the day the window ends at, as `HH:MM`. When it is not
+                        after `startAt`, the window ends on the following day.
+                      pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                      type: string
+                    reservedHours:
+                      default: 3
+                      description: |-
+                        The final hours of the window in which no restart is approved, left to
+                        the updates in progress to complete. It must be shorter than the window.
+                      format: int32
+                      maximum: 23
+                      minimum: 0
+                      type: integer
+                    startAt:
+                      description: The time of the day the window starts at, as `HH:MM`
+                      pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                      type: string
+                  required:
+                  - daysOfWeek
+                  - endAt
+                  - startAt
+                  type: object
+                type: array
               managed:
                 description: The configuration that is used by the portions of PostgreSQL
                   that are managed by the instance manager
@@ -7832,6 +7883,15 @@ spec:
                 items:
                   type: string
                 type: array
+              restartAuthorizedAt:
+                description: |-
+                  The moment the `PendingRestart` condition last became true, when the
+                  operator has approved the restart on behalf of the user, because
+                  a maintenance window was open. It authorizes a restart exactly as the
+                  `cnpg.io/restartAuthorizedAt` annotation does, which is the way users
+                  approve a restart by hand. It is written by the operator only.
+                format: date-time
+                type: string
               secretsResourceVersion:
                 description: |-
                   The list of resource versions of the secrets
