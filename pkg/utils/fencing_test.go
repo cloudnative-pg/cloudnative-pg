@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -64,7 +65,7 @@ var _ = Describe("Fencing annotation handling", func() {
 				fenceFunc: AddFencedInstance,
 				instanceNames: []string{"cluster-example-2", " "},
 			}
-			err := executor.Execute(context.Background())
+			err := executor.Execute(context.Background(), types.NamespacedName{Name: "cluster-example", Namespace: "default"})
 			Expect(err).To(MatchError(ErrorEmptyFencedInstanceName))
 			Expect(clusterMeta.Annotations).To(HaveKeyWithValue(FencedInstanceAnnotation, jsonMarshal("cluster-example-1")))
 		})
