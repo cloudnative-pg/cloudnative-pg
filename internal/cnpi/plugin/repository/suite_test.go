@@ -22,6 +22,7 @@ package repository
 import (
 	"context"
 	"net"
+	"sync"
 	"testing"
 
 	"github.com/cloudnative-pg/cnpg-i/pkg/identity"
@@ -81,9 +82,11 @@ func (i identityImplementation) Probe(
 }
 
 type unitTestProtocol struct {
+	mux          sync.Mutex
 	name         string
 	mockHandlers []*mockHandler
 	server       *grpc.Server
+	listener     *bufconn.Listener
 }
 
 type mockHandler struct {
@@ -102,7 +105,12 @@ func (h *mockHandler) Close() error {
 }
 
 func (p *unitTestProtocol) Dial(ctx context.Context) (connection.Handler, error) {
-	listener := bufconn.Listen(1024 * 1024)
+	p.mux.Lock()
+	defer p.mux.Unlock()
+	if p.listener == nil {
+		p.listener = bufconn.Listen(1024 * 1024)
+	}
+	listener := p.listener
 
 	if len(p.mockHandlers) == 0 {
 		p.server = grpc.NewServer()

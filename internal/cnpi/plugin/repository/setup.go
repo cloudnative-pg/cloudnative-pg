@@ -22,6 +22,7 @@ package repository
 import (
 	"context"
 	"crypto/tls"
+	"math"
 	"os"
 	"path"
 	"sync"
@@ -62,6 +63,7 @@ type Interface interface {
 type data struct {
 	mux                  sync.Mutex
 	pluginConnectionPool map[string]*puddle.Pool[connection.Interface]
+	poolSize             int32
 }
 
 // pluginSetupOptions are the options to be used when setting up
@@ -72,9 +74,7 @@ type pluginSetupOptions struct {
 	forceRegistration bool
 }
 
-// maxPoolSize is the maximum number of connections in a plugin's connection
-// pool
-const maxPoolSize = 5
+const defaultMaxPoolSize = 5
 
 func pluginConnectionConstructor(name string, protocol connection.Protocol) puddle.Constructor[connection.Interface] {
 	return func(ctx context.Context) (connection.Interface, error) {
@@ -142,7 +142,7 @@ func (r *data) setPluginProtocol(name string, protocol connection.Protocol, opts
 		&puddle.Config[connection.Interface]{
 			Constructor: pluginConnectionConstructor(name, protocol),
 			Destructor:  pluginConnectionDestructor,
-			MaxSize:     maxPoolSize,
+			MaxSize:     r.effectivePoolSize(),
 		},
 	)
 	if err != nil {
@@ -220,9 +220,32 @@ func (r *data) RegisterUnixSocketPluginsInPath(pluginsPath string) ([]string, er
 	return pluginsNames, errors
 }
 
-// New creates a new plugin repository
+func (r *data) effectivePoolSize() int32 {
+	if r.poolSize < defaultMaxPoolSize {
+		return defaultMaxPoolSize
+	}
+	return r.poolSize
+}
+
+func poolSizeForMaxConcurrentReconciles(maxConcurrentReconciles int) int32 {
+	if maxConcurrentReconciles > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if maxConcurrentReconciles < defaultMaxPoolSize {
+		return defaultMaxPoolSize
+	}
+	return int32(maxConcurrentReconciles)
+}
+
+// New creates a plugin repository with the default per-plugin pool limit.
 func New() Interface {
-	return &data{}
+	return &data{poolSize: defaultMaxPoolSize}
+}
+
+// NewWithMaxConcurrentReconciles sizes each plugin pool for the controller concurrency,
+// keeping the default limit as a minimum. Connections are opened on demand.
+func NewWithMaxConcurrentReconciles(maxConcurrentReconciles int) Interface {
+	return &data{poolSize: poolSizeForMaxConcurrentReconciles(maxConcurrentReconciles)}
 }
 
 // Close closes all the connections to the plugins

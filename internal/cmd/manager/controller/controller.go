@@ -267,7 +267,7 @@ func RunController(
 		return err
 	}
 
-	pluginRepository := repository.New()
+	pluginRepository := repository.NewWithMaxConcurrentReconciles(maxConcurrentReconciles)
 	if _, err := pluginRepository.RegisterUnixSocketPluginsInPath(
 		conf.PluginSocketDir,
 	); err != nil {
