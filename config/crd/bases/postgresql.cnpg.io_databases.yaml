@@ -632,6 +632,18 @@ spec:
                   - name
                   type: object
                 type: array
+              strategy:
+                description: |-
+                  Maps to the `STRATEGY` parameter of `CREATE DATABASE`. This setting
+                  cannot be changed. How the template is copied: `wal_log` (the
+                  PostgreSQL default) or `file_copy`. Available from PostgreSQL 15.
+                enum:
+                - wal_log
+                - file_copy
+                type: string
+                x-kubernetes-validations:
+                - message: strategy is immutable
+                  rule: self == oldSelf
               tablespace:
                 description: |-
                   Maps to the `TABLESPACE` parameter of `CREATE DATABASE`.
