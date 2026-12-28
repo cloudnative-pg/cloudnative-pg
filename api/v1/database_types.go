@@ -202,6 +202,34 @@ type DatabaseSpec struct {
 	// `grant` (default) or `revoke`, mirroring the existing usage model.
 	// +optional
 	Permissions *DatabasePermissionsSpec `json:"permissions,omitempty"`
+
+	// The default values of the run-time configuration parameters for the
+	// sessions of this database. Maps to the `SET` and `RESET` commands of
+	// `ALTER DATABASE`. A parameter that is not listed is left untouched,
+	// and removing an entry from the list does not reset the parameter:
+	// set `ensure` to `absent` to do that.
+	// +optional
+	Settings []SettingSpec `json:"settings,omitempty"`
+}
+
+// SettingSpec configures the default value of a PostgreSQL run-time
+// configuration parameter
+type SettingSpec struct {
+	// Name of the configuration parameter
+	Name string `json:"name"`
+
+	// Value of the configuration parameter, written as in `postgresql.conf`.
+	// It is ignored when `ensure` is `absent`.
+	// +optional
+	Value string `json:"value,omitempty"`
+
+	// Specifies whether the default value should be present or absent. If
+	// set to `present`, the default value of the parameter is set. If set
+	// to `absent`, it is reset.
+	// +kubebuilder:default:="present"
+	// +kubebuilder:validation:Enum=present;absent
+	// +optional
+	Ensure EnsureOption `json:"ensure,omitempty"`
 }
 
 // DatabasePermissionsSpec groups the privileges that can be granted or revoked
@@ -423,6 +451,10 @@ type DatabaseStatus struct {
 	// one entry per privilege and role (`all` is reported expanded)
 	// +optional
 	Permissions []DatabasePermissionStatus `json:"permissions,omitempty"`
+
+	// Settings is the status of the managed settings
+	// +optional
+	Settings []DatabaseObjectStatus `json:"settings,omitempty"`
 }
 
 // DatabasePermissionStatus is the status of a single privilege granted to

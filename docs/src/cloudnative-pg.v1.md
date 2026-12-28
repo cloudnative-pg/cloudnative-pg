@@ -1124,6 +1124,7 @@ _Appears in:_
 | `fdws` _[FDWSpec](#fdwspec) array_ | The list of foreign data wrappers to be managed in the database |  |  |  |
 | `servers` _[ServerSpec](#serverspec) array_ | The list of foreign servers to be managed in the database |  |  |  |
 | `permissions` _[DatabasePermissionsSpec](#databasepermissionsspec)_ | Permissions defines the privileges to grant or revoke on the database<br />itself, keyed by privilege. Each entry carries a role name and a type of<br />`grant` (default) or `revoke`, mirroring the existing usage model. |  |  |  |
+| `settings` _[SettingSpec](#settingspec) array_ | The default values of the run-time configuration parameters for the<br />sessions of this database. Maps to the `SET` and `RESET` commands of<br />`ALTER DATABASE`. A parameter that is not listed is left untouched,<br />and removing an entry from the list does not reset the parameter:<br />set `ensure` to `absent` to do that. |  |  |  |
 
 
 #### DatabaseStatus
@@ -1148,6 +1149,7 @@ _Appears in:_
 | `fdws` _[DatabaseObjectStatus](#databaseobjectstatus) array_ | FDWs is the status of the managed FDWs |  |  |  |
 | `servers` _[DatabaseObjectStatus](#databaseobjectstatus) array_ | Servers is the status of the managed servers |  |  |  |
 | `permissions` _[DatabasePermissionStatus](#databasepermissionstatus) array_ | Permissions is the status of the managed database permissions, with<br />one entry per privilege and role (`all` is reported expanded) |  |  |  |
+| `settings` _[DatabaseObjectStatus](#databaseobjectstatus) array_ | Settings is the status of the managed settings |  |  |  |
 
 
 #### DivergedInstanceStatus
@@ -1214,6 +1216,7 @@ _Appears in:_
 - [RoleConfiguration](#roleconfiguration)
 - [SchemaSpec](#schemaspec)
 - [ServerSpec](#serverspec)
+- [SettingSpec](#settingspec)
 
 | Field | Description |
 | --- | --- |
@@ -3175,6 +3178,26 @@ _Appears in:_
 
 - [ManagedService](#managedservice)
 
+
+
+#### SettingSpec
+
+
+
+SettingSpec configures the default value of a PostgreSQL run-time
+configuration parameter
+
+
+
+_Appears in:_
+
+- [DatabaseSpec](#databasespec)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `name` _string_ | Name of the configuration parameter | True |  |  |
+| `value` _string_ | Value of the configuration parameter, written as in `postgresql.conf`.<br />It is ignored when `ensure` is `absent`. |  |  |  |
+| `ensure` _[EnsureOption](#ensureoption)_ | Specifies whether the default value should be present or absent. If<br />set to `present`, the default value of the parameter is set. If set<br />to `absent`, it is reset. |  | present | Enum: [present absent] <br /> |
 
 
 #### SnapshotOwnerReference
