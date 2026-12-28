@@ -25,6 +25,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/cloudnative-pg/machinery/pkg/stringset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -89,9 +90,22 @@ func setFencedInstances(object metav1.Object, data *stringset.Data) error {
 	return nil
 }
 
+// ErrorEmptyFencedInstanceName is emitted when a fenced instance name is empty or blank
+var ErrorEmptyFencedInstanceName = errors.New("fenced instance name must not be empty")
+
+func validateFencedInstanceName(instanceName string) error {
+	if strings.TrimSpace(instanceName) == "" {
+		return ErrorEmptyFencedInstanceName
+	}
+	return nil
+}
+
 // AddFencedInstance adds the given server name to the FencedInstanceAnnotation annotation
 // returns an error if the instance was already fenced
 func AddFencedInstance(instanceName string, object metav1.Object) (bool, error) {
+	if err := validateFencedInstanceName(instanceName); err != nil {
+		return false, err
+	}
 	fencedInstances, err := GetFencedInstances(object.GetAnnotations())
 	if err != nil {
 		return false, err
@@ -114,6 +128,9 @@ func AddFencedInstance(instanceName string, object metav1.Object) (bool, error) 
 // removeFencedInstance removes the given server name from the FencedInstanceAnnotation annotation
 // returns an error if the instance was already unfenced
 func removeFencedInstance(instanceName string, object metav1.Object) (bool, error) {
+	if err := validateFencedInstanceName(instanceName); err != nil {
+		return false, err
+	}
 	fencedInstances, err := GetFencedInstances(object.GetAnnotations())
 	if err != nil {
 		return false, err
@@ -180,6 +197,11 @@ func (fb *FencingMetadataExecutor) ForInstance(instanceNames ...string) *Fencing
 func (fb *FencingMetadataExecutor) Execute(ctx context.Context, key types.NamespacedName, obj client.Object) error {
 	if len(fb.instanceNames) == 0 {
 		return errors.New("chose an operation to execute")
+	}
+	for _, instanceName := range fb.instanceNames {
+		if err := validateFencedInstanceName(instanceName); err != nil {
+			return err
+		}
 	}
 	if len(fb.instanceNames) > 1 && slices.Contains(fb.instanceNames, FenceAllInstances) {
 		return errors.New("the fence-all-instances token (*) cannot be used along other instances")
