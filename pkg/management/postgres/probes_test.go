@@ -204,6 +204,18 @@ var _ = Describe("updateResultForDecrease", func() {
 		})
 	})
 
+	It("should ignore the case of the names in the configuration files", func() {
+		db, mock, err := sqlmock.New()
+		Expect(err).ToNot(HaveOccurred())
+
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT lower(name COLLATE "C") as name`)).
+			WillReturnRows(sqlmock.NewRows([]string{"name", "new_setting"}))
+
+		_, err = (&Instance{}).GetDecreasedSensibleSettings(db)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(mock.ExpectationsWereMet()).To(Succeed())
+	})
+
 	Context("when this is a primary instance", func() {
 		It("should keep PendingRestart true and set PendingRestartForDecrease", func() {
 			db, mock, err := sqlmock.New()

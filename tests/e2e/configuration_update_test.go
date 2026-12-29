@@ -611,6 +611,60 @@ var _ = Describe("Configuration update", Label(tests.LabelClusterMetadata), func
 		})
 	})
 
+	Context("Parameters with a mixed-case name", Ordered, func() {
+		assertParameter := func(parameter, value string) {
+			podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(podList.Items).To(HaveLen(2))
+			for _, pod := range podList.Items {
+				Eventually(pgasserts.QueryMatchExpectationPredicate(env, &pod, postgres.PostgresDBName,
+					"SHOW "+parameter, value),
+					RetryTimeout).Should(Succeed())
+			}
+		}
+
+		BeforeAll(func() {
+			namespacePrefix := "cluster-update-config-mixed-case"
+			var err error
+			namespace, err = env.CreateUniqueTestNamespace(env.Ctx, env.Client, namespacePrefix)
+			Expect(err).ToNot(HaveOccurred())
+
+			cluster := generateBaseCluster(namespace)
+			cluster.Spec.Instances = 2
+			cluster.Spec.ImageName = env.MinimalImageName(targetTag)
+			cluster.Spec.PostgresConfiguration.Parameters = map[string]string{
+				"Archive_Timeout": "1min",
+				"Max_Connections": "120",
+			}
+			clusterutils.AddTopologySpreadConstraint(cluster)
+			_, err = objects.Create(env.Ctx, env.Client, cluster)
+			Expect(err).NotTo(HaveOccurred())
+			clusterasserts.AssertClusterIsReady(env, cluster.Namespace, cluster.Name, testTimeouts[timeouts.ClusterIsReady])
+		})
+
+		It("1. overriding the default of the operator", func() {
+			assertParameter("archive_timeout", "1min")
+		})
+
+		It("2. restarting every instance when decreasing a hot-standby sensible GUC", func() {
+			assertParameter("max_connections", "120")
+
+			By("apply configuration update", func() {
+				// Don't use 100: it is the PostgreSQL default and would hide a failure
+				updateClusterPostgresParams(map[string]string{
+					"Archive_Timeout": "1min",
+					"Max_Connections": "110",
+				}, namespace)
+			})
+
+			By("verify that max_connections has been decreased in every pod", func() {
+				assertParameter("max_connections", "110")
+			})
+
+			clusterasserts.AssertClusterIsReady(env, namespace, clusterName, testTimeouts[timeouts.ClusterIsReadyQuick])
+		})
+	})
+
 	Context("PrimaryUpdateStrategy: supervised", Ordered, func() {
 		BeforeAll(func() {
 			namespacePrefix := "cluster-update-config-supervised"

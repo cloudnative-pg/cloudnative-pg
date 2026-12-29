@@ -1328,7 +1328,8 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 		}
 	}
 
-	walLevel := postgres.WalLevelValue(sanitizedParameters[postgres.ParameterWalLevel])
+	walLevelValue, _ := postgres.GetParameter(sanitizedParameters, postgres.ParameterWalLevel)
+	walLevel := postgres.WalLevelValue(walLevelValue)
 	hasWalLevelRequirement := r.Spec.Instances > 1 || sanitizedParameters[postgres.ParameterArchiveMode] != "off" ||
 		r.IsReplica()
 	if !walLevel.IsKnownValue() {
@@ -3096,11 +3097,8 @@ func getSharedBuffersWarnings(r *apiv1.Cluster) admission.Warnings {
 	return result
 }
 
-// getParameterNameCaseWarnings warns about the names that PostgreSQL ignores,
-// because another spelling of the same parameter is also set. That happens
-// with every mixed-case name of a parameter the operator sets by default, as
-// the operator stores its defaults in the spec in lowercase. The spelling
-// that PostgreSQL uses is the one postgres.GetParameter returns.
+// getParameterNameCaseWarnings warns about each parameter that PostgreSQL
+// ignores because it is also set with another spelling
 func getParameterNameCaseWarnings(r *apiv1.Cluster) admission.Warnings {
 	var result admission.Warnings
 	parameters := r.Spec.PostgresConfiguration.Parameters

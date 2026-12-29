@@ -590,8 +590,6 @@ var _ = Describe("configuration change validation", func() {
 
 	DescribeTable("reports an invalid value whatever the case of the parameter name",
 		func(parameters map[string]string, instances int, expectedField string, expectedBadValue any) {
-			// No SetDefaults(): after it, a mixed-case name of a parameter
-			// the operator sets by default is ignored
 			cluster := &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
 					Instances:             instances,
@@ -648,8 +646,24 @@ var _ = Describe("configuration change validation", func() {
 		Entry("rejects 1", "1", []string{"spec.postgresql.parameters.max_wal_senders"}),
 	)
 
+	DescribeTable("validates a mixed-case wal_level",
+		func(walLevel string, expectedErrors int) {
+			cluster := &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					Instances: 3,
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Parameters: map[string]string{"Wal_Level": walLevel},
+					},
+				},
+			}
+			cluster.SetDefaults()
+			Expect(v.validateConfiguration(cluster)).To(HaveLen(expectedErrors))
+		},
+		Entry("accepts a known value", "replica", 0),
+		Entry("rejects an unknown value", "garbage", 1),
+	)
+
 	It("rejects the change of a mixed-case wal_level to minimal", func() {
-		// No SetDefaults(): after it, the lowercase default would win
 		build := func(walLevel string) *apiv1.Cluster {
 			return &apiv1.Cluster{
 				Spec: apiv1.ClusterSpec{
@@ -700,7 +714,9 @@ var _ = Describe("configuration change validation", func() {
 			func(parameters map[string]string, expected admission.Warnings) {
 				Expect(getParameterNameCaseWarnings(build(parameters))).To(Equal(expected))
 			},
-			Entry("an operator default", map[string]string{"Archive_Timeout": "1min"},
+			Entry("an operator default", map[string]string{"Archive_Timeout": "1min"}, nil),
+			Entry("an operator default already in the spec",
+				map[string]string{"Archive_Timeout": "1min", "archive_timeout": "5min"},
 				admission.Warnings{warning("Archive_Timeout", "archive_timeout")}),
 			Entry("the lowercase name", map[string]string{"Work_Mem": "8MB", "work_mem": "4MB"},
 				admission.Warnings{warning("Work_Mem", "work_mem")}),
@@ -715,8 +731,8 @@ var _ = Describe("configuration change validation", func() {
 		)
 
 		It("returns the warning from the admission warnings", func() {
-			cluster := build(map[string]string{"Archive_Timeout": "1min"})
-			Expect(v.getAdmissionWarnings(cluster)).To(ContainElement(warning("Archive_Timeout", "archive_timeout")))
+			cluster := build(map[string]string{"Work_Mem": "8MB", "work_mem": "4MB"})
+			Expect(v.getAdmissionWarnings(cluster)).To(ContainElement(warning("Work_Mem", "work_mem")))
 		})
 	})
 

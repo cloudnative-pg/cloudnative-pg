@@ -655,6 +655,29 @@ var _ = Describe("PostgreSQL parameter names", func() {
 		Expect(config.GetConfig("synchronized_standby_slots")).To(Equal("_cnpg_slot"))
 	})
 
+	It("overrides a default whatever the case of the name", func() {
+		info := ConfigurationInfo{
+			Settings:     CnpgConfigurationSettings,
+			MajorVersion: 17,
+			UserSettings: map[string]string{"Archive_Timeout": "1min"},
+		}
+		Expect(CreatePostgresqlConfiguration(info).GetConfigurationParameters()).To(And(
+			HaveKeyWithValue("Archive_Timeout", "1min"),
+			Not(HaveKey("archive_timeout")),
+		))
+	})
+
+	It("keeps a lowercase name already in the user settings", func() {
+		info := ConfigurationInfo{
+			Settings:     CnpgConfigurationSettings,
+			MajorVersion: 17,
+			UserSettings: map[string]string{"Archive_Timeout": "1min", "archive_timeout": "5min"},
+		}
+		config := CreatePostgresqlConfiguration(info).GetConfigurationParameters()
+		Expect(config).To(HaveKeyWithValue("Archive_Timeout", "1min"))
+		Expect(config).To(HaveKeyWithValue("archive_timeout", "5min"))
+	})
+
 	It("ignores the case of the fixed parameter names", func() {
 		info := ConfigurationInfo{
 			Settings:     CnpgConfigurationSettings,

@@ -186,6 +186,7 @@ func areAllParamsUpdated(decreasedValues map[string]int, pgControldataParams map
 func (instance *Instance) GetDecreasedSensibleSettings(superUserDB *sql.DB) (map[string]int, error) {
 	// We check whether all parameters with a pending restart from pg_settings
 	// have a decreased value reported as not applied from pg_file_settings.
+	// pg_file_settings keeps the case used in the file.
 	rows, err := superUserDB.Query(
 		`
 SELECT pending_settings.name, CAST(coalesce(new_setting,default_setting) AS INTEGER) as new_setting
@@ -201,9 +202,9 @@ LEFT OUTER JOIN
 	(
 		SELECT * FROM
 		(
-			SELECT name,
+			SELECT lower(name COLLATE "C") as name,
 				setting as new_setting,
-				rank() OVER (PARTITION BY name ORDER BY seqno DESC) as rank,
+				rank() OVER (PARTITION BY lower(name COLLATE "C") ORDER BY seqno DESC) as rank,
 				applied
 			FROM pg_catalog.pg_file_settings
 		) c
