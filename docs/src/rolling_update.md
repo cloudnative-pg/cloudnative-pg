@@ -140,9 +140,24 @@ configuration, of the image, or of the Pod specification. The same is true for
 the instance manager, which does not restart PostgreSQL by itself either.
 The restart waits for you to authorize it.
 
+If you only care about the restart of the primary, which is the one that
+causes the downtime, set the approval to `BeforePrimary` instead. The operator
+then rolls out the replicas one at a time as soon as it is needed, and it waits
+for your authorization only before touching the primary. This lets you check
+the updated replicas before you authorize the primary. The `PendingRestart`
+condition is set once the replicas are done and the primary is waiting.
+
+```yaml
+spec:
+  rolloutStrategy:
+    approval: BeforePrimary
+```
+
 :::note
-    The `BeforeRollout` approval cannot be used together with the `supervised`
-    `primaryUpdateStrategy`.
+    The `BeforeRollout` and `BeforePrimary` approvals cannot be used together
+    with the `supervised` `primaryUpdateStrategy`. The approval replaces the
+    manual switchover: once you authorize the restart, the operator updates the
+    primary according to the `primaryUpdateMethod`.
 :::
 
 The approval does not apply to the restarts that the operator cannot or must not
@@ -255,5 +270,5 @@ the `PendingRestart` condition is not updated.
 
 ### Switching back to `NotRequired`
 
-When you change the approval from `BeforeRollout` to `NotRequired`, the operator
+When you change the approval from `BeforeRollout` or `BeforePrimary` to `NotRequired`, the operator
 immediately performs the restarts that are pending.

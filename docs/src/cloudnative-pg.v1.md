@@ -2914,7 +2914,7 @@ RolloutApproval defines whether, and when, the user has to approve a rollout
 
 _Validation:_
 
-- Enum: [NotRequired BeforeRollout]
+- Enum: [NotRequired BeforeRollout BeforePrimary]
 
 _Appears in:_
 
@@ -2924,6 +2924,7 @@ _Appears in:_
 | --- | --- |
 | `NotRequired` | RolloutApprovalNotRequired means that nothing waits for the user: the<br />operator restarts PostgreSQL and rolls out the instance Pods as soon as<br />needed (`NotRequired`, default)<br /> |
 | `BeforeRollout` | RolloutApprovalBeforeRollout means that the user has to approve a<br />rollout before it starts, so that no instance is touched until then<br />(`BeforeRollout`)<br /> |
+| `BeforePrimary` | RolloutApprovalBeforePrimary means that the replicas are rolled out<br />without approval, and that the user has to approve the rollout of the<br />primary before it starts (`BeforePrimary`)<br /> |
 
 
 #### RolloutStrategy
@@ -2941,7 +2942,7 @@ _Appears in:_
 
 | Field | Description | Required | Default | Validation |
 | --- | --- | --- | --- | --- |
-| `approval` _[RolloutApproval](#rolloutapproval)_ | Approval defines whether the user has to approve a rollout before it<br />starts: not at all (`NotRequired` - default) or before any instance<br />is touched (`BeforeRollout`). With `BeforeRollout`, a pending rollout is<br />reported by the `PendingRestart` condition and starts once the<br />`cnpg.io/restartAuthorizedAt` annotation is set to the transition time<br />of that condition. Rollouts caused by an operator upgrade replacing the<br />instance manager and restarts explicitly requested by the user are not<br />subject to approval. `BeforeRollout` cannot be combined with the<br />`supervised` primary update strategy. |  | NotRequired | Enum: [NotRequired BeforeRollout] <br /> |
+| `approval` _[RolloutApproval](#rolloutapproval)_ | Approval defines whether the user has to approve a rollout before it<br />starts: not at all (`NotRequired` - default), before any instance<br />is touched (`BeforeRollout`), or before the primary is touched<br />(`BeforePrimary`). With `BeforeRollout`, nothing is rolled out until the<br />user approves. With `BeforePrimary`, the replicas are rolled out<br />without approval and only the primary waits for it. A pending rollout<br />waiting for approval is reported by the `PendingRestart` condition and<br />starts once the `cnpg.io/restartAuthorizedAt` annotation is set to the<br />transition time of that condition. Rollouts caused by an operator<br />upgrade replacing the instance manager and restarts explicitly<br />requested by the user are not subject to approval. `BeforeRollout`<br />and `BeforePrimary` cannot be combined with the `supervised` primary<br />update strategy. |  | NotRequired | Enum: [NotRequired BeforeRollout BeforePrimary] <br /> |
 
 
 

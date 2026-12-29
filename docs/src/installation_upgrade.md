@@ -239,7 +239,7 @@ Pods. Therefore, the Pod definition will not reflect the current version of the
 operator.
 
 :::warning
-    Clusters with the [`BeforeRollout` approval](rolling_update.md#approving-rollouts)
+    Clusters requiring the [approval of rollouts](rolling_update.md#approving-rollouts)
     should be used with in-place updates enabled. When they are disabled, an
     operator upgrade rolls out the Pods to replace the instance manager, and
     this is not subject to approval.

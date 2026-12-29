@@ -54,6 +54,7 @@ BarmanCredentials
 BarmanObjectStoreConfiguration
 Bartolini
 Battiato
+BeforePrimary
 BeforeRollout
 BlaiseAntony
 BootstrapConfiguration
@@ -525,6 +526,7 @@ RoleStatusPendingReconciliation
 RoleStatusReconciled
 RoleStatusReserved
 RolloutApproval
+RolloutApprovalBeforePrimary
 RolloutApprovalBeforeRollout
 RolloutApprovalNotRequired
 RolloutStrategy

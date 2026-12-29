@@ -294,7 +294,7 @@ const (
 
 	// RestartAuthorizedAtAnnotationName is the name of the annotation holding the
 	// time (RFC 3339) up to which the user authorizes the pending restart of a
-	// cluster having `rolloutStrategy.approval` set to `BeforeRollout`
+	// cluster having `rolloutStrategy.approval` set to `BeforeRollout` or `BeforePrimary`
 	RestartAuthorizedAtAnnotationName = MetadataNamespace + "/restartAuthorizedAt"
 
 	// UpdateStrategyAnnotation is the name of the annotation used to indicate how to update the given resource

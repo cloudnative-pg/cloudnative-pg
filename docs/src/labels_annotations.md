@@ -276,7 +276,7 @@ CloudNativePG manages the following predefined annotations:
 :   Contains the latest cluster `reload` time. `reload` is triggered by the user through a plugin.
 
 `cnpg.io/restartAuthorizedAt`
-:   On a `Cluster` with `.spec.rolloutStrategy.approval` set to `BeforeRollout`, the time, in
+:   On a `Cluster` with `.spec.rolloutStrategy.approval` set to `BeforeRollout` or `BeforePrimary`, the time, in
     RFC 3339 format, up to which the user authorizes the restart that is
     pending. The restart is authorized when this time is equal to the
     transition time of the `PendingRestart` condition. See

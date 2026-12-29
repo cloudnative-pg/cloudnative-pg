@@ -114,7 +114,7 @@ func (r *ClusterReconciler) rolloutInstances(
 			continue
 		}
 
-		if pending.holdUntilAuthorized(cluster, postgresqlStatus.Pod, podRollout) {
+		if pending.holdUntilAuthorized(cluster, postgresqlStatus.Pod, podRollout, roleReplica) {
 			continue
 		}
 
@@ -179,7 +179,7 @@ func (r *ClusterReconciler) rolloutInstances(
 
 	// If the rollouts require approval, the primary waits for the user
 	// authorization and no rollout slot is consumed.
-	if pending.holdUntilAuthorized(cluster, primaryPostgresqlStatus.Pod, podRollout) {
+	if pending.holdUntilAuthorized(cluster, primaryPostgresqlStatus.Pod, podRollout, rolePrimary) {
 		return false, nil
 	}
 

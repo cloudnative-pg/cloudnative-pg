@@ -323,6 +323,111 @@ var _ = Describe("Rollout approval", func() {
 		Expect(getCluster(ctx).Status.Phase).ToNot(Equal(apiv1.PhaseInplacePrimaryRestart))
 	})
 
+	Context("with the BeforePrimary approval", func() {
+		const replicaName = "test-cluster-2"
+
+		replicaExists := func(ctx context.Context) bool {
+			var pod corev1.Pod
+			err := k8sClient.Get(ctx, k8client.ObjectKey{Namespace: namespace, Name: replicaName}, &pod)
+			if apierrs.IsNotFound(err) {
+				return false
+			}
+			Expect(err).ToNot(HaveOccurred())
+			return true
+		}
+
+		It("rolls out a replica without waiting for the authorization", func(ctx SpecContext) {
+			cluster := createCluster(ctx, apiv1.RolloutApprovalBeforePrimary)
+			primary := primaryStatus(cluster, false)
+			replica := instanceStatus(cluster, replicaName, false, false)
+			Expect(k8sClient.Create(ctx, primary.Pod.DeepCopy())).To(Succeed())
+			Expect(k8sClient.Create(ctx, replica.Pod.DeepCopy())).To(Succeed())
+
+			done, err := reconciler.rolloutRequiredInstances(ctx, cluster, podList(primary, replica))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(done).To(BeTrue())
+			Expect(replicaExists(ctx)).To(BeFalse())
+			Expect(podExists(ctx)).To(BeTrue(), "the primary must not be touched")
+		})
+
+		It("holds the replica back with the BeforeRollout approval", func(ctx SpecContext) {
+			cluster := createCluster(ctx, apiv1.RolloutApprovalBeforeRollout)
+			primary := primaryStatus(cluster, false)
+			replica := instanceStatus(cluster, replicaName, false, false)
+			Expect(k8sClient.Create(ctx, primary.Pod.DeepCopy())).To(Succeed())
+			Expect(k8sClient.Create(ctx, replica.Pod.DeepCopy())).To(Succeed())
+
+			done, err := reconciler.rolloutRequiredInstances(ctx, cluster, podList(primary, replica))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(done).To(BeFalse())
+			Expect(replicaExists(ctx)).To(BeTrue())
+			Expect(podExists(ctx)).To(BeTrue())
+		})
+
+		It("waits for the authorization before rolling out the primary", func(ctx SpecContext) {
+			cluster := createCluster(ctx, apiv1.RolloutApprovalBeforePrimary)
+			primary := primaryStatus(cluster, false)
+			replica := instanceStatus(cluster, replicaName, false, true)
+			Expect(k8sClient.Create(ctx, primary.Pod.DeepCopy())).To(Succeed())
+
+			done, err := reconciler.rolloutRequiredInstances(ctx, cluster, podList(primary, replica))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(done).To(BeFalse())
+			Expect(podExists(ctx)).To(BeTrue(), "the Pod must not be touched")
+			Expect(slotIsFree()).To(BeTrue(), "the rollout slot must not be consumed")
+
+			condition := meta.FindStatusCondition(getCluster(ctx).Status.Conditions,
+				string(apiv1.ConditionPendingRestart))
+			Expect(condition).ToNot(BeNil())
+			Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+			Expect(condition.Message).To(ContainSubstring("postgres:16.0 -> postgres:16.1"))
+		})
+
+		It("does not report the rollout of a replica as pending", func(ctx SpecContext) {
+			cluster := createCluster(ctx, apiv1.RolloutApprovalBeforePrimary)
+			primary := primaryStatus(cluster, true)
+			replica := instanceStatus(cluster, replicaName, false, false)
+			Expect(k8sClient.Create(ctx, replica.Pod.DeepCopy())).To(Succeed())
+
+			done, err := reconciler.rolloutRequiredInstances(ctx, cluster, podList(primary, replica))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(done).To(BeTrue())
+			Expect(meta.FindStatusCondition(getCluster(ctx).Status.Conditions,
+				string(apiv1.ConditionPendingRestart))).To(BeNil())
+		})
+
+		It("rolls out the primary once authorized", func(ctx SpecContext) {
+			cluster := createCluster(ctx, apiv1.RolloutApprovalBeforePrimary, pendingCondition())
+			authorize(ctx, cluster, pendingAt)
+			primary := primaryStatus(cluster, false)
+			replica := instanceStatus(cluster, replicaName, false, true)
+			Expect(k8sClient.Create(ctx, primary.Pod.DeepCopy())).To(Succeed())
+
+			done, err := reconciler.rolloutRequiredInstances(ctx, cluster, podList(primary, replica))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(done).To(BeTrue())
+			Expect(podExists(ctx)).To(BeFalse())
+		})
+
+		It("restarts the primary in-place for a decrease of parameters only once authorized", func(ctx SpecContext) {
+			cluster := createCluster(ctx, apiv1.RolloutApprovalBeforePrimary, pendingCondition())
+			primary := primaryStatus(cluster, true)
+			primary.PendingRestart = true
+			primary.PendingRestartForDecrease = true
+
+			done, err := reconciler.rolloutRequiredInstances(ctx, cluster, podList(primary))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(done).To(BeFalse())
+
+			cluster = getCluster(ctx)
+			authorize(ctx, cluster, pendingAt)
+			done, err = reconciler.rolloutRequiredInstances(ctx, cluster, podList(primary))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(done).To(BeTrue())
+			Expect(getCluster(ctx).Status.Phase).To(Equal(apiv1.PhaseInplacePrimaryRestart))
+		})
+	})
+
 	It("rolls out once authorized", func(ctx SpecContext) {
 		cluster := createCluster(ctx, apiv1.RolloutApprovalBeforeRollout, pendingCondition())
 		authorize(ctx, cluster, pendingAt)

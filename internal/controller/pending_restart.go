@@ -54,9 +54,20 @@ func (p *pendingRestarts) add(reason string, podRollout bool) {
 	p.podRollout = p.podRollout || podRollout
 }
 
+// instanceRole tells whether an instance is the primary or a replica
+type instanceRole string
+
+const (
+	rolePrimary instanceRole = "primary"
+	roleReplica instanceRole = "replica"
+)
+
 // holdUntilAuthorized tells if the passed rollout has to be held back until
 // the user authorizes it. A rollout that is subject to approval is
 // also recorded as pending, whether it is held back or not.
+//
+// With the `BeforePrimary` approval only the primary is held back: a replica
+// is rolled out without waiting, and it is not recorded as pending.
 //
 // Approval never applies to a rollout caused by an operator upgrade
 // replacing the instance manager, nor to a restart that the user explicitly
@@ -65,8 +76,10 @@ func (p *pendingRestarts) holdUntilAuthorized(
 	cluster *apiv1.Cluster,
 	pod *corev1.Pod,
 	podRollout rollout,
+	role instanceRole,
 ) bool {
 	if !cluster.IsRolloutApprovalRequired() ||
+		(role == roleReplica && !cluster.IsReplicaRolloutApprovalRequired()) ||
 		podRollout.needsToChangeOperatorImage ||
 		isRestartRequestedByUser(pod, cluster) {
 		return false

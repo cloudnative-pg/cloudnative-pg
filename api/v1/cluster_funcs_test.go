@@ -145,6 +145,24 @@ var _ = Describe("Rollout approval", func() {
 		Expect(cluster.IsRestartAuthorized()).To(BeTrue())
 	})
 
+	DescribeTable("tells what waits for the approval",
+		func(approval RolloutApproval, required, replicasToo bool) {
+			cluster := newCluster(approval, "", nil)
+			Expect(cluster.IsRolloutApprovalRequired()).To(Equal(required))
+			Expect(cluster.IsReplicaRolloutApprovalRequired()).To(Equal(replicasToo))
+		},
+		Entry("nothing with NotRequired", RolloutApprovalNotRequired, false, false),
+		Entry("everything with BeforeRollout", RolloutApprovalBeforeRollout, true, true),
+		Entry("only the primary with BeforePrimary", RolloutApprovalBeforePrimary, true, false),
+	)
+
+	It("authorizes with the annotation when only the primary waits for the approval", func() {
+		cluster := newCluster(RolloutApprovalBeforePrimary, metav1.ConditionTrue, authorizedAt(pendingSince))
+		Expect(cluster.IsRestartAuthorized()).To(BeTrue())
+		cluster = newCluster(RolloutApprovalBeforePrimary, metav1.ConditionTrue, nil)
+		Expect(cluster.IsRestartAuthorized()).To(BeFalse())
+	})
+
 	DescribeTable("when approval is required",
 		func(conditionStatus metav1.ConditionStatus, annotations map[string]string, expected bool) {
 			cluster := newCluster(RolloutApprovalBeforeRollout, conditionStatus, annotations)

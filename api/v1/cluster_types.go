@@ -217,7 +217,7 @@ type ImageCatalogRef struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="!(has(self.imageCatalogRef) && has(self.imageName))",message="imageName and imageCatalogRef are mutually exclusive"
-// +kubebuilder:validation:XValidation:rule="!(has(self.rolloutStrategy) && self.rolloutStrategy.approval == 'BeforeRollout' && self.primaryUpdateStrategy == 'supervised')",message="rolloutStrategy approval 'BeforeRollout' cannot be combined with primaryUpdateStrategy 'supervised'"
+// +kubebuilder:validation:XValidation:rule="!(has(self.rolloutStrategy) && self.rolloutStrategy.approval != 'NotRequired' && self.primaryUpdateStrategy == 'supervised')",message="rolloutStrategy approval other than 'NotRequired' cannot be combined with primaryUpdateStrategy 'supervised'"
 
 // ClusterSpec defines the desired state of a PostgreSQL cluster managed by
 // CloudNativePG.
@@ -1586,21 +1586,25 @@ type PrimaryUpdateMethod string
 // the instance Pods when a change requires it
 type RolloutStrategy struct {
 	// Approval defines whether the user has to approve a rollout before it
-	// starts: not at all (`NotRequired` - default) or before any instance
-	// is touched (`BeforeRollout`). With `BeforeRollout`, a pending rollout is
-	// reported by the `PendingRestart` condition and starts once the
-	// `cnpg.io/restartAuthorizedAt` annotation is set to the transition time
-	// of that condition. Rollouts caused by an operator upgrade replacing the
-	// instance manager and restarts explicitly requested by the user are not
-	// subject to approval. `BeforeRollout` cannot be combined with the
-	// `supervised` primary update strategy.
+	// starts: not at all (`NotRequired` - default), before any instance
+	// is touched (`BeforeRollout`), or before the primary is touched
+	// (`BeforePrimary`). With `BeforeRollout`, nothing is rolled out until the
+	// user approves. With `BeforePrimary`, the replicas are rolled out
+	// without approval and only the primary waits for it. A pending rollout
+	// waiting for approval is reported by the `PendingRestart` condition and
+	// starts once the `cnpg.io/restartAuthorizedAt` annotation is set to the
+	// transition time of that condition. Rollouts caused by an operator
+	// upgrade replacing the instance manager and restarts explicitly
+	// requested by the user are not subject to approval. `BeforeRollout`
+	// and `BeforePrimary` cannot be combined with the `supervised` primary
+	// update strategy.
 	// +kubebuilder:default:=NotRequired
 	// +optional
 	Approval RolloutApproval `json:"approval,omitempty"`
 }
 
 // RolloutApproval defines whether, and when, the user has to approve a rollout
-// +kubebuilder:validation:Enum:=NotRequired;BeforeRollout
+// +kubebuilder:validation:Enum:=NotRequired;BeforeRollout;BeforePrimary
 type RolloutApproval string
 
 const (
@@ -1613,6 +1617,11 @@ const (
 	// rollout before it starts, so that no instance is touched until then
 	// (`BeforeRollout`)
 	RolloutApprovalBeforeRollout RolloutApproval = "BeforeRollout"
+
+	// RolloutApprovalBeforePrimary means that the replicas are rolled out
+	// without approval, and that the user has to approve the rollout of the
+	// primary before it starts (`BeforePrimary`)
+	RolloutApprovalBeforePrimary RolloutApproval = "BeforePrimary"
 )
 
 // ResourcesUpdateStrategy defines how changes to `resources` reach running instances

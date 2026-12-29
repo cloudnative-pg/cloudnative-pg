@@ -143,12 +143,13 @@ var _ = Describe("Rollout approval", Label(tests.LabelPostgresConfiguration), fu
 		}, 180).Should(Succeed())
 	}
 
-	queryInPod := func(pod *corev1.Pod, query string) (string, error) {
+	// postmasterStartTime tells when PostgreSQL was started in the Pod
+	postmasterStartTime := func(pod *corev1.Pod) (string, error) {
 		stdout, _, err := exec.QueryInInstancePod(
 			env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 			exec.PodLocator{Namespace: pod.Namespace, PodName: pod.Name},
 			postgres.PostgresDBName,
-			query,
+			"SELECT extract(epoch FROM pg_postmaster_start_time())::text",
 		)
 		return strings.Trim(stdout, "\n"), err
 	}
@@ -159,8 +160,7 @@ var _ = Describe("Rollout approval", Label(tests.LabelPostgresConfiguration), fu
 		snapshot := make(map[string]instanceSnapshot, len(podList.Items))
 		for i := range podList.Items {
 			pod := &podList.Items[i]
-			startedAt, err := queryInPod(pod,
-				"SELECT extract(epoch FROM pg_postmaster_start_time())::text")
+			startedAt, err := postmasterStartTime(pod)
 			Expect(err).ToNot(HaveOccurred())
 			snapshot[pod.Name] = instanceSnapshot{podUID: pod.UID, startedAt: startedAt}
 		}
@@ -178,8 +178,7 @@ var _ = Describe("Rollout approval", Label(tests.LabelPostgresConfiguration), fu
 				for i := range podList.Items {
 					pod := &podList.Items[i]
 					g.Expect(pod.UID).To(Equal(before[pod.Name].podUID), "pod %s was recreated", pod.Name)
-					startedAt, err := queryInPod(pod,
-						"SELECT extract(epoch FROM pg_postmaster_start_time())::text")
+					startedAt, err := postmasterStartTime(pod)
 					g.Expect(err).ToNot(HaveOccurred())
 					g.Expect(startedAt).To(Equal(before[pod.Name].startedAt),
 						"PostgreSQL was restarted in pod %s", pod.Name)
@@ -408,12 +407,133 @@ var _ = Describe("Rollout approval", Label(tests.LabelPostgresConfiguration), fu
 					expectPrimaryNotRecreated(before, primary)
 					pod, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
 					Expect(err).ToNot(HaveOccurred())
-					startedAt, err := queryInPod(pod,
-						"SELECT extract(epoch FROM pg_postmaster_start_time())::text")
+					startedAt, err := postmasterStartTime(pod)
 					Expect(err).ToNot(HaveOccurred())
 					Expect(startedAt).ToNot(Equal(before[primary].startedAt),
 						"PostgreSQL was not restarted in the primary")
 				})
 			})
+	})
+
+	Context("approval is BeforePrimary", Ordered, func() {
+		var (
+			primary  string
+			newValue string
+		)
+
+		// replicaPods returns the Pods of the instances that are not the primary
+		replicaPods := func() []corev1.Pod {
+			podList, err := clusterutils.ListPods(env.Ctx, env.Client, namespace, clusterName)
+			Expect(err).ToNot(HaveOccurred())
+			replicas := make([]corev1.Pod, 0, len(podList.Items))
+			for i := range podList.Items {
+				if podList.Items[i].Name != primary {
+					replicas = append(replicas, podList.Items[i])
+				}
+			}
+			return replicas
+		}
+
+		BeforeAll(func() {
+			var err error
+			namespace, err = env.CreateUniqueTestNamespace(env.Ctx, env.Client, "rollout-approval-primary")
+			Expect(err).ToNot(HaveOccurred())
+
+			storageClass := env.DefaultStorageClass
+			Expect(storageClass).ToNot(BeEmpty())
+
+			// The other contexts leave the parameter in a state we don't track:
+			// we create the cluster with the current one and flip it later
+			newValue = "on"
+			if params[restartParameter] == "on" {
+				newValue = "off"
+			}
+
+			cluster := &apiv1.Cluster{
+				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace},
+				Spec: apiv1.ClusterSpec{
+					Instances:           3,
+					ImageName:           env.MinimalImageName(targetTag),
+					PrimaryUpdateMethod: apiv1.PrimaryUpdateMethodRestart,
+					RolloutStrategy: &apiv1.RolloutStrategy{
+						Approval: apiv1.RolloutApprovalBeforePrimary,
+					},
+					StorageConfiguration: apiv1.StorageConfiguration{
+						StorageClass: &storageClass,
+						Size:         "1Gi",
+					},
+					PostgresConfiguration: apiv1.PostgresConfiguration{Parameters: params},
+				},
+			}
+			clusterutils.AddTopologySpreadConstraint(cluster)
+			_, err = objects.Create(env.Ctx, env.Client, cluster)
+			Expect(err).ToNot(HaveOccurred())
+			expectClusterReady()
+
+			current, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+			Expect(err).ToNot(HaveOccurred())
+			primary = current.Status.CurrentPrimary
+		})
+
+		It("1. restarts the replicas by itself and waits for the approval of the primary", func() {
+			before := takeSnapshot()
+
+			By("changing a parameter requiring a restart", func() {
+				params[restartParameter] = newValue
+				applyParams()
+			})
+
+			By("verifying that the replicas are restarted without any approval", func() {
+				Eventually(func(g Gomega) {
+					replicas := replicaPods()
+					g.Expect(replicas).To(HaveLen(2))
+					for i := range replicas {
+						g.Expect(replicas[i].UID).ToNot(Equal(before[replicas[i].Name].podUID),
+							"replica %s was not restarted", replicas[i].Name)
+						pgasserts.QueryMatchExpectationPredicate(env, &replicas[i],
+							postgres.PostgresDBName, "SHOW "+restartParameter, newValue)(g)
+					}
+				}, testTimeouts[timeouts.ClusterIsReady]).Should(Succeed())
+			})
+
+			By("verifying that the primary waits for the approval", func() {
+				condition := waitForPendingRestart("")
+				Expect(condition.Reason).To(Equal(string(apiv1.ConditionReasonPostgresRestartRequired)))
+				expectPrimaryNotRecreated(before, primary)
+				pod, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
+				Expect(err).ToNot(HaveOccurred())
+				startedAt, err := postmasterStartTime(pod)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(startedAt).To(Equal(before[primary].startedAt), "PostgreSQL was restarted in the primary")
+			})
+		})
+
+		It("2. restarts the primary in place once the restart is approved", func() {
+			before := takeSnapshot()
+
+			By("approving the pending restart with its transition time", func() {
+				condition := getPendingRestart()
+				Expect(condition).ToNot(BeNil())
+				approve(condition.LastTransitionTime.Time)
+			})
+
+			expectClusterReady()
+			waitForNoPendingRestart()
+
+			By("verifying that the parameter is applied in every instance", func() {
+				expectSettingInAllPods(restartParameter, newValue)
+			})
+
+			By("verifying that the primary was restarted in place, without a switchover", func() {
+				expectCurrentPrimary(primary)
+				expectPrimaryNotRecreated(before, primary)
+				pod, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, clusterName)
+				Expect(err).ToNot(HaveOccurred())
+				startedAt, err := postmasterStartTime(pod)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(startedAt).ToNot(Equal(before[primary].startedAt),
+					"PostgreSQL was not restarted in the primary")
+			})
+		})
 	})
 })

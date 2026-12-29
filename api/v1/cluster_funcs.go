@@ -1619,8 +1619,24 @@ func (cluster *Cluster) GetServiceAccountName() string {
 }
 
 // IsRolloutApprovalRequired returns true when the user has to approve
-// the restarts of PostgreSQL and the rollouts of the instance Pods
+// the restarts of PostgreSQL and the rollouts of the instance Pods, at
+// least for the primary
 func (cluster *Cluster) IsRolloutApprovalRequired() bool {
+	if cluster.Spec.RolloutStrategy == nil {
+		return false
+	}
+
+	switch cluster.Spec.RolloutStrategy.Approval {
+	case RolloutApprovalBeforeRollout, RolloutApprovalBeforePrimary:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsReplicaRolloutApprovalRequired returns true when the user has to approve
+// the rollouts of the replicas too, and not only the one of the primary
+func (cluster *Cluster) IsReplicaRolloutApprovalRequired() bool {
 	return cluster.Spec.RolloutStrategy != nil &&
 		cluster.Spec.RolloutStrategy.Approval == RolloutApprovalBeforeRollout
 }
@@ -1635,7 +1651,7 @@ func (cluster *Cluster) GetPendingRestartCondition() *metav1.Condition {
 // of an instance Pod can be performed.
 //
 // This is always the case when approval is not required. When it is
-// required (`BeforeRollout`), the PendingRestart condition has to be True and the
+// required (`BeforeRollout` or `BeforePrimary`), the PendingRestart condition has to be True and the
 // authorization annotation has to hold exactly the moment the restart became
 // pending, as recorded in the condition. The comparison is an equality, and not
 // an ordering, so that it doesn't depend on the clocks of the user and of the
