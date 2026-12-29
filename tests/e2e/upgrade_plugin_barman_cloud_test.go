@@ -269,11 +269,17 @@ var _ = Describe("Upgrade (plugin-barman-cloud)", Label(tests.LabelUpgrade, test
 		By("verifying that all the standbys streams from the primary", func() {
 			// To check this we find the primary and create a table on it.
 			// The table should be replicated on the standbys.
-			primary, err := clusterutils.GetPrimary(env.Ctx, env.Client, upgradeNamespace, clusterName)
-			Expect(err).ToNot(HaveOccurred())
+			// The role label follows the change of the current primary in the
+			// next reconciliation loop, so it may lag behind the status.
+			var primary *corev1.Pod
+			Eventually(func() error {
+				var err error
+				primary, err = clusterutils.GetPrimary(env.Ctx, env.Client, upgradeNamespace, clusterName)
+				return err
+			}, RetryTimeout, PollingTime).Should(Succeed())
 
 			query := "CREATE TABLE IF NOT EXISTS postswitch(i int);"
-			_, _, err = exec.EventuallyExecQueryInInstancePod(
+			_, _, err := exec.EventuallyExecQueryInInstancePod(
 				env.Ctx, env.Client, env.Interface, env.RestClientConfig,
 				exec.PodLocator{
 					Namespace: primary.Namespace,

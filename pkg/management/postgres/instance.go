@@ -219,6 +219,15 @@ type Instance struct {
 	// mightBeUnavailable specifies whether we expect the instance to be down
 	mightBeUnavailable atomic.Bool
 
+	// demoting is set while a former primary is being demoted in place. While
+	// it is set, the postmaster exiting makes the instance manager exit too,
+	// whatever mightBeUnavailable says, see RequestAndWaitDemotion
+	demoting atomic.Bool
+
+	// releasePrimaryLease stops renewing the primary lease and releases it,
+	// publishing the final position. Nil in tests that don't have a lease.
+	releasePrimaryLease func(ctx context.Context) error
+
 	// fenced specifies whether fencing is on for the instance
 	// fenced entails mightBeUnavailable ( entails as in logical consequence)
 	fenced atomic.Bool
@@ -489,6 +498,11 @@ const (
 	// shutDownStepDown means the instance has to be shut down as in
 	// TryShuttingDownStepDown
 	shutDownStepDown InstanceCommand = "ShutDownStepDown"
+
+	// demote means the instance, a former primary, has to be demoted in
+	// place: stopped, turned into a replica and started again, see
+	// handleDemotion
+	demote InstanceCommand = "Demote"
 )
 
 // NewInstance creates a new Instance object setting the defaults
@@ -1750,11 +1764,21 @@ func (instance *Instance) requestFencingOff() {
 // waitForInstanceRestarted waits until the instance reports being started
 // after the given time
 func (instance *Instance) waitForInstanceRestarted(ctx context.Context, after time.Time) error {
+	return instance.waitForInstanceRestartedWithBackoff(ctx, after, RetryUntilServerAvailable)
+}
+
+// waitForInstanceRestartedWithBackoff is waitForInstanceRestarted, polling
+// with the given backoff
+func (instance *Instance) waitForInstanceRestartedWithBackoff(
+	ctx context.Context,
+	after time.Time,
+	backoff wait.Backoff,
+) error {
 	retryUntilContextCancelled := func(_ error) bool {
 		return ctx.Err() == nil
 	}
 
-	return retry.OnError(RetryUntilServerAvailable, retryUntilContextCancelled, func() error {
+	return retry.OnError(backoff, retryUntilContextCancelled, func() error {
 		db, err := instance.GetSuperUserDB()
 		if err != nil {
 			return err
@@ -1851,6 +1875,8 @@ func (instance *Instance) HandleInstanceCommandRequests(
 			contextLogger.Error(err, "error shutting down instance for the primary step-down, proceeding")
 		}
 		return false, nil
+	case demote:
+		return instance.handleDemotion(ctx)
 	default:
 		return false, fmt.Errorf("unrecognized request: %s", req)
 	}

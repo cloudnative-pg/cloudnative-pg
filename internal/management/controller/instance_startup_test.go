@@ -373,7 +373,7 @@ var _ = Describe("reconcilePrimary", func() {
 		restarted, err := r.reconcileOldPrimary(reconcileCtx, readCluster, false)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(restarted).To(BeTrue())
-		Expect(requested).To(Receive(BeEquivalentTo("ShutDownFastImmediate")))
+		Expect(requested).To(Receive(BeEquivalentTo("Demote")))
 		Expect(storedStatus().CurrentPrimary).To(Equal(apiv1.CanceledSwitchoverMarker))
 	})
 })

@@ -64,7 +64,19 @@ func AssertSwitchover(
 	namespace, clusterName string,
 ) {
 	GinkgoHelper()
-	assertSwitchoverWithHistory(env, testTimeouts, namespace, clusterName, false)
+	assertSwitchoverWithHistory(env, testTimeouts, namespace, clusterName, false, false)
+}
+
+// AssertSwitchoverRestartingOldPrimary is AssertSwitchover for a switchover
+// in which the old primary cannot be demoted in place, so that its postgres
+// container is expected to be restarted once by the kubelet.
+func AssertSwitchoverRestartingOldPrimary(
+	env *environment.TestingEnvironment,
+	testTimeouts map[timeouts.Timeout]int,
+	namespace, clusterName string,
+) {
+	GinkgoHelper()
+	assertSwitchoverWithHistory(env, testTimeouts, namespace, clusterName, false, true)
 }
 
 // AssertSwitchoverOnReplica is the replica-cluster variant of AssertSwitchover:
@@ -76,22 +88,27 @@ func AssertSwitchoverOnReplica(
 	namespace, clusterName string,
 ) {
 	GinkgoHelper()
-	assertSwitchoverWithHistory(env, testTimeouts, namespace, clusterName, true)
+	assertSwitchoverWithHistory(env, testTimeouts, namespace, clusterName, true, false)
 }
 
 // assertSwitchoverWithHistory does a switchover and waits until the old
 // primary is streaming from the new primary. In a primary cluster it
 // checks a new timeline was created by watching for history files. In a
 // replica cluster, a switchover per se does not switch the timeline.
+// A primary that is demoted in place keeps its postgres container running:
+// expectRestart is for the cases where it cannot be, and the container is
+// restarted once.
 func assertSwitchoverWithHistory(
 	env *environment.TestingEnvironment,
 	testTimeouts map[timeouts.Timeout]int,
 	namespace, clusterName string,
 	isReplica bool,
+	expectRestart bool,
 ) {
 	var pods []string
 	var oldPrimary, targetPrimary string
 	var oldPodListLength int
+	var oldPrimaryRestarts int32
 
 	// First we check that the starting situation is the expected one
 	By("checking that CurrentPrimary and TargetPrimary are the same", func() {
@@ -120,6 +137,8 @@ func assertSwitchoverWithHistory(
 		// is the primary and the -2 is the most advanced replica
 		Expect(pods[0]).To(BeEquivalentTo(oldPrimary))
 		targetPrimary = pods[1]
+
+		oldPrimaryRestarts = postgresContainerRestartCount(env, namespace, oldPrimary)
 	})
 
 	By(fmt.Sprintf("setting the TargetPrimary node to trigger a switchover to %s", targetPrimary), func() {
@@ -172,6 +191,16 @@ func assertSwitchoverWithHistory(
 	AssertClusterIsReady(env, namespace, clusterName, testTimeouts[timeouts.ClusterIsReady])
 
 	if !isReplica {
+		if expectRestart {
+			By("confirming that the old primary was demoted by restarting its container", func() {
+				Expect(postgresContainerRestartCount(env, namespace, oldPrimary)).To(Equal(oldPrimaryRestarts + 1))
+			})
+		} else {
+			By("confirming that the old primary was demoted without restarting its container", func() {
+				Expect(postgresContainerRestartCount(env, namespace, oldPrimary)).To(Equal(oldPrimaryRestarts))
+			})
+		}
+
 		By("confirming that the all postgres containers have *.history file after switchover", func() {
 			timeout := 120
 
@@ -211,6 +240,24 @@ func assertSwitchoverWithHistory(
 			}, timeout).ShouldNot(HaveOccurred())
 		})
 	}
+}
+
+// postgresContainerRestartCount returns how many times the kubelet has
+// restarted the postgres container of the given Pod
+func postgresContainerRestartCount(
+	env *environment.TestingEnvironment,
+	namespace, podName string,
+) int32 {
+	GinkgoHelper()
+	var pod corev1.Pod
+	Expect(env.Client.Get(env.Ctx, types.NamespacedName{Namespace: namespace, Name: podName}, &pod)).To(Succeed())
+	for _, status := range pod.Status.ContainerStatuses {
+		if status.Name == specs.PostgresContainerName {
+			return status.RestartCount
+		}
+	}
+	Fail(fmt.Sprintf("pod %s has no %s container status", podName, specs.PostgresContainerName))
+	return 0
 }
 
 // AssertCreateCluster creates the cluster from a sample file and verifies

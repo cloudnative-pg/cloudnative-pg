@@ -141,6 +141,11 @@ type Runnable struct {
 	// the new target.
 	yielded atomic.Bool
 
+	// releaseReq is a StepDownAndRelease waiting to be served. Guarded by mu.
+	// The goroutine that runs the loop serves it, because the lock is not safe
+	// to share between goroutines.
+	releaseReq *releaseRequest
+
 	// observedRecord is the lease state tryTakeOver is timing for liveness and
 	// observedTime is when it first saw that state; see tryTakeOver for how they
 	// detect a holder that has stopped renewing without comparing against the
@@ -181,6 +186,13 @@ type Runnable struct {
 	// stopping PostgreSQL; see runLeaderElection. Tests leave it nil, which
 	// ties the monitor to the runnable's context.
 	monitorParent context.Context
+}
+
+// releaseRequest is a request to release the lease, made by StepDownAndRelease
+// and served by the goroutine that owns the lock
+type releaseRequest struct {
+	ctx  context.Context
+	done chan error
 }
 
 // SetMonitorContext makes the step-down monitor run until ctx is done, instead
@@ -344,6 +356,86 @@ func (r *Runnable) Release(ctx context.Context) error {
 		contextLogger.Debug("Primary lease yielded earlier, leaving the record for the new target to take over")
 		return nil
 	}
+
+	return r.release(ctx)
+}
+
+// StepDownAndRelease stops renewing the lease and releases it, publishing the
+// final position of this instance, without the instance manager exiting. It is
+// meant for a primary whose PostgreSQL has just stopped cleanly and that is
+// about to restart as a replica.
+//
+// Release cannot be used for that, because it was written for the exit path,
+// where nothing else is running: the renewal loop would write the record again,
+// the step-down monitor would see a lease that is no longer renewed and end up
+// stopping the replica that starts next, and a Yield first would make Release
+// skip the record. So this stops the renewal loop and the monitor like Yield
+// does, and the goroutine of the loop, once the elector has returned, releases
+// the record on our behalf (the lock is not safe to share between goroutines).
+//
+// The runnable is left yielded: it keeps polling the lease, which keeps the
+// watchdog fed, and writes nothing until the next Acquire.
+//
+// It does nothing when the runnable was never activated.
+func (r *Runnable) StepDownAndRelease(ctx context.Context) error {
+	select {
+	case <-r.activateCh:
+	default:
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, r.config.LeaseDuration)
+	defer cancel()
+
+	req := &releaseRequest{ctx: ctx, done: make(chan error, 1)}
+
+	r.mu.Lock()
+	r.yielded.Store(true)
+	select {
+	case <-r.heldCh:
+		r.heldCh = make(chan struct{})
+	default:
+	}
+	if r.cancelElector != nil {
+		r.cancelElector()
+	}
+	if r.cancelMonitor != nil {
+		r.cancelMonitor()
+	}
+	r.releaseReq = req
+	r.mu.Unlock()
+
+	select {
+	case err := <-req.done:
+		return err
+	case <-ctx.Done():
+		r.mu.Lock()
+		if r.releaseReq == req {
+			r.releaseReq = nil
+		}
+		r.mu.Unlock()
+		return fmt.Errorf("while waiting for the primary lease to be released: %w", ctx.Err())
+	}
+}
+
+// servePendingRelease releases the lease if a StepDownAndRelease is waiting.
+// It must be called from the goroutine that runs the lock calls, when the
+// elector is not running.
+func (r *Runnable) servePendingRelease() {
+	r.mu.Lock()
+	req := r.releaseReq
+	r.releaseReq = nil
+	r.mu.Unlock()
+
+	if req == nil {
+		return
+	}
+	req.done <- r.release(req.ctx)
+}
+
+// release writes the released record if this pod holds the lease
+func (r *Runnable) release(ctx context.Context) error {
+	contextLogger := log.FromContext(ctx)
 
 	// Unlike tryTakeOver/runLeaderElection, this Get is deliberately not
 	// bounded at all: Release makes no retry of its own, so any deadline here
@@ -668,6 +760,9 @@ func (r *Runnable) preAcquire(ctx context.Context) error {
 		case <-timer.C:
 		}
 
+		// A release requested while no elector was running
+		r.servePendingRelease()
+
 		acquired, err := r.tryTakeOver(ctx)
 		switch {
 		case err != nil:
@@ -812,6 +907,10 @@ func (r *Runnable) runLeaderElection(ctx context.Context) error {
 
 		le.Run(electorCtx)
 		cancelElector()
+
+		// The elector has returned: nothing else writes the record now, so a
+		// pending release can be served.
+		r.servePendingRelease()
 
 		// Scenario 1: clean shutdown.
 		if ctx.Err() != nil {

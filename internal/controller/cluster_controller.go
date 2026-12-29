@@ -1350,6 +1350,16 @@ func (r *ClusterReconciler) handleRollingUpdate(
 		return ctrl.Result{}, ErrNextLoop
 	}
 
+	// An instance that reports it might be unavailable is not evaluated for a
+	// rollout, see isInstanceNeedingRollout. It reports so while it restarts
+	// in place, or while a former primary is demoted without restarting its
+	// container, and nothing else wakes the operator up when it is done:
+	// look again soon, or a Pod that needs to be rolled out is never found.
+	if instancesStatus.AreInstancesReportingMightBeUnavailable() {
+		contextLogger.Debug("Waiting for the instances that might be unavailable to be evaluated for a rollout")
+		return ctrl.Result{RequeueAfter: 1 * time.Second}, ErrNextLoop
+	}
+
 	if instancesStatus.ArePodsWaitingForDecreasedSettings() {
 		// requeue and wait for the pods to be ready to be restarted,
 		// which will be handled by rolloutDueToCondition

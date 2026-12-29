@@ -471,6 +471,20 @@ func (list PostgresqlStatusList) ArePodsWaitingForDecreasedSettings() bool {
 	return false
 }
 
+// AreInstancesReportingMightBeUnavailable checks whether any instance, other
+// than the fenced ones, reports that it might be unavailable. A fenced
+// instance does so until it is unfenced, which says nothing about the
+// instances being ready to be rolled out.
+func (list PostgresqlStatusList) AreInstancesReportingMightBeUnavailable() bool {
+	for _, item := range list.Items {
+		if item.MightBeUnavailable && !item.IsFenced {
+			return true
+		}
+	}
+
+	return false
+}
+
 // ReportingMightBeUnavailable checks whether the given instance might be unavailable
 func (list PostgresqlStatusList) ReportingMightBeUnavailable(instance string) bool {
 	for _, item := range list.Items {
