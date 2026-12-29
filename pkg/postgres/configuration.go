@@ -732,9 +732,14 @@ func CreatePostgresqlConfiguration(info ConfigurationInfo) *PgConfiguration {
 	// Apply all the values from the user, overriding defaults,
 	// ignoring those which are fixed if ignoreFixedSettingsFromUser is true
 	for key, value := range info.UserSettings {
-		_, isFixed := FixedConfigurationParameters[NormalizeParameterName(key)]
+		name := NormalizeParameterName(key)
+		_, isFixed := FixedConfigurationParameters[name]
 		if isFixed && ignoreFixedSettingsFromUser {
 			continue
+		}
+		// Drop the default set with another spelling
+		if _, isSet := info.UserSettings[name]; !isSet {
+			delete(configuration.configs, name)
 		}
 		configuration.OverwriteConfig(key, value)
 	}

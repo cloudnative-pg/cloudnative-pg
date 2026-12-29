@@ -344,6 +344,33 @@ prevent the operator from reconciling the cluster. It is reported by a warning
 when the cluster is created or updated.
 :::
 
+#### PostgreSQL parameter names are no longer case-sensitive
+
+Starting from version 1.32.0, the operator ignores the case of the names in
+`.spec.postgresql.parameters`, as PostgreSQL does. Previous versions recognized
+most of them only in lowercase, so a name with uppercase letters can behave
+differently after the upgrade:
+
+- A parameter of a [managed extension](postgresql_conf.md#managed-extensions),
+  such as `PGAudit.log`, now enables the extension and restarts PostgreSQL.
+- The operator now validates the value. If the value is invalid, the cluster
+  enters the `Invalid cluster definition` phase, and the operator stops
+  reconciling it and performs no failover until you correct the value.
+
+If the `Cluster` also contains the lowercase name, PostgreSQL keeps using the
+lowercase one. This is common, because the operator stores its defaults there.
+
+Before upgrading, run this command to find the names with uppercase letters.
+Check their values, then rename them in lowercase:
+
+```sh
+kubectl get clusters.postgresql.cnpg.io -A -o json | jq -r '
+  .items[] | .metadata as $m
+  | .spec.postgresql.parameters // {} | to_entries[]
+  | select(.key | test("[A-Z]"))
+  | "\($m.namespace)/\($m.name): \(.key) = \(.value)"'
+```
+
 ### Upgrading to 1.31.0
 
 :::warning
