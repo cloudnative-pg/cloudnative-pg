@@ -982,6 +982,19 @@ requires its client to consume changes from the new primary. A temporary slot
 does not survive a promotion: if the former primary is promoted again before
 then, that slot is lost.
 
+Before promoting a former primary again, check its slots on that instance:
+
+```sql
+SELECT slot_name, temporary, synced, invalidation_reason
+FROM pg_catalog.pg_replication_slots
+WHERE slot_type = 'logical' AND failover;
+```
+
+Every slot you need must be listed, with `temporary` set to `f`, `synced` set to
+`t`, and no `invalidation_reason`. If a slot is still temporary, make sure that
+its client is consuming from the current primary, and wait, or promote another
+replica where the slot is already persistent.
+
 In a replica cluster the slots are left in place, as PostgreSQL synchronizes
 them only from a primary.
 
