@@ -236,7 +236,12 @@ var _ = Describe("plugin-barman-cloud volume snapshots",
 					)
 					Expect(err).ToNot(HaveOccurred())
 					config.SetTemplateVariable(recoveryTargetTimeEnv, recoveryTargetTime)
-					config.SetTemplateVariable(recoveryTargetTimeRFC3339Env, time.Now().Format(time.RFC3339))
+					recoveryTargetTimeRFC3339, err := postgres.GetCurrentTimestampRFC3339(
+						env.Ctx, env.Client, env.Interface, env.RestClientConfig,
+						namespace, clusterName,
+					)
+					Expect(err).ToNot(HaveOccurred())
+					config.SetTemplateVariable(recoveryTargetTimeRFC3339Env, recoveryTargetTimeRFC3339)
 
 					forward, conn, err := postgres.ForwardPSQLConnection(
 						env.Ctx,

@@ -109,6 +109,38 @@ func GetCurrentTimestamp(
 	return currentTimestamp, nil
 }
 
+// GetCurrentTimestampRFC3339 gets the current time stamp from the postgres
+// server, formatted as an RFC3339 string in UTC
+func GetCurrentTimestampRFC3339(
+	ctx context.Context,
+	crudClient client.Client,
+	kubeInterface kubernetes.Interface,
+	restConfig *rest.Config,
+	namespace, clusterName string,
+) (string, error) {
+	row, err := RunQueryRowOverForward(
+		ctx,
+		crudClient,
+		kubeInterface,
+		restConfig,
+		namespace,
+		clusterName,
+		AppDBName,
+		apiv1.ApplicationUserSecretSuffix,
+		`select TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"');`,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	var currentTimestamp string
+	if err = row.Scan(&currentTimestamp); err != nil {
+		return "", err
+	}
+
+	return currentTimestamp, nil
+}
+
 // BumpPostgresImageMajorVersion returns a postgresImage incrementing the major version of the argument (if available)
 func BumpPostgresImageMajorVersion(postgresImage string) (string, error) {
 	imageReference := reference.New(postgresImage)
