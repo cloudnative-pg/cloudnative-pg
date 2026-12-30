@@ -5935,6 +5935,25 @@ var _ = Describe("validatePluginConfiguration", func() {
 		cluster.Spec.Plugins = append(cluster.Spec.Plugins, walPlugin1)
 		Expect(v.validatePluginConfiguration(cluster)).To(BeNil())
 	})
+
+	It("returns an error if the same plugin is enabled more than once", func() {
+		cluster.Spec.Plugins = []apiv1.PluginConfiguration{
+			{Name: "barman-cloud.cloudnative-pg.io", IsWALArchiver: ptr.To(true)},
+			{Name: "barman-cloud.cloudnative-pg.io"},
+		}
+		errs := v.validatePluginConfiguration(cluster)
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Type).To(Equal(field.ErrorTypeDuplicate))
+		Expect(errs[0].Field).To(Equal("spec.plugins[1].name"))
+	})
+
+	It("allows the same plugin name when only one entry is enabled", func() {
+		cluster.Spec.Plugins = []apiv1.PluginConfiguration{
+			{Name: "barman-cloud.cloudnative-pg.io", IsWALArchiver: ptr.To(true)},
+			{Name: "barman-cloud.cloudnative-pg.io", Enabled: ptr.To(false)},
+		}
+		Expect(v.validatePluginConfiguration(cluster)).To(BeNil())
+	})
 })
 
 var _ = Describe("liveness probe validation", func() {

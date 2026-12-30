@@ -112,4 +112,17 @@ var _ = Describe("internalRun", func() {
 	It("succeeds when the cluster has no WAL archive", func(ctx SpecContext) {
 		Expect(internalRun(ctx, GinkgoT().TempDir(), &apiv1.Cluster{}, walName)).To(Succeed())
 	})
+
+	It("does not ask a plugin to archive when none is marked as the WAL archiver", func(ctx SpecContext) {
+		// The plugin does not exist: it would make the archiving fail if it was loaded
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				Plugins: []apiv1.PluginConfiguration{
+					{Name: "missing.plugin.io"},
+					{Name: "other.missing.plugin.io", IsWALArchiver: ptr.To(false)},
+				},
+			},
+		}
+		Expect(internalRun(ctx, GinkgoT().TempDir(), cluster, walName)).To(Succeed())
+	})
 })
