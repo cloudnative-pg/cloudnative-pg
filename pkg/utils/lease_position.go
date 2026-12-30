@@ -73,6 +73,10 @@ func ParseLeasePosition(value string) (*LeasePosition, error) {
 		return nil, fmt.Errorf("while parsing the lease position: %w", err)
 	}
 
+	if result.Timeline < 0 {
+		return nil, fmt.Errorf("invalid lease position timeline: %d", result.Timeline)
+	}
+
 	switch result.State {
 	case PgDataStateShutDown,
 		PgDataStateShutDownInRecovery,
