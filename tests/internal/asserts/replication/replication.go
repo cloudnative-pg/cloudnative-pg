@@ -42,7 +42,6 @@ import (
 	pgasserts "github.com/cloudnative-pg/cloudnative-pg/tests/internal/asserts/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/internal/resources"
 	testsutils "github.com/cloudnative-pg/cloudnative-pg/tests/utils"
-	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/backups"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/clusterutils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/deployments"
 	"github.com/cloudnative-pg/cloudnative-pg/tests/utils/environment"
@@ -399,21 +398,6 @@ func AssertDetachReplicaModeCluster(
 	GinkgoHelper()
 	var primaryReplicaCluster *corev1.Pod
 
-	var referenceTime time.Time
-	By("taking the reference time before the detaching", func() {
-		Eventually(func(g Gomega) {
-			referenceCondition, err := backups.GetConditionsInClusterStatus(
-				env.Ctx, env.Client,
-				namespace, replicaClusterName,
-				apiv1.ConditionClusterReady,
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(referenceCondition.Status).To(BeEquivalentTo(corev1.ConditionTrue))
-			g.Expect(referenceCondition).ToNot(BeNil())
-			referenceTime = referenceCondition.LastTransitionTime.Time
-		}, 60, 5).Should(Succeed())
-	})
-
 	By("disabling the replica mode", func() {
 		Eventually(func(g Gomega) {
 			cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, replicaClusterName)
@@ -424,20 +408,13 @@ func AssertDetachReplicaModeCluster(
 		}, 60, 5).Should(Succeed())
 	})
 
-	By("ensuring the replica cluster got promoted and restarted", func() {
-		Eventually(func(g Gomega) {
-			cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, replicaClusterName)
-			g.Expect(err).ToNot(HaveOccurred())
-			condition, err := backups.GetConditionsInClusterStatus(
-				env.Ctx, env.Client,
-				namespace, cluster.Name,
-				apiv1.ConditionClusterReady,
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(condition).ToNot(BeNil())
-			g.Expect(condition.Status).To(BeEquivalentTo(corev1.ConditionTrue))
-			g.Expect(condition.LastTransitionTime.Time).To(BeTemporally(">", referenceTime))
-		}).WithTimeout(60 * time.Second).Should(Succeed())
+	By("ensuring the replica cluster got promoted", func() {
+		// Promoting a replica cluster doesn't restart its instances, so the
+		// promotion is checked on the designated primary, not on the Ready
+		// condition flipping.
+		primary, err := clusterutils.GetPrimary(env.Ctx, env.Client, namespace, replicaClusterName)
+		Expect(err).ToNot(HaveOccurred())
+		pgasserts.AssertPgRecoveryMode(env, primary, false)
 		clusterasserts.AssertClusterIsReady(env, namespace, replicaClusterName, testTimeouts[timeouts.ClusterIsReady])
 	})
 

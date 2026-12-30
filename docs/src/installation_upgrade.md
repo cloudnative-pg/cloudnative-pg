@@ -278,6 +278,15 @@ A cluster that is not migrated is no longer managed by the operator after the
 upgrade, as described below.
 :::
 
+:::warning
+CloudNativePG 1.32.0 archives WAL files only through the plugin marked with
+`isWALArchiver: true`. Check that the plugin you use to archive WAL files, such
+as the Barman Cloud Plugin, sets it **before** upgrading the operator: a
+cluster whose archiving plugin is not marked stops archiving WAL files after
+the upgrade, without any error. See
+["Only the WAL archiver plugin archives WAL files"](#only-the-wal-archiver-plugin-archives-wal-files).
+:::
+
 #### Removal of the native Barman Cloud support
 
 Starting from version 1.32.0, CloudNativePG no longer archives WAL files, takes
@@ -343,6 +352,62 @@ An object store left in `.spec.externalClusters` by a past recovery does not
 prevent the operator from reconciling the cluster. It is reported by a warning
 when the cluster is created or updated.
 :::
+
+#### Only the WAL archiver plugin archives WAL files
+
+Before 1.32.0, every enabled plugin able to archive WAL files was asked to
+archive them, whether or not it was marked with `isWALArchiver: true`. Starting
+from version 1.32.0, only the plugin marked with `isWALArchiver: true` in
+`.spec.plugins` archives WAL files, and no other plugin is asked to, even if it
+is able to. If no plugin is marked, WAL files are not archived and PostgreSQL
+recycles them.
+
+This matters if a cluster relied on an archiving plugin without marking it:
+after the upgrade it stops archiving, and point-in-time recovery and WAL-based
+backups stop working, without any error. To check your clusters before
+upgrading, list the plugins that are not marked:
+
+```sh
+kubectl get clusters -A -o json | jq -r '
+  .items[]
+  | select(.spec.plugins != null)
+  | . as $c
+  | .spec.plugins[]
+  | select((.enabled // true) and ((.isWALArchiver // false) | not))
+  | "\($c.metadata.namespace)/\($c.metadata.name): \(.name)"'
+```
+
+Mark the plugin that archives WAL files by setting `isWALArchiver: true` in its
+entry, as in the example of the
+["Barman Cloud Plugin"](https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/).
+Plugins that do not archive WAL files, such as Klio, must not be marked.
+
+At most one plugin can be marked. The same plugin cannot be enabled more than
+once in `.spec.plugins`: a `Cluster` that does is rejected when it is created or
+updated.
+
+#### Change of the default `archive_mode`
+
+CloudNativePG 1.32.0 introduces the `.spec.postgresql.walArchive` field, which
+controls WAL archiving and the PostgreSQL `archive_mode` setting. The new
+default, `auto`, sets `archive_mode` to `always` on every instance when a plugin
+in `.spec.plugins` is marked with `isWALArchiver: true`, and to `off` otherwise,
+for example when the cluster only uses Klio or has no plugins. Before,
+`archive_mode` was `on` on the instances of a primary cluster and `always` on
+those of a replica cluster. The operator, not PostgreSQL, now decides which
+instance archives, so promoting a replica cluster no longer requires a restart.
+
+Since `archive_mode` can only be changed at server start, this change triggers
+a **one-time rolling update** of every cluster as part of the upgrade. The
+field does not exist in the previous versions, so it cannot be set before
+upgrading to avoid the restart. Setting `.spec.postgresql.walArchive` to
+`primary` afterwards restores the previous value on a primary cluster, but
+changing `archive_mode` again triggers another rolling update.
+See ["WAL archiving"](wal_archiving.md#controlling-wal-archiving) for details.
+
+The `cnpg.io/skipWalArchiving` annotation is deprecated in favor of
+`.spec.postgresql.walArchive: "off"`. Quote the value: in YAML an unquoted `off`
+is a boolean, and the `Cluster` is rejected.
 
 ### Upgrading to 1.31.0
 

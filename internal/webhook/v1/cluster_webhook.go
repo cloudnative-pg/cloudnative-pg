@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -1293,14 +1294,18 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 				"Unsupported PostgreSQL version. Versions 13 or newer are supported"))
 	}
 	info := postgres.ConfigurationInfo{
-		Settings:               postgres.CnpgConfigurationSettings,
-		MajorVersion:           pgMajor,
-		UserSettings:           r.Spec.PostgresConfiguration.Parameters,
-		IsReplicaCluster:       r.IsReplica(),
-		IsWalArchivingDisabled: utils.IsWalArchivingDisabled(&r.ObjectMeta),
-		IsAlterSystemEnabled:   r.Spec.PostgresConfiguration.EnableAlterSystem,
+		Settings:             postgres.CnpgConfigurationSettings,
+		MajorVersion:         pgMajor,
+		UserSettings:         r.Spec.PostgresConfiguration.Parameters,
+		ArchiveMode:          r.GetPostgresArchiveMode(),
+		IsAlterSystemEnabled: r.Spec.PostgresConfiguration.EnableAlterSystem,
 	}
 	sanitizedParameters := postgres.CreatePostgresqlConfiguration(info).GetConfigurationParameters()
+
+	// The defaulting stores in the spec the archive_mode that previous
+	// releases compute, not the effective one: that is the value to accept
+	storedParameters := maps.Clone(sanitizedParameters)
+	storedParameters[postgres.ParameterArchiveMode] = r.GetStoredArchiveMode()
 
 	for key, value := range r.Spec.PostgresConfiguration.Parameters {
 		if !postgresParameterNameRegex.MatchString(key) {
@@ -1317,7 +1322,7 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 		// PostgreSQL ignores the case of the parameter names
 		name := strings.ToLower(key)
 		_, isFixed := postgres.FixedConfigurationParameters[name]
-		sanitizedValue, presentInSanitizedConfiguration := sanitizedParameters[name]
+		sanitizedValue, presentInSanitizedConfiguration := storedParameters[name]
 		if isFixed && (!presentInSanitizedConfiguration || value != sanitizedValue) {
 			result = append(
 				result,
@@ -1348,7 +1353,8 @@ func (v *ClusterCustomValidator) validateConfiguration(r *apiv1.Cluster) field.E
 			field.Invalid(
 				field.NewPath("spec", "postgresql", "parameters", postgres.ParameterWalLevel),
 				walLevel,
-				"`wal_level` should be set at `logical` or `replica` when `archive_mode` is `on`, "+
+				"`wal_level` should be set at `logical` or `replica` when WAL archiving is enabled "+
+					"(`.spec.postgresql.walArchive` resolves to an `archive_mode` other than `off`), "+
 					"'.instances' field is greater than 1, or this is a replica cluster"))
 	}
 
@@ -2901,6 +2907,7 @@ func (v *ClusterCustomValidator) getAdmissionWarnings(r *apiv1.Cluster) admissio
 	list = append(list, getPrimaryIsolationTimingWarnings(r)...)
 	list = append(list, getLivenessProbeGracePeriodWarnings(r)...)
 	list = append(list, getSkipEmptyWalArchiveCheckWarnings(r)...)
+	list = append(list, getWALArchiveWarnings(r)...)
 	list = append(list, getFailoverQuorumWildcardWarnings(r)...)
 	return append(list, getFailureDomainTopologyWarnings(r)...)
 }
@@ -3171,6 +3178,36 @@ func getSkipEmptyWalArchiveCheckWarnings(r *apiv1.Cluster) admission.Warnings {
 			utils.AnnotationStatusDisabled,
 		),
 	}
+}
+
+func getWALArchiveWarnings(r *apiv1.Cluster) admission.Warnings {
+	var result admission.Warnings
+
+	walArchivePath := field.NewPath("spec", "postgresql", "walArchive")
+	annotationPath := field.NewPath("metadata", "annotations", utils.SkipWalArchiving)
+
+	if utils.IsWalArchivingDisabled(&r.ObjectMeta) {
+		result = append(result, fmt.Sprintf(
+			"The %s annotation is deprecated and will be removed in a future release. "+
+				"Use %s: %s instead",
+			annotationPath, walArchivePath, apiv1.WALArchiveModeOff))
+
+		if mode := r.Spec.PostgresConfiguration.WALArchive; mode != "" && mode != apiv1.WALArchiveModeAuto {
+			result = append(result, fmt.Sprintf(
+				"Both the %s annotation and %s: %s are set. The annotation is ignored",
+				annotationPath, walArchivePath, mode))
+		}
+	}
+
+	if r.GetEffectiveWALArchiveMode() == apiv1.WALArchiveModeOff && r.HasWALArchiver() {
+		result = append(result, fmt.Sprintf(
+			"WAL archiving is disabled but a WAL archiver is configured. "+
+				"Point-in-time recovery and WAL-based backups cannot work without WAL archiving. "+
+				"Consider setting %s to %q or %q",
+			walArchivePath, apiv1.WALArchiveModeAuto, apiv1.WALArchiveModePrimary))
+	}
+
+	return result
 }
 
 func (v *ClusterCustomValidator) validatePodPatchAnnotation(r *apiv1.Cluster) field.ErrorList {

@@ -156,33 +156,23 @@ var _ = Describe("PostgreSQL configuration creation", func() {
 		})
 	})
 
-	When("replica cluster is being configured", func() {
-		It("will set archive_mode to always", func() {
+	DescribeTable("archive_mode",
+		func(archiveMode, expected string) {
 			info := ConfigurationInfo{
 				Settings:           CnpgConfigurationSettings,
 				MajorVersion:       13,
 				UserSettings:       settings,
 				IncludingMandatory: true,
-				IsReplicaCluster:   true,
+				ArchiveMode:        archiveMode,
 			}
 			config := CreatePostgresqlConfiguration(info)
-			Expect(config.GetConfig("archive_mode")).To(Equal("always"))
-		})
-	})
-
-	When("a primary cluster is configured", func() {
-		It("will set archive_mode to on", func() {
-			info := ConfigurationInfo{
-				Settings:           CnpgConfigurationSettings,
-				MajorVersion:       13,
-				UserSettings:       settings,
-				IncludingMandatory: true,
-				IsReplicaCluster:   false,
-			}
-			config := CreatePostgresqlConfiguration(info)
-			Expect(config.GetConfig("archive_mode")).To(Equal("on"))
-		})
-	})
+			Expect(config.GetConfig("archive_mode")).To(Equal(expected))
+		},
+		Entry("is always when requested", ArchiveModeAlways, "always"),
+		Entry("is on when requested", ArchiveModeOn, "on"),
+		Entry("is off when requested", ArchiveModeOff, "off"),
+		Entry("is off when not specified", "", "off"),
+	)
 
 	It("adds shared_preload_library correctly", func() {
 		info := ConfigurationInfo{

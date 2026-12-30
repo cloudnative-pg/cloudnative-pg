@@ -49,6 +49,15 @@ const (
 	// ParameterArchiveMode the configuration key containing the archive_mode value
 	ParameterArchiveMode = "archive_mode"
 
+	// ArchiveModeOff is the `off` value of the archive_mode parameter
+	ArchiveModeOff = "off"
+
+	// ArchiveModeOn is the `on` value of the archive_mode parameter
+	ArchiveModeOn = "on"
+
+	// ArchiveModeAlways is the `always` value of the archive_mode parameter
+	ArchiveModeAlways = "always"
+
 	// ParameterWalLogHints the configuration key containing the wal_log_hints value
 	ParameterWalLogHints = "wal_log_hints"
 
@@ -356,14 +365,11 @@ type ConfigurationInfo struct {
 	// If the generated configuration should contain shared_preload_libraries too or no
 	IncludingSharedPreloadLibraries bool
 
-	// Is this a replica cluster?
-	IsReplicaCluster bool
-
 	// TemporaryTablespaces is the list of temporary tablespaces
 	TemporaryTablespaces []string
 
-	// IsWalArchivingDisabled is true when user requested to disable WAL archiving
-	IsWalArchivingDisabled bool
+	// ArchiveMode is the value to be used for the archive_mode parameter
+	ArchiveMode string
 
 	// IsAlterSystemEnabled is true when 'allow_alter_system' should be set to on
 	IsAlterSystemEnabled bool
@@ -711,16 +717,10 @@ func CreatePostgresqlConfiguration(info ConfigurationInfo) *PgConfiguration {
 	}
 
 	// Apply the correct archive_mode
-	switch {
-	case info.IsWalArchivingDisabled:
-		configuration.OverwriteConfig("archive_mode", "off")
-
-	case info.IsReplicaCluster:
-		configuration.OverwriteConfig("archive_mode", "always")
-
-	default:
-		configuration.OverwriteConfig("archive_mode", "on")
+	if info.ArchiveMode == "" {
+		info.ArchiveMode = ArchiveModeOff
 	}
+	configuration.OverwriteConfig(ParameterArchiveMode, info.ArchiveMode)
 
 	// Apply the synchronous replication settings
 	syncStandbyNames := info.SynchronousStandbyNames.String()
