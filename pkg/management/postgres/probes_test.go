@@ -134,6 +134,18 @@ var _ = Describe("DetectTimelineDivergence", func() {
 		Expect(divergence).To(BeNil())
 	})
 
+	It("reports no divergence while a segment is being restored again from the archive", func() {
+		// 000000020000000000000004 was removed and RECOVERYXLOG is about to
+		// be renamed over it
+		writeWalFile("000000010000000000000004", "")
+		writeWalFile("00000002.history", "1\t0/4000000\tno recovery target specified\n")
+		writeWalFile("RECOVERYXLOG", "")
+
+		divergence, err := instance.DetectTimelineDivergence("0/46210C8")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(divergence).To(BeNil())
+	})
+
 	It("does not list pg_wal when nothing was replayed, as on a primary", func() {
 		// unlistable on purpose: listing it would fail the probe
 		Expect(os.RemoveAll(filepath.Join(instance.PgData, pgWalDirectory))).To(Succeed())
