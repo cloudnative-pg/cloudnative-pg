@@ -329,9 +329,11 @@ var _ = Describe("plugin-barman-cloud scheduled backups, standby target and PITR
 					backupasserts.AssertScheduledBackupsAreScheduled(env, namespace, suspendManifest, 300)
 					// The earlier specs of this cluster already left base backups on
 					// the object store: expect the scheduled one to add a new one.
+					// The schedule fires on the minute boundary (every 60s), so allow
+					// one full period plus the time a backup takes to complete.
 					Eventually(func() (int, error) {
 						return objectstore.CountFiles(objectStoreEnv, latestTar)
-					}, 60).Should(BeNumerically(">", tarsBefore),
+					}, 60+testTimeouts[timeouts.BackupIsReady]).Should(BeNumerically(">", tarsBefore),
 						fmt.Sprintf("verify the number of backups %v increases from %v", latestTar, tarsBefore))
 				})
 
