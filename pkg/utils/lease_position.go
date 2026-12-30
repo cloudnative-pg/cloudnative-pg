@@ -64,9 +64,19 @@ func (p LeasePosition) Marshal() (string, error) {
 	return string(result), nil
 }
 
-// ParseLeasePosition parses the value of the annotation. It fails when the
-// value is not a JSON document or its state is not a known one, so that a
-// reader does not act on something it does not understand.
+// InvalidLeaseTimelineError identifies a negative timeline and the state
+// it was published in, so readers can distinguish a final position.
+type InvalidLeaseTimelineError struct {
+	State    PgDataState
+	Timeline int
+}
+
+func (e *InvalidLeaseTimelineError) Error() string {
+	return fmt.Sprintf("invalid lease position timeline: %d", e.Timeline)
+}
+
+// ParseLeasePosition parses the annotation, rejecting malformed JSON,
+// unknown states and negative timelines.
 func ParseLeasePosition(value string) (*LeasePosition, error) {
 	var result LeasePosition
 	if err := json.Unmarshal([]byte(value), &result); err != nil {
@@ -74,7 +84,7 @@ func ParseLeasePosition(value string) (*LeasePosition, error) {
 	}
 
 	if result.Timeline < 0 {
-		return nil, fmt.Errorf("invalid lease position timeline: %d", result.Timeline)
+		return nil, &InvalidLeaseTimelineError{State: result.State, Timeline: result.Timeline}
 	}
 
 	switch result.State {

@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 package controller
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/cloudnative-pg/machinery/pkg/types"
@@ -106,8 +107,8 @@ type promotionDecision struct {
 // Only a clean shutdown publishes a position that is final, so it is the only
 // case that can hold a replica back: the data is known to exist, and the
 // replica is either missing some of it or is on a timeline that is not the one
-// the previous primary stopped on. Everything else is a failover, or a position
-// that is not known, and the replica proceeds: it is reported, not prevented.
+// the previous primary stopped on. A negative timeline on a final position
+// also blocks a switchover, as the replica cannot verify its history.
 //
 // A failover is not held back, also when the previous primary stopped
 // cleanly, as when its pod is deleted: the operator is waiting for this
@@ -136,6 +137,18 @@ func decidePromotion(input promotionGateInput) promotionDecision {
 
 	leasePosition, err := utils.ParseLeasePosition(input.Annotation)
 	if err != nil {
+		var invalid *utils.InvalidLeaseTimelineError
+		if !input.Failover && errors.As(err, &invalid) && invalid.State == utils.PgDataStateShutDown {
+			return promotionDecision{
+				Verdict: promotionBlocked,
+				Level:   promotionLogError,
+				Message: "The previous primary published a negative timeline after a clean shutdown, " +
+					"not promoting this replica",
+				Details: []any{"leaseTimeline", invalid.Timeline},
+				Unblock: true,
+			}
+		}
+
 		return promotionDecision{
 			Verdict: promotionProceed,
 			Level:   promotionLogWarning,
