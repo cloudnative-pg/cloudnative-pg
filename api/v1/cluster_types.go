@@ -1840,7 +1840,8 @@ type PostgresConfiguration struct {
 	// - `auto` (default): the instances run with `archive_mode = always`
 	//   and the operator decides which one actually archives (only the
 	//   primary, or the designated primary of a replica cluster).
-	//   If no WAL archiver is configured, `archive_mode` is set to `off`.
+	//   If no plugin is marked as the WAL archiver (`isWALArchiver: true`),
+	//   `archive_mode` is set to `off`.
 	// - `primary`: `archive_mode = on`. Only the primary of the whole
 	//   topology archives WAL files, and the designated primary of a
 	//   replica cluster never does. Useful when a replica cluster shares

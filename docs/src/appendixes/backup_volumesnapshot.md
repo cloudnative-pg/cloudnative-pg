@@ -207,7 +207,8 @@ mind that `pg_backup_stop` doesn't wait for the archiver when:
 - `archive_mode` is `off`, which CloudNativePG sets when
   `.spec.postgresql.walArchive` is `off` (or while the deprecated
   `cnpg.io/skipWalArchiving` annotation is present), or when it is `auto` and
-  no plugin is enabled, and until the primary is restarted after you change it
+  no plugin is marked as the WAL archiver (`isWALArchiver: true`), and until
+  the primary is restarted after you change it
 - a plugin streams the WAL files without `archive_command`, and is not set as
   the WAL archiver (`isWALArchiver: true`)
 

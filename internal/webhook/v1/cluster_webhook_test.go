@@ -590,7 +590,9 @@ var _ = Describe("configuration change validation", func() {
 	It("accepts the archive_mode stored by the defaulting, whatever walArchive resolves to", func() {
 		clusterNew := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				Plugins: []apiv1.PluginConfiguration{{Name: "any.plugin", Enabled: ptr.To(true)}},
+				Plugins: []apiv1.PluginConfiguration{{
+					Name: "any.plugin", Enabled: ptr.To(true), IsWALArchiver: ptr.To(true),
+				}},
 				StorageConfiguration: apiv1.StorageConfiguration{
 					Size: "10Gi",
 				},
@@ -955,16 +957,12 @@ var _ = Describe("configuration change validation", func() {
 		Expect(v.validateConfiguration(cluster)).To(HaveLen(1))
 	})
 
-	It("should reject minimal wal_level when backup is configured", func() {
+	It("should reject minimal wal_level when a WAL archiver plugin is enabled", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				Backup: &apiv1.BackupConfiguration{
-					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-						BarmanCredentials: apiv1.BarmanCredentials{
-							AWS: &apiv1.S3Credentials{},
-						},
-					},
-				},
+				Plugins: []apiv1.PluginConfiguration{{
+					Name: "any.plugin", IsWALArchiver: ptr.To(true),
+				}},
 				PostgresConfiguration: apiv1.PostgresConfiguration{
 					Parameters: map[string]string{
 						"wal_level":       walLevelMinimal,
@@ -976,16 +974,12 @@ var _ = Describe("configuration change validation", func() {
 		Expect(v.validateConfiguration(cluster)).To(HaveLen(1))
 	})
 
-	It("should allow replica wal_level when backup is configured", func() {
+	It("should allow replica wal_level when a WAL archiver plugin is enabled", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				Backup: &apiv1.BackupConfiguration{
-					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-						BarmanCredentials: apiv1.BarmanCredentials{
-							AWS: &apiv1.S3Credentials{},
-						},
-					},
-				},
+				Plugins: []apiv1.PluginConfiguration{{
+					Name: "any.plugin", IsWALArchiver: ptr.To(true),
+				}},
 				PostgresConfiguration: apiv1.PostgresConfiguration{
 					Parameters: map[string]string{
 						"wal_level": "replica",
@@ -999,13 +993,9 @@ var _ = Describe("configuration change validation", func() {
 	It("should allow logical wal_level when backup is configured", func() {
 		cluster := &apiv1.Cluster{
 			Spec: apiv1.ClusterSpec{
-				Backup: &apiv1.BackupConfiguration{
-					BarmanObjectStore: &apiv1.BarmanObjectStoreConfiguration{
-						BarmanCredentials: apiv1.BarmanCredentials{
-							AWS: &apiv1.S3Credentials{},
-						},
-					},
-				},
+				Plugins: []apiv1.PluginConfiguration{{
+					Name: "any.plugin", IsWALArchiver: ptr.To(true),
+				}},
 				PostgresConfiguration: apiv1.PostgresConfiguration{
 					Parameters: map[string]string{
 						"wal_level": "logical",
@@ -8097,7 +8087,7 @@ var _ = Describe("getWALArchiveWarnings", func() {
 			cluster.Annotations = map[string]string{utils.SkipWalArchiving: string(utils.AnnotationStatusEnabled)}
 		}
 		if withPlugin {
-			cluster.Spec.Plugins = []apiv1.PluginConfiguration{{Name: "any.plugin"}}
+			cluster.Spec.Plugins = []apiv1.PluginConfiguration{{Name: "any.plugin", IsWALArchiver: ptr.To(true)}}
 		}
 		return cluster
 	}
