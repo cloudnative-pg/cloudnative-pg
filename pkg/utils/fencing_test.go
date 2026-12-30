@@ -22,7 +22,11 @@ package utils
 import (
 	"encoding/json"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -120,5 +124,35 @@ var _ = Describe("Fencing annotation handling", func() {
 			Expect(clusterMeta.Annotations).
 				To(HaveKeyWithValue(FencedInstanceAnnotation, jsonMarshal("cluster-example-1")))
 		})
+	})
+})
+
+var _ = Describe("FencingMetadataExecutor", func() {
+	It("returns an error instead of panicking when no operation is selected", func(ctx SpecContext) {
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "cluster-example-1",
+				Namespace: "default",
+			},
+		}
+		cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build()
+
+		key := types.NamespacedName{Name: pod.Name, Namespace: pod.Namespace}
+		err := NewFencingMetadataExecutor(cli).
+			ForInstance("cluster-example-1").
+			Execute(ctx, key, &corev1.Pod{})
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("returns an error instead of panicking when client is nil", func(ctx SpecContext) {
+		key := types.NamespacedName{Name: "cluster-example-1", Namespace: "default"}
+		err := NewFencingMetadataExecutor(nil).
+			AddFencing().
+			ForInstance("cluster-example-1").
+			Execute(ctx, key, &corev1.Pod{})
+		Expect(err).To(HaveOccurred())
 	})
 })

@@ -178,6 +178,12 @@ func (fb *FencingMetadataExecutor) ForInstance(instanceNames ...string) *Fencing
 
 // Execute executes the instructions given with the fluent builder, returns any error encountered
 func (fb *FencingMetadataExecutor) Execute(ctx context.Context, key types.NamespacedName, obj client.Object) error {
+	if fb.cli == nil {
+		return errors.New("kubernetes client is nil")
+	}
+	if fb.fenceFunc == nil {
+		return errors.New("no fencing operation selected")
+	}
 	if len(fb.instanceNames) == 0 {
 		return errors.New("chose an operation to execute")
 	}
