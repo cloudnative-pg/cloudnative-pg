@@ -96,28 +96,36 @@ primary did not finish archiving are lost.
 
 ### Relationship with the primary isolation check
 
-The lease does not fence a primary that has lost connectivity to the
-Kubernetes API server but is still running; that is the job of the
-[primary isolation](instance_manager.md#primary-isolation) check.
-The two mechanisms are complementary and both are enabled by default:
+Keep both mechanisms enabled (the default). The lease prevents a replica
+from promoting while the current primary holds it. If the primary
+cannot reach the Kubernetes API server to verify the lease holder,
+it retries without stopping PostgreSQL.
 
-* The lease prevents *premature* promotion: a replica cannot promote
-  while the former primary still holds the lease.
-* The isolation check reports an isolated primary as unhealthy, which
-  the kubelet then restarts through its normal container-termination
-  path. That path is a *smart* shutdown: it refuses new connections
-  but lets sessions that are already open keep committing until
-  `.spec.smartShutdownTimeout` elapses (180 seconds by default), so
-  it narrows the write window during a partition rather than closing
-  it outright.
+The [primary isolation check](instance_manager.md#primary-isolation)
+fails when the primary cannot reach the API server and also fails to
+reach **at least one** instance in its last known cluster status.
+After repeated liveness probe failures, the kubelet restarts the
+container. Set `.spec.smartShutdownTimeout: 0` to skip the smart
+shutdown phase of that restart.
 
-Keep both enabled. Disabling the isolation check leaves the lease
-alone responsible for primary safety, and the lease alone cannot
-prevent split-brain when the former primary cannot reach the API
-server but remains otherwise healthy. If that write window matters
-for your workload, set `.spec.smartShutdownTimeout: 0` so the
-restart goes straight to a fast shutdown instead of waiting out the
-full window.
+:::warning[Split-brain risk in CloudNativePG 1.30]
+If the primary loses access to the API server but can still reach
+**every** listed instance, the isolation check passes. Neither the
+lease nor the isolation check stops the old primary. If a replica
+promotes after the lease expires, existing connections to the old
+primary can continue to commit writes throughout the outage. Those
+writes can be lost when the old primary rejoins the cluster.
+
+Setting `.spec.smartShutdownTimeout: 0` does not prevent these writes
+because neither mechanism requests a shutdown in this case.
+
+With synchronous replication, commits that require standby confirmation
+wait if the old primary has too few synchronous standbys to confirm them.
+
+Upgrade to CloudNativePG 1.31 to address this case. Once the lease
+renewal deadline passes, the old primary shuts down PostgreSQL if a
+peer reports a different target primary.
+:::
 
 ### Inspecting the primary lease
 
@@ -281,13 +289,11 @@ health state.
 Pod *eviction* (actual deletion from the unreachable node) is a separate
 mechanism, driven by `tolerationSeconds` on the
 `node.kubernetes.io/unreachable` `NoExecute` taint (`300s` by default). That
-timer does not hold up the operator's failover decision; CloudNativePG
-promotes a new primary as soon as the `Ready` condition flips. By that point
-the kubelet on the isolated node has already noticed the problem: with the
-default `.spec.probes.liveness.isolationCheck.enabled: true`, the instance
-manager fails its own liveness probe once it can reach neither the API
-server nor the rest of the cluster, and the kubelet restarts the container
-within approximately three probe periods (`~30s`). That restart goes
+timer does not hold up the operator's failover decision; the operator
+can start failover when the `Ready` condition flips. If the
+[primary isolation check](#relationship-with-the-primary-isolation-check)
+continues to fail, the kubelet initiates a restart after approximately
+three probe periods (`~30s`) with the default settings. That restart goes
 through the normal termination path, a smart shutdown that lets sessions
 already open on the isolated primary keep committing until
 `.spec.smartShutdownTimeout` elapses (180 seconds by default) on top of
