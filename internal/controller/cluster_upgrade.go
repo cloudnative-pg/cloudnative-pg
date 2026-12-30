@@ -79,6 +79,13 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 			continue
 		}
 
+		// The images of the plugin sidecars are replaced in place, one pod
+		// at a time, by reconcilePluginImages: recreating the pod here would
+		// defeat it
+		if r.isHandledInPlace(podRollout, postgresqlStatus.Pod) {
+			continue
+		}
+
 		// A resized pod takes no rollout slot. A rejected resize is tried
 		// again at every pass until the pod is rolled out.
 		resized, err := r.resizeInstanceInPlace(ctx, cluster, postgresqlStatus.Pod, podRollout.resizedPod)
@@ -126,6 +133,12 @@ func (r *ClusterReconciler) rolloutRequiredInstances(
 	// we first check whether a restart is needed given the provided condition
 	podRollout := isInstanceNeedingRollout(ctx, *primaryPostgresqlStatus, cluster)
 	if !podRollout.required {
+		return false, nil
+	}
+
+	// As for the replicas, there is no switchover when the images of the plugin
+	// sidecars are replaced in place
+	if r.isHandledInPlace(podRollout, primaryPostgresqlStatus.Pod) {
 		return false, nil
 	}
 
@@ -328,6 +341,12 @@ type rollout struct {
 	// the pod spec annotation recording them. Ignoring it recreates the pod.
 	resizedPod *corev1.Pod
 
+	// replacedImagesPod is set when the rollout can be avoided by replacing
+	// the image of some plugin sidecars in place, which restarts only those
+	// containers. It is the pod with the new images, and with the pod spec
+	// annotation recording them. Ignoring it recreates the pod.
+	replacedImagesPod *corev1.Pod
+
 	reason string
 }
 
@@ -358,6 +377,19 @@ func isInstanceNeedingRollout(
 	}
 
 	if podRollout := isPodNeedingRollout(ctx, status.Pod, cluster); podRollout.required {
+		// The rollout is logged here, where it is carried out, and not in
+		// isPodNeedingRollout: reconcilePluginImages calls that for every
+		// pod at every reconciliation.
+		contextLogger := log.FromContext(ctx)
+		switch {
+		case podRollout.resizedPod != nil:
+			contextLogger.Info("Pod in-place resize required", "podName", status.Pod.Name, "reason", podRollout.reason)
+		case podRollout.replacedImagesPod != nil:
+			// reconcilePluginImages logs when it replaces the images, and
+			// when it does not
+		default:
+			contextLogger.Info("Pod rollout required", "podName", status.Pod.Name, "reason", podRollout.reason)
+		}
 		return podRollout
 	}
 
@@ -443,11 +475,6 @@ func isPodNeedingRollout(
 			if podRollout.required {
 				if podRollout.reason == "" {
 					podRollout.reason = message
-				}
-				if podRollout.resizedPod != nil {
-					contextLogger.Info("Pod in-place resize required", "podName", pod.Name, "reason", podRollout.reason)
-				} else {
-					contextLogger.Info("Pod rollout required", "podName", pod.Name, "reason", podRollout.reason)
 				}
 				return podRollout
 			}
@@ -788,6 +815,14 @@ func checkPodSpecIsOutdated(
 	inPlace := cluster.Spec.ResourcesUpdateStrategy == apiv1.ResourcesUpdateStrategyInPlace
 	match, diff := specs.ComparePodSpecs(storedPodSpec, targetPod.Spec)
 	if !match {
+		if replaced := planSidecarImagesReplacement(cluster, pod, &storedPodSpec, &targetPod.Spec); replaced != nil {
+			return rollout{
+				required:          true,
+				reason:            "original and target PodSpec differ in " + diff,
+				replacedImagesPod: replaced,
+			}, nil
+		}
+
 		podRollout := rollout{
 			required: true,
 			reason:   "original and target PodSpec differ in " + diff,
@@ -817,6 +852,41 @@ func checkPodSpecIsOutdated(
 	}
 
 	return rollout{}, nil
+}
+
+// planSidecarImagesReplacement returns the pod with the images of its plugin
+// sidecars replaced, when the cluster asks for that and the images are the
+// only change that needs a new pod. It returns nil otherwise.
+//
+// A change of the resources that goes along with the images does not
+// prevent the replacement when the resources are updated in place too. The
+// pod spec annotation records the new images only, so that the next
+// reconciliation resizes the pod.
+func planSidecarImagesReplacement(
+	cluster *apiv1.Cluster,
+	pod *corev1.Pod,
+	stored, target *corev1.PodSpec,
+) *corev1.Pod {
+	if cluster.Spec.PluginsUpdateStrategy != apiv1.PluginsUpdateStrategyInPlace {
+		return nil
+	}
+
+	replaced, recorded := specs.ReplaceSidecarImages(pod, stored, target)
+	if replaced == nil {
+		return nil
+	}
+
+	if match, _ := specs.ComparePodSpecs(*recorded, *target); match {
+		return replaced
+	}
+
+	if cluster.Spec.ResourcesUpdateStrategy == apiv1.ResourcesUpdateStrategyInPlace {
+		if resized, blocker := specs.ResizePod(replaced, recorded, target); resized != nil && blocker == "" {
+			return replaced
+		}
+	}
+
+	return nil
 }
 
 // recreatePrimaryInPlace deletes the primary Pod so the operator recreates it
