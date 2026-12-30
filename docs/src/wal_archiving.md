@@ -21,7 +21,12 @@ section of the `Cluster` resource.
 
 Only **one plugin at a time** can be responsible for WAL archiving. This is
 configured by setting the `isWALArchiver` field to `true` within the plugin
-configuration.
+configuration. That plugin is the only one that archives WAL files: no other
+plugin is asked to archive them, even if it is able to. If no plugin is marked
+with `isWALArchiver`, WAL files are not archived.
+
+The same plugin cannot be enabled more than once in `.spec.plugins`: the
+`Cluster` is rejected if two enabled entries have the same `name`.
 
 ## Supported Plugins
 

@@ -3212,17 +3212,24 @@ func (v *ClusterCustomValidator) validatePluginConfiguration(r *apiv1.Cluster) f
 	}
 	isBarmanObjectStoreConfigured := r.Spec.Backup != nil && r.Spec.Backup.BarmanObjectStore != nil
 	var walArchiverEnabled []string
+	enabledNames := make(map[string]struct{}, len(r.Spec.Plugins))
+	var errorList field.ErrorList
 
-	for _, plugin := range r.Spec.Plugins {
+	for idx, plugin := range r.Spec.Plugins {
 		if !plugin.IsEnabled() {
 			continue
 		}
+		if _, found := enabledNames[plugin.Name]; found {
+			errorList = append(errorList, field.Duplicate(
+				field.NewPath("spec", "plugins").Index(idx).Child("name"),
+				plugin.Name))
+		}
+		enabledNames[plugin.Name] = struct{}{}
 		if plugin.IsWALArchiver != nil && *plugin.IsWALArchiver {
 			walArchiverEnabled = append(walArchiverEnabled, plugin.Name)
 		}
 	}
 
-	var errorList field.ErrorList
 	if isBarmanObjectStoreConfigured {
 		if len(walArchiverEnabled) > 0 {
 			errorList = append(errorList, field.Invalid(

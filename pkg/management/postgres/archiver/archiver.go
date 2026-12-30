@@ -183,9 +183,10 @@ func internalRun(
 	return nil
 }
 
-// archiveWALViaPlugins requests every capable plugin to archive the passed
-// WAL file, and returns an error if a configured plugin fails to do so.
-// It will not return an error if there's no plugin capable of WAL archiving
+// archiveWALViaPlugins requests the plugin marked with `isWALArchiver` to
+// archive the passed WAL file, and returns an error if it fails to do so.
+// No other plugin is asked to archive, even when it is able to.
+// It will not return an error if no plugin is marked as the WAL archiver
 func archiveWALViaPlugins(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
@@ -194,20 +195,24 @@ func archiveWALViaPlugins(
 ) error {
 	contextLogger := log.FromContext(ctx)
 
+	enabledArchiverPluginName := cluster.GetEnabledWALArchivePluginName()
+	if enabledArchiverPluginName == "" {
+		return nil
+	}
+
 	plugins := repository.New()
 	defer plugins.Close()
 
-	enabledPluginNamesSet := stringset.From(apiv1.GetPluginConfigurationEnabledPluginNames(cluster.Spec.Plugins))
-
-	client, err := pluginClient.NewClient(ctx, enabledPluginNamesSet)
+	// Only the plugin marked as the WAL archiver is loaded: no other
+	// plugin must be asked to archive, even if it is able to
+	client, err := pluginClient.NewClient(ctx, stringset.From([]string{enabledArchiverPluginName}))
 	if err != nil {
 		contextLogger.Error(err, "Error while loading required plugins")
 		return err
 	}
 	defer client.Close(ctx)
 
-	enabledArchiverPluginName := cluster.GetEnabledWALArchivePluginName()
-	if enabledArchiverPluginName != "" && !client.HasPlugin(enabledArchiverPluginName) {
+	if !client.HasPlugin(enabledArchiverPluginName) {
 		return ErrMissingWALArchiverPlugin{
 			PluginName: enabledArchiverPluginName,
 		}
