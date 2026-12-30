@@ -65,6 +65,15 @@ var _ = Describe("LeasePosition", func() {
 		Entry("promoting", LeasePositionStatePromoting),
 	)
 
+	It("rejects a negative timeline but accepts zero as unknown", func() {
+		_, err := ParseLeasePosition(`{"state":"unknown","timeline":-1}`)
+		Expect(err).To(HaveOccurred())
+
+		parsed, err := ParseLeasePosition(`{"state":"unknown","timeline":0}`)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(parsed.Timeline).To(Equal(0))
+	})
+
 	DescribeTable("rejects what it does not understand",
 		func(value string) {
 			parsed, err := ParseLeasePosition(value)
