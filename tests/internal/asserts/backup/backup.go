@@ -149,11 +149,7 @@ func AssertSuspendScheduleBackups(env *environment.TestingEnvironment, namespace
 	}
 	By("suspending the scheduled backup", func() {
 		setScheduledBackupSuspend(env, scheduledBackupNamespacedName, true)
-		Eventually(func() bool {
-			scheduledBackup := &apiv1.ScheduledBackup{}
-			err = env.Client.Get(env.Ctx, scheduledBackupNamespacedName, scheduledBackup)
-			return *scheduledBackup.Spec.Suspend
-		}, 30).Should(BeTrue())
+		eventuallyScheduledBackupSuspendIs(env, scheduledBackupNamespacedName, true)
 	})
 	By("waiting for ongoing backups to complete", func() {
 		Eventually(func() (bool, error) {
@@ -181,11 +177,7 @@ func AssertSuspendScheduleBackups(env *environment.TestingEnvironment, namespace
 		completedBackupsCount, err = getScheduledBackupCompleteBackupsCount(env, namespace, scheduledBackupName)
 		Expect(err).ToNot(HaveOccurred())
 		setScheduledBackupSuspend(env, scheduledBackupNamespacedName, false)
-		Eventually(func() bool {
-			scheduledBackup := &apiv1.ScheduledBackup{}
-			err = env.Client.Get(env.Ctx, scheduledBackupNamespacedName, scheduledBackup)
-			return *scheduledBackup.Spec.Suspend
-		}, 30).Should(BeFalse())
+		eventuallyScheduledBackupSuspendIs(env, scheduledBackupNamespacedName, false)
 	})
 	By("verifying backup has resumed", func() {
 		Eventually(func() (int, error) {
@@ -196,6 +188,22 @@ func AssertSuspendScheduleBackups(env *environment.TestingEnvironment, namespace
 			return currentBackupCount, err
 		}, 180).Should(BeNumerically(">", completedBackupsCount))
 	})
+}
+
+// eventuallyScheduledBackupSuspendIs waits for the named ScheduledBackup to
+// have spec.suspend set to the expected value, retrying on read errors.
+func eventuallyScheduledBackupSuspendIs(
+	env *environment.TestingEnvironment,
+	namespaceName types.NamespacedName,
+	expected bool,
+) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		scheduledBackup := &apiv1.ScheduledBackup{}
+		g.Expect(env.Client.Get(env.Ctx, namespaceName, scheduledBackup)).To(Succeed())
+		g.Expect(scheduledBackup.Spec.Suspend).ToNot(BeNil())
+		g.Expect(*scheduledBackup.Spec.Suspend).To(Equal(expected))
+	}, 30).Should(Succeed())
 }
 
 // setScheduledBackupSuspend patches the named ScheduledBackup's
