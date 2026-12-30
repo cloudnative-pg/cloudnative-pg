@@ -31,13 +31,17 @@ import (
 
 var _ = Describe("WAL archive mode", func() {
 	withPlugin := func(c *Cluster) {
-		c.Spec.Plugins = []PluginConfiguration{{Name: "any.plugin", Enabled: ptr.To(true)}}
+		c.Spec.Plugins = []PluginConfiguration{{
+			Name: "archiver.plugin", Enabled: ptr.To(true), IsWALArchiver: ptr.To(true),
+		}}
+	}
+	withNonArchiverPlugin := func(c *Cluster) {
+		c.Spec.Plugins = []PluginConfiguration{{Name: "other.plugin", Enabled: ptr.To(true)}}
 	}
 	withDisabledPlugin := func(c *Cluster) {
-		c.Spec.Plugins = []PluginConfiguration{{Name: "any.plugin", Enabled: ptr.To(false)}}
-	}
-	withBarman := func(c *Cluster) {
-		c.Spec.Backup = &BackupConfiguration{BarmanObjectStore: &BarmanObjectStoreConfiguration{}}
+		c.Spec.Plugins = []PluginConfiguration{{
+			Name: "archiver.plugin", Enabled: ptr.To(false), IsWALArchiver: ptr.To(true),
+		}}
 	}
 	withAnnotation := func(c *Cluster) {
 		c.Annotations = map[string]string{utils.SkipWalArchiving: string(utils.AnnotationStatusEnabled)}
@@ -56,10 +60,10 @@ var _ = Describe("WAL archive mode", func() {
 		},
 		Entry("off with auto and no archiver", "off", withMode(WALArchiveModeAuto)),
 		Entry("off with unset mode and no archiver", "off"),
-		Entry("off with auto and a disabled plugin", "off", withDisabledPlugin),
-		Entry("always with auto and an enabled plugin", "always", withMode(WALArchiveModeAuto), withPlugin),
-		Entry("always with unset mode and an enabled plugin", "always", withPlugin),
-		Entry("always with auto and the removed barmanObjectStore", "always", withBarman),
+		Entry("off with auto and a disabled WAL archiver plugin", "off", withDisabledPlugin),
+		Entry("off with auto and a plugin that is not the WAL archiver", "off", withMode(WALArchiveModeAuto), withNonArchiverPlugin),
+		Entry("always with auto and a WAL archiver plugin", "always", withMode(WALArchiveModeAuto), withPlugin),
+		Entry("always with unset mode and a WAL archiver plugin", "always", withPlugin),
 		Entry("off with auto and the deprecated annotation", "off", withPlugin, withAnnotation),
 		Entry("on with primary", "on", withMode(WALArchiveModePrimary)),
 		Entry("on with primary and no archiver", "on", withMode(WALArchiveModePrimary), withPlugin),

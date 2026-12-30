@@ -58,8 +58,10 @@ parameter on every instance of the cluster. It accepts the following values:
 :   The cluster runs with `archive_mode = always` and the operator decides
     which instance archives: the primary of a primary cluster, or the
     designated primary of a replica cluster. Standbys skip archiving silently.
-    If no plugin is enabled in `.spec.plugins`, `archive_mode` is `off`, as
-    there is nothing to consume the WAL files.
+    If no plugin in `.spec.plugins` is marked with `isWALArchiver: true`,
+    `archive_mode` is `off`, as there is nothing to consume the WAL files.
+    Plugins that are not the WAL archiver, such as Klio or an OpenTelemetry
+    plugin, do not change it.
 
 `primary`
 :   The cluster runs with `archive_mode = on`: only the primary of the whole
@@ -70,7 +72,7 @@ parameter on every instance of the cluster. It accepts the following values:
 `off`
 :   The cluster runs with `archive_mode = off` and does not archive WAL files.
     Point-in-time recovery and WAL-based backups cannot work in this case, and
-    the operator warns you if a plugin is enabled.
+    the operator warns you if a plugin is marked as the WAL archiver.
 
 ```yaml
 apiVersion: postgresql.cnpg.io/v1
@@ -85,10 +87,10 @@ spec:
 
 :::info[Important]
 `archive_mode` can only be changed at server start. Changing `walArchive`
-therefore causes a rolling update of the cluster. With `auto`, enabling the
-first plugin or disabling the last one also changes the resulting
-`archive_mode` and causes a rolling update: set `primary` if you want a stable
-value regardless of the plugin configuration.
+therefore causes a rolling update of the cluster. With `auto`, marking the
+first plugin as the WAL archiver, or removing the last one, also changes the
+resulting `archive_mode` and causes a rolling update: set `primary` if you want
+a stable value regardless of the plugin configuration.
 :::
 
 :::warning

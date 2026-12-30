@@ -349,7 +349,8 @@ when the cluster is created or updated.
 CloudNativePG 1.32.0 introduces the `.spec.postgresql.walArchive` field, which
 controls WAL archiving and the PostgreSQL `archive_mode` setting. The new
 default, `auto`, sets `archive_mode` to `always` on every instance when a plugin
-is enabled in `.spec.plugins`, and to `off` otherwise. Before, `archive_mode`
+in `.spec.plugins` is marked with `isWALArchiver: true`, and to `off` otherwise,
+for example when the cluster only uses Klio or has no plugins. Before, `archive_mode`
 was `on` on the instances of a primary cluster and `always` on those of a
 replica cluster. The operator, not PostgreSQL, now decides which instance
 archives, so promoting a replica cluster no longer requires a restart.

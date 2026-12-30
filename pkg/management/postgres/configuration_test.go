@@ -219,7 +219,9 @@ var _ = Describe("archive_mode", func() {
 			cluster := &apiv1.Cluster{
 				ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
 				Spec: apiv1.ClusterSpec{
-					Plugins: []apiv1.PluginConfiguration{{Name: "any.plugin", Enabled: ptr.To(true)}},
+					Plugins: []apiv1.PluginConfiguration{{
+						Name: "any.plugin", Enabled: ptr.To(true), IsWALArchiver: ptr.To(true),
+					}},
 				},
 			}
 			cluster.Default()

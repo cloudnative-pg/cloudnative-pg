@@ -1585,17 +1585,10 @@ func (cluster *Cluster) GetEnabledWALArchivePluginName() string {
 	return ""
 }
 
-// HasWALArchiver returns true when something that could archive WAL files
-// is configured: any enabled plugin (we can't tell from the specification
-// which ones advertise the WAL archiving capability, and the `isWALArchiver`
-// flag is not required for them to archive) or the removed in-tree Barman
-// Cloud support, which must keep failing loudly instead of going unnoticed.
+// HasWALArchiver returns true when a plugin is enabled and marked as the
+// WAL archiver of the cluster with `isWALArchiver: true`
 func (cluster *Cluster) HasWALArchiver() bool {
-	if cluster.Spec.Backup != nil && cluster.Spec.Backup.BarmanObjectStore != nil {
-		return true
-	}
-
-	return len(GetPluginConfigurationEnabledPluginNames(cluster.Spec.Plugins)) > 0
+	return cluster.GetEnabledWALArchivePluginName() != ""
 }
 
 // GetEffectiveWALArchiveMode returns the WAL archiving policy that is
