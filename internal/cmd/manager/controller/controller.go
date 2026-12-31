@@ -324,6 +324,14 @@ func setupReconcilers(
 		return err
 	}
 
+	if err := controller.NewMaintenanceWindowReconciler(
+		mgr,
+		webhookv1.NewClusterAdmissionGuard(),
+	).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "MaintenanceWindow")
+		return err
+	}
+
 	if err := controller.NewBackupReconciler(
 		mgr,
 		discoveryClient,

@@ -667,6 +667,8 @@ _Appears in:_
 | `priorityClassName` _string_ | Name of the priority class which will be used in every generated Pod, if the PriorityClass<br />specified does not exist, the pod will not be able to schedule.  Please refer to<br />https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#priorityclass<br />for more information |  |  |  |
 | `primaryUpdateStrategy` _[PrimaryUpdateStrategy](#primaryupdatestrategy)_ | Deployment strategy to follow to upgrade the primary server during a rolling<br />update procedure, after all replicas have been successfully updated:<br />it can be automated (`unsupervised` - default) or manual (`supervised`) |  | unsupervised | Enum: [unsupervised supervised] <br /> |
 | `primaryUpdateMethod` _[PrimaryUpdateMethod](#primaryupdatemethod)_ | Method to follow to upgrade the primary server during a rolling<br />update procedure, after all replicas have been successfully updated:<br />it can be with a switchover (`switchover`) or in-place (`restart` - default).<br />Note: when using `switchover`, the operator will reject updates that change both<br />the image name and PostgreSQL configuration parameters simultaneously to avoid<br />configuration mismatches during the switchover process. |  | restart | Enum: [switchover restart] <br /> |
+| `rolloutStrategy` _[RolloutStrategy](#rolloutstrategy)_ | RolloutStrategy controls how the operator restarts PostgreSQL and rolls<br />out the instance Pods when a change requires it |  |  |  |
+| `maintenanceWindows` _[MaintenanceWindow](#maintenancewindow) array_ | The weekly windows in which the operator approves, on behalf of the<br />user, the restarts of PostgreSQL and the rollouts of the instances that<br />wait for an approval. A pending restart is approved in the first part<br />of a window, before its `reservedHours`, and once approved it goes on<br />until every instance is updated, even after the end of the window.<br />Outside the windows a pending restart waits, and can still be approved<br />by hand. They require `.spec.rolloutStrategy.approval` to be<br />`BeforeRollout`. |  |  |  |
 | `backup` _[BackupConfiguration](#backupconfiguration)_ | The configuration to be used for backups |  |  |  |
 | `nodeMaintenanceWindow` _[NodeMaintenanceWindow](#nodemaintenancewindow)_ | Define a maintenance window for the Kubernetes nodes |  |  |  |
 | `monitoring` _[MonitoringConfiguration](#monitoringconfiguration)_ | The configuration of the monitoring infrastructure of this cluster |  |  |  |
@@ -739,6 +741,7 @@ _Appears in:_
 | `currentPrimaryFailingSinceTimestamp` _string_ | The timestamp when the primary was detected to be unhealthy<br />This field is reported when `.spec.failoverDelay` is populated or during online upgrades |  |  |  |
 | `divergedInstances` _object (keys:[PodName](#podname), values:[DivergedInstanceStatus](#divergedinstancestatus))_ | DivergedInstances reports the non-primary instances that replayed WAL<br />past the point where the current primary's timeline forked away from<br />theirs, so they can never follow it again. Each instance detects this<br />from its own pg_wal. The operator fences it and drops its replication<br />slot on the primary. The entry is removed when the instance stops<br />reporting a divergence or, once parked, when its PGDATA PVC is replaced<br />or removed. |  |  |  |
 | `targetPrimaryTimestamp` _string_ | The timestamp when the last request for a new primary has occurred |  |  |  |
+| `restartAuthorizedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#time-v1-meta)_ | The moment the `PendingRestart` condition last became true, when the<br />operator has approved the restart on behalf of the user, because<br />a maintenance window was open. It authorizes a restart exactly as the<br />`cnpg.io/restartAuthorizedAt` annotation does, which is the way users<br />approve a restart by hand. It is written by the operator only. |  |  |  |
 | `poolerIntegrations` _[PoolerIntegrations](#poolerintegrations)_ | The integration needed by poolers referencing the cluster |  |  |  |
 | `cloudNativePGOperatorHash` _string_ | The hash of the binary of the operator |  |  |  |
 | `operatorCertificateFingerprint` _string_ | OperatorCertificateFingerprint is the SHA256 fingerprint of the operator's<br />in-memory client certificate public key. The instance manager pins this<br />fingerprint to authenticate requests from the operator. |  |  |  |
@@ -1729,6 +1732,27 @@ _Appears in:_
 | `isolationCheck` _[IsolationCheckConfiguration](#isolationcheckconfiguration)_ | Configure the primary isolation check, which stops a primary whose<br />primary lease has gone past its renew deadline without a successful<br />renewal, when at least one other instance is unreachable or names a<br />different target primary, so that it stops accepting writes it can no<br />longer safely serve. Its reaction time is set by the `primaryLease`<br />timings and by `requestTimeout`, not by the liveness probe settings this<br />stanza lives under. Enabled by default. |  |  |  |
 
 
+
+
+#### MaintenanceWindow
+
+
+
+MaintenanceWindow is a weekly time window in which the operator approves
+the pending restarts. Days and times are in UTC.
+
+
+
+_Appears in:_
+
+- [ClusterSpec](#clusterspec)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `daysOfWeek` _integer array_ | The days of the week in which the window starts, where 0 is Sunday<br />and 6 is Saturday | True |  | MinItems: 1 <br />items:Maximum: 6 <br />items:Minimum: 0 <br /> |
+| `startAt` _string_ | The time of the day the window starts at, as `HH:MM` | True |  | Pattern: `^([01][0-9]\|2[0-3]):[0-5][0-9]$` <br /> |
+| `endAt` _string_ | The time of the day the window ends at, as `HH:MM`. When it is not<br />after `startAt`, the window ends on the following day. | True |  | Pattern: `^([01][0-9]\|2[0-3]):[0-5][0-9]$` <br /> |
+| `reservedHours` _integer_ | The final hours of the window in which no restart is approved, left to<br />the updates in progress to complete. It must be shorter than the window. |  | 3 | Maximum: 23 <br />Minimum: 0 <br /> |
 
 
 #### ManagedConfiguration
@@ -2903,6 +2927,44 @@ _Appears in:_
 | `not-managed` | RoleStatusNotManaged indicates the role is not in the Spec, therefore not managed<br /> |
 | `pending-reconciliation` | RoleStatusPendingReconciliation indicates the role in Spec requires updated/creation in DB<br /> |
 | `reserved` | RoleStatusReserved indicates this is one of the roles reserved by the operator. E.g. `postgres`<br /> |
+
+
+#### RolloutApproval
+
+_Underlying type:_ _string_
+
+RolloutApproval defines whether, and when, the user has to approve a rollout
+
+_Validation:_
+
+- Enum: [NotRequired BeforeRollout]
+
+_Appears in:_
+
+- [RolloutStrategy](#rolloutstrategy)
+
+| Field | Description |
+| --- | --- |
+| `NotRequired` | RolloutApprovalNotRequired means that nothing waits for the user: the<br />operator restarts PostgreSQL and rolls out the instance Pods as soon as<br />needed (`NotRequired`, default)<br /> |
+| `BeforeRollout` | RolloutApprovalBeforeRollout means that the user has to approve a<br />rollout before it starts, so that no instance is touched until then<br />(`BeforeRollout`)<br /> |
+
+
+#### RolloutStrategy
+
+
+
+RolloutStrategy defines how the operator restarts PostgreSQL and rolls out
+the instance Pods when a change requires it
+
+
+
+_Appears in:_
+
+- [ClusterSpec](#clusterspec)
+
+| Field | Description | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `approval` _[RolloutApproval](#rolloutapproval)_ | Approval defines whether the user has to approve a rollout before it<br />starts: not at all (`NotRequired` - default) or before any instance<br />is touched (`BeforeRollout`). With `BeforeRollout`, a pending rollout is<br />reported by the `PendingRestart` condition and starts once the<br />`cnpg.io/restartAuthorizedAt` annotation is set to the transition time<br />of that condition. Rollouts caused by an operator upgrade replacing the<br />instance manager and restarts explicitly requested by the user are not<br />subject to approval. `BeforeRollout` cannot be combined with the<br />`supervised` primary update strategy. |  | NotRequired | Enum: [NotRequired BeforeRollout] <br /> |
 
 
 

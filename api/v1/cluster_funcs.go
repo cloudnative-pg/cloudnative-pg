@@ -1618,6 +1618,140 @@ func (cluster *Cluster) GetServiceAccountName() string {
 	return cluster.Name
 }
 
+// IsRolloutApprovalRequired returns true when the user has to approve
+// the restarts of PostgreSQL and the rollouts of the instance Pods
+func (cluster *Cluster) IsRolloutApprovalRequired() bool {
+	return cluster.Spec.RolloutStrategy != nil &&
+		cluster.Spec.RolloutStrategy.Approval == RolloutApprovalBeforeRollout
+}
+
+// GetPendingRestartCondition returns the PendingRestart condition of the
+// cluster, or nil when the operator has not set it
+func (cluster *Cluster) GetPendingRestartCondition() *metav1.Condition {
+	return meta.FindStatusCondition(cluster.Status.Conditions, string(ConditionPendingRestart))
+}
+
+// IsRestartAuthorized returns true when a restart of PostgreSQL or a rollout
+// of an instance Pod can be performed.
+//
+// This is always the case when approval is not required. When it is
+// required (`BeforeRollout`), the PendingRestart condition has to be True and
+// either the authorization annotation, set by the user, or
+// `status.restartAuthorizedAt`, set by the operator when a maintenance window
+// is open, has to hold exactly the moment the restart became pending, as
+// recorded in the condition. Both mean the same thing, so either is enough.
+// The comparison is an equality, and not an ordering, so that it doesn't
+// depend on the clocks of the user and of the operator being aligned, and
+// a stale value authorizes nothing. A missing condition or an annotation that
+// cannot be parsed means that the restart is not authorized.
+func (cluster *Cluster) IsRestartAuthorized() bool {
+	if !cluster.IsRolloutApprovalRequired() {
+		return true
+	}
+
+	condition := cluster.GetPendingRestartCondition()
+	if condition == nil || condition.Status != metav1.ConditionTrue {
+		return false
+	}
+
+	if authorizedAt := cluster.Status.RestartAuthorizedAt; authorizedAt != nil &&
+		authorizedAt.Time.Equal(condition.LastTransitionTime.Time) {
+		return true
+	}
+
+	authorizedAt, err := time.Parse(time.RFC3339, cluster.Annotations[utils.RestartAuthorizedAtAnnotationName])
+	if err != nil {
+		return false
+	}
+
+	return authorizedAt.Equal(condition.LastTransitionTime.Time)
+}
+
+const (
+	// MaintenanceWindowMinimumLength is the minimum length of a
+	// maintenance window
+	MaintenanceWindowMinimumLength = 6 * time.Hour
+
+	// DefaultMaintenanceWindowReservedHours is the default length of the
+	// final part of a maintenance window, in which no restart is approved
+	DefaultMaintenanceWindowReservedHours = 3
+)
+
+// timeOfDay returns a `HH:MM` time as the time elapsed since midnight.
+// The format is enforced by the CRD.
+func timeOfDay(value string) time.Duration {
+	parsed, _ := time.Parse("15:04", value)
+	return time.Duration(parsed.Hour())*time.Hour + time.Duration(parsed.Minute())*time.Minute
+}
+
+// GetLength returns how long the window lasts
+func (window MaintenanceWindow) GetLength() time.Duration {
+	length := timeOfDay(window.EndAt) - timeOfDay(window.StartAt)
+	if length <= 0 {
+		length += 24 * time.Hour
+	}
+	return length
+}
+
+// GetReservedTime returns the length of the final part of the window, in
+// which no restart is approved
+func (window MaintenanceWindow) GetReservedTime() time.Duration {
+	if window.ReservedHours == nil {
+		return DefaultMaintenanceWindowReservedHours * time.Hour
+	}
+	return time.Duration(*window.ReservedHours) * time.Hour
+}
+
+// GetNextApprovalTime returns the first moment, starting from the passed
+// one, in which the operator approves the pending restarts on behalf of the
+// user. It is the passed moment itself when a maintenance window is open and
+// not yet in its reserved time, or when the cluster has no maintenance
+// windows. It returns nil, when the cluster has maintenance windows but none
+// of them leaves time to approve a restart: callers must not approve anything
+// then.
+func (cluster *Cluster) GetNextApprovalTime(now time.Time) *time.Time {
+	if len(cluster.Spec.MaintenanceWindows) == 0 {
+		return &now
+	}
+
+	var next time.Time
+	today := now.UTC()
+	for _, window := range cluster.Spec.MaintenanceWindows {
+		startAt := int(timeOfDay(window.StartAt).Minutes())
+		usable := window.GetLength() - window.GetReservedTime()
+		if usable <= 0 {
+			// The reserved time takes the whole window: no restart is ever
+			// approved in it. The validation rejects it, this is just not
+			// relying on that.
+			continue
+		}
+
+		// A window started yesterday may still be open. From today, the
+		// first day with a start to come is found within a week.
+		for offset := -1; offset <= 7; offset++ {
+			start := time.Date(today.Year(), today.Month(), today.Day()+offset, 0, startAt, 0, 0, time.UTC)
+			if !slices.Contains(window.DaysOfWeek, int(start.Weekday())) {
+				continue
+			}
+			if !now.Before(start.Add(usable)) {
+				continue
+			}
+			if !now.Before(start) {
+				return &now
+			}
+			if next.IsZero() || start.Before(next) {
+				next = start
+			}
+			break
+		}
+	}
+
+	if next.IsZero() {
+		return nil
+	}
+	return &next
+}
+
 // IsInitialized is true when the cluster has been running once.
 // Falls back to LatestGeneratedNode when the condition is absent or False,
 // to handle clusters upgraded from operator versions that predate the

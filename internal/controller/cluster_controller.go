@@ -1350,7 +1350,16 @@ func (r *ClusterReconciler) handleRollingUpdate(
 		return ctrl.Result{}, ErrNextLoop
 	}
 
-	if instancesStatus.ArePodsWaitingForDecreasedSettings() {
+	// When the rollouts require approval, the operator restarts the primary
+	// itself once the user authorizes it, and until then waiting here would
+	// hold back the upgrade of the instance manager too. Once the primary
+	// has restarted, instead, the replicas are about to ask for their own
+	// restart, and nothing else would wake us up when they do.
+	if cluster.IsRolloutApprovalRequired() {
+		if areReplicasWaitingForPrimaryRestart(cluster, &instancesStatus) {
+			return ctrl.Result{RequeueAfter: 1 * time.Second}, ErrNextLoop
+		}
+	} else if instancesStatus.ArePodsWaitingForDecreasedSettings() {
 		// requeue and wait for the pods to be ready to be restarted,
 		// which will be handled by rolloutDueToCondition
 		return ctrl.Result{RequeueAfter: 1 * time.Second}, ErrNextLoop

@@ -267,6 +267,10 @@ cluster, including:
   instance manager; in the case of a standby, the `Current LSN` field corresponds
   to the latest write-ahead log location that has been replayed during recovery
   (replay LSN).
+- **pending restart**: for the clusters that
+  [require the approval of rollouts](rolling_update.md#approving-rollouts), what
+  is waiting to be authorized, since when, and whether it is waiting for you or
+  for the next [maintenance window](rolling_update.md#maintenance-windows)
 
 :::info[Important]
     The status information above is taken at different times and at different
@@ -464,6 +468,11 @@ kubectl cnpg restart CLUSTER
 # this command will restart a single instance, according to the policy above
 kubectl cnpg restart CLUSTER INSTANCE
 ```
+
+If the cluster [requires approval of the rollouts](rolling_update.md#approving-rollouts)
+and a restart is pending, `kubectl cnpg restart CLUSTER` authorizes
+the pending restart instead of restarting the cluster. Add `--force` to restart
+the whole cluster anyway.
 
 If the in-place restart is requested but the change cannot be applied without
 a switchover, the switchover will take precedence over the in-place restart. A

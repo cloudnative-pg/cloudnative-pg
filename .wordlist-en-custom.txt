@@ -54,6 +54,7 @@ BarmanCredentials
 BarmanObjectStoreConfiguration
 Bartolini
 Battiato
+BeforeRollout
 BlaiseAntony
 BootstrapConfiguration
 BootstrapInitDB
@@ -313,6 +314,7 @@ LoadBalancer
 LocalObjectReference
 MAPPEDMETRIC
 MVCC
+MaintenanceWindow
 ManagedConfiguration
 ManagedRoles
 ManagedRolesStatus
@@ -351,6 +353,7 @@ NodeFailureDomainKeys
 NodeMaintenanceWindow
 NodeSelector
 NodesUsed
+NotRequired
 O'Reilly
 OCI
 OLAP
@@ -522,6 +525,10 @@ RoleStatusNotManaged
 RoleStatusPendingReconciliation
 RoleStatusReconciled
 RoleStatusReserved
+RolloutApproval
+RolloutApprovalBeforeRollout
+RolloutApprovalNotRequired
+RolloutStrategy
 RuntimeDefault
 Ruocco
 SANs
@@ -1219,6 +1226,7 @@ lt
 lz
 mTLS
 macOS
+maintenancewindow
 majorVersion
 majorVersionUpgradeFromImage
 malcolm
@@ -1523,6 +1531,7 @@ resourceVersion
 resourcerequirements
 resourcesUpdateStrategy
 resourcesupdatestrategy
+restartpolicy
 restoreAdditionalCommandArgs
 restoreJobHookCapabilities
 resync
@@ -1538,7 +1547,9 @@ rolespec
 rolestate
 rolestatus
 rollout
+rolloutapproval
 rollouts
+rolloutstrategy
 rpo
 rto
 runonserver

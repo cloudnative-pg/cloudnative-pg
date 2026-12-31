@@ -139,6 +139,7 @@ func Status(
 
 	status.printBasicInfo(ctx, clientInterface, timeout)
 	status.printHibernationInfo()
+	status.printPendingRestartInfo(time.Now())
 	status.printDemotionTokenInfo()
 	status.printPromotionTokenInfo()
 	if verbosity > 1 {
@@ -421,6 +422,91 @@ func (fullStatus *PostgresqlStatus) printHibernationInfo() {
 	hibernationStatus.Print()
 
 	fmt.Println()
+}
+
+// printPendingRestartInfo prints what the cluster waits for, when a restart
+// or a rollout is waiting for an approval
+func (fullStatus *PostgresqlStatus) printPendingRestartInfo(now time.Time) {
+	lines := getPendingRestartLines(fullStatus.Cluster, now)
+	if len(lines) == 0 {
+		return
+	}
+
+	pendingRestart := tabby.New()
+	for _, line := range lines {
+		pendingRestart.AddLine(line.name, line.value)
+	}
+
+	fmt.Println(aurora.Green("Pending restart"))
+	pendingRestart.Print()
+	fmt.Println()
+}
+
+// pendingRestartLine is a line of the pending restart section
+type pendingRestartLine struct {
+	name  string
+	value string
+}
+
+// getPendingRestartLines returns the lines describing the restart that
+// the cluster is waiting to approve, or none when it doesn't wait for any
+func getPendingRestartLines(cluster *apiv1.Cluster, now time.Time) []pendingRestartLine {
+	if !cluster.IsRolloutApprovalRequired() {
+		return nil
+	}
+
+	pending := cluster.GetPendingRestartCondition()
+	if pending == nil || pending.Status != metav1.ConditionTrue {
+		return nil
+	}
+
+	lines := []pendingRestartLine{
+		{"Reason", pending.Message},
+		{"Since", pending.LastTransitionTime.UTC().String()},
+	}
+
+	switch {
+	case cluster.IsRestartAuthorized():
+		lines = append(lines, pendingRestartLine{"Approval", getRestartAuthorizer(cluster, pending)})
+
+	case len(cluster.Spec.MaintenanceWindows) == 0:
+		lines = append(lines, pendingRestartLine{"Approval", fmt.Sprintf(
+			"waiting for the user (kubectl cnpg restart %s)", cluster.Name)})
+
+	default:
+		lines = append(lines, pendingRestartLine{"Approval", getMaintenanceWindowWait(cluster, now)})
+	}
+
+	return lines
+}
+
+// getRestartAuthorizer tells who approved the pending restart
+func getRestartAuthorizer(cluster *apiv1.Cluster, pending *metav1.Condition) string {
+	if authorizedAt := cluster.Status.RestartAuthorizedAt; authorizedAt != nil &&
+		authorizedAt.Time.Equal(pending.LastTransitionTime.Time) {
+		return "authorized by the maintenance windows"
+	}
+
+	return "authorized by the user"
+}
+
+// getMaintenanceWindowWait tells when the maintenance windows of a cluster
+// approve the restart that is pending, and how to not wait for them
+func getMaintenanceWindowWait(cluster *apiv1.Cluster, now time.Time) string {
+	manual := fmt.Sprintf("kubectl cnpg restart %s to approve it now", cluster.Name)
+
+	next := cluster.GetNextApprovalTime(now)
+	switch {
+	case next == nil:
+		return fmt.Sprintf("waiting for the user, no maintenance window leaves time to approve it (%s)", manual)
+
+	case !next.After(now):
+		return "a maintenance window is open, waiting for the operator to approve it"
+
+	default:
+		return fmt.Sprintf("waiting for the next maintenance window, at %s (in %s; %s)",
+			next.UTC().Format(time.RFC3339), next.Sub(now).Round(time.Second), manual)
+	}
 }
 
 func isHibernated(fullStatus *PostgresqlStatus) (bool, *metav1.Condition) {

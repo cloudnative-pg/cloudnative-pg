@@ -32,6 +32,10 @@ spec:
       jsonPath: .status.currentPrimary
       name: Primary
       type: string
+    - description: Whether a restart is waiting to be authorized
+      jsonPath: .status.conditions[?(@.type=='PendingRestart')].status
+      name: PendingRestart
+      type: string
     - description: Failure domain topology satisfaction status
       jsonPath: .status.conditions[?(@.type=='SyncReplicationTopologySatisfied')].reason
       name: SyncTopology
@@ -3425,6 +3429,57 @@ spec:
                 - debug
                 - trace
                 type: string
+              maintenanceWindows:
+                description: |-
+                  The weekly windows in which the operator approves, on behalf of the
+                  user, the restarts of PostgreSQL and the rollouts of the instances that
+                  wait for an approval. A pending restart is approved in the first part
+                  of a window, before its `reservedHours`, and once approved it goes on
+                  until every instance is updated, even after the end of the window.
+                  Outside the windows a pending restart waits, and can still be approved
+                  by hand. They require `.spec.rolloutStrategy.approval` to be
+                  `BeforeRollout`.
+                items:
+                  description: |-
+                    MaintenanceWindow is a weekly time window in which the operator approves
+                    the pending restarts. Days and times are in UTC.
+                  properties:
+                    daysOfWeek:
+                      description: |-
+                        The days of the week in which the window starts, where 0 is Sunday
+                        and 6 is Saturday
+                      items:
+                        maximum: 6
+                        minimum: 0
+                        type: integer
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    endAt:
+                      description: |-
+                        The time of the day the window ends at, as `HH:MM`. When it is not
+                        after `startAt`, the window ends on the following day.
+                      pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                      type: string
+                    reservedHours:
+                      default: 3
+                      description: |-
+                        The final hours of the window in which no restart is approved, left to
+                        the updates in progress to complete. It must be shorter than the window.
+                      format: int32
+                      maximum: 23
+                      minimum: 0
+                      type: integer
+                    startAt:
+                      description: The time of the day the window starts at, as `HH:MM`
+                      pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                      type: string
+                  required:
+                  - daysOfWeek
+                  - endAt
+                  - startAt
+                  type: object
+                type: array
               managed:
                 description: The configuration that is used by the portions of PostgreSQL
                   that are managed by the instance manager
@@ -5978,6 +6033,28 @@ spec:
                 - recreate
                 - inPlace
                 type: string
+              rolloutStrategy:
+                description: |-
+                  RolloutStrategy controls how the operator restarts PostgreSQL and rolls
+                  out the instance Pods when a change requires it
+                properties:
+                  approval:
+                    default: NotRequired
+                    description: |-
+                      Approval defines whether the user has to approve a rollout before it
+                      starts: not at all (`NotRequired` - default) or before any instance
+                      is touched (`BeforeRollout`). With `BeforeRollout`, a pending rollout is
+                      reported by the `PendingRestart` condition and starts once the
+                      `cnpg.io/restartAuthorizedAt` annotation is set to the transition time
+                      of that condition. Rollouts caused by an operator upgrade replacing the
+                      instance manager and restarts explicitly requested by the user are not
+                      subject to approval. `BeforeRollout` cannot be combined with the
+                      `supervised` primary update strategy.
+                    enum:
+                    - NotRequired
+                    - BeforeRollout
+                    type: string
+                type: object
               schedulerName:
                 description: |-
                   If specified, the pod will be dispatched by specified Kubernetes
@@ -7158,6 +7235,10 @@ spec:
             x-kubernetes-validations:
             - message: imageName and imageCatalogRef are mutually exclusive
               rule: '!(has(self.imageCatalogRef) && has(self.imageName))'
+            - message: rolloutStrategy approval 'BeforeRollout' cannot be combined
+                with primaryUpdateStrategy 'supervised'
+              rule: '!(has(self.rolloutStrategy) && self.rolloutStrategy.approval
+                == ''BeforeRollout'' && self.primaryUpdateStrategy == ''supervised'')'
           status:
             description: |-
               Most recently observed status of the cluster. This data may not be up
@@ -7802,6 +7883,15 @@ spec:
                 items:
                   type: string
                 type: array
+              restartAuthorizedAt:
+                description: |-
+                  The moment the `PendingRestart` condition last became true, when the
+                  operator has approved the restart on behalf of the user, because
+                  a maintenance window was open. It authorizes a restart exactly as the
+                  `cnpg.io/restartAuthorizedAt` annotation does, which is the way users
+                  approve a restart by hand. It is written by the operator only.
+                format: date-time
+                type: string
               secretsResourceVersion:
                 description: |-
                   The list of resource versions of the secrets

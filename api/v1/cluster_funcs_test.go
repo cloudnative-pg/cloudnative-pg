@@ -108,6 +108,119 @@ var _ = Describe("PostgreSQL services name", func() {
 	})
 })
 
+var _ = Describe("Rollout approval", func() {
+	pendingSince := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+
+	newCluster := func(
+		approval RolloutApproval,
+		conditionStatus metav1.ConditionStatus,
+		annotations map[string]string,
+	) *Cluster {
+		cluster := &Cluster{
+			ObjectMeta: metav1.ObjectMeta{Annotations: annotations},
+			Spec:       ClusterSpec{RolloutStrategy: &RolloutStrategy{Approval: approval}},
+		}
+		if conditionStatus != "" {
+			cluster.Status.Conditions = []metav1.Condition{{
+				Type:               string(ConditionPendingRestart),
+				Status:             conditionStatus,
+				LastTransitionTime: metav1.NewTime(pendingSince),
+			}}
+		}
+		return cluster
+	}
+
+	authorizedAt := func(t time.Time) map[string]string {
+		return map[string]string{utils.RestartAuthorizedAtAnnotationName: t.Format(time.RFC3339)}
+	}
+
+	It("is automatic by default", func() {
+		Expect((&Cluster{}).IsRolloutApprovalRequired()).To(BeFalse())
+		Expect((&Cluster{}).IsRestartAuthorized()).To(BeTrue())
+	})
+
+	It("authorizes every restart when approval is not required", func() {
+		cluster := newCluster(RolloutApprovalNotRequired, metav1.ConditionTrue, nil)
+		Expect(cluster.IsRolloutApprovalRequired()).To(BeFalse())
+		Expect(cluster.IsRestartAuthorized()).To(BeTrue())
+	})
+
+	DescribeTable("when approval is required",
+		func(conditionStatus metav1.ConditionStatus, annotations map[string]string, expected bool) {
+			cluster := newCluster(RolloutApprovalBeforeRollout, conditionStatus, annotations)
+			Expect(cluster.IsRolloutApprovalRequired()).To(BeTrue())
+			Expect(cluster.IsRestartAuthorized()).To(Equal(expected))
+		},
+		Entry("is not authorized without the condition",
+			metav1.ConditionStatus(""), authorizedAt(pendingSince), false),
+		Entry("is not authorized when nothing is pending",
+			metav1.ConditionFalse, authorizedAt(pendingSince), false),
+		Entry("is not authorized without the annotation",
+			metav1.ConditionTrue, nil, false),
+		Entry("is not authorized with a malformed annotation",
+			metav1.ConditionTrue,
+			map[string]string{utils.RestartAuthorizedAtAnnotationName: "tomorrow"}, false),
+		Entry("is not authorized when the authorization is older than the pending restart",
+			metav1.ConditionTrue, authorizedAt(pendingSince.Add(-time.Second)), false),
+		Entry("is authorized when the times are the same",
+			metav1.ConditionTrue, authorizedAt(pendingSince), true),
+		Entry("is not authorized when the authorization is newer than the pending restart",
+			metav1.ConditionTrue, authorizedAt(pendingSince.Add(time.Hour)), false),
+		Entry("takes the time zone into account",
+			metav1.ConditionTrue,
+			map[string]string{
+				utils.RestartAuthorizedAtAnnotationName: pendingSince.
+					In(time.FixedZone("CET", 3600)).Format(time.RFC3339),
+			}, true),
+	)
+
+	Describe("the approval of the operator", func() {
+		newOperatorCluster := func(annotations map[string]string, restartAuthorizedAt *time.Time) *Cluster {
+			cluster := newCluster(RolloutApprovalBeforeRollout, metav1.ConditionTrue, annotations)
+			if restartAuthorizedAt != nil {
+				cluster.Status.RestartAuthorizedAt = ptr.To(metav1.NewTime(*restartAuthorizedAt))
+			}
+			return cluster
+		}
+
+		stale := pendingSince.Add(-time.Hour)
+
+		DescribeTable("authorizes a restart as the annotation does",
+			func(annotations map[string]string, restartAuthorizedAt *time.Time, expected bool) {
+				Expect(newOperatorCluster(annotations, restartAuthorizedAt).IsRestartAuthorized()).To(Equal(expected))
+			},
+			Entry("with the status field only",
+				nil, &pendingSince, true),
+			Entry("with the annotation only",
+				authorizedAt(pendingSince), nil, true),
+			Entry("with both",
+				authorizedAt(pendingSince), &pendingSince, true),
+			Entry("with a valid status field and a stale annotation",
+				authorizedAt(stale), &pendingSince, true),
+			Entry("with a valid annotation and a stale status field",
+				authorizedAt(pendingSince), &stale, true),
+			Entry("not with a stale status field only",
+				nil, &stale, false),
+			Entry("not with two stale values",
+				authorizedAt(stale), &stale, false),
+			Entry("not with neither",
+				nil, nil, false),
+		)
+
+		It("does not authorize a restart that is not pending", func() {
+			cluster := newOperatorCluster(nil, &pendingSince)
+			cluster.Status.Conditions[0].Status = metav1.ConditionFalse
+			Expect(cluster.IsRestartAuthorized()).To(BeFalse())
+		})
+
+		It("does not authorize a restart when the condition is missing", func() {
+			cluster := newOperatorCluster(nil, &pendingSince)
+			cluster.Status.Conditions = nil
+			Expect(cluster.IsRestartAuthorized()).To(BeFalse())
+		})
+	})
+})
+
 var _ = Describe("Primary update strategy", func() {
 	It("defaults to switchover", func() {
 		emptyCluster := Cluster{}
@@ -1985,5 +2098,89 @@ var _ = Describe("FailureDomainKeys", func() {
 			NodeFailureDomainKeys: []string{"topology.kubernetes.io/zone"},
 		}
 		Expect(sync.FailureDomainKeys()).To(Equal([]string{"topology.kubernetes.io/zone"}))
+	})
+})
+
+var _ = Describe("Maintenance windows", func() {
+	at := func(moment string) time.Time {
+		GinkgoHelper()
+		result, err := time.Parse(time.RFC3339, moment)
+		Expect(err).ToNot(HaveOccurred())
+		return result
+	}
+
+	// 2026-12-16 is a Wednesday, 2026-12-19 a Saturday, 2026-12-20 a Sunday
+	weekend := MaintenanceWindow{DaysOfWeek: []int{0, 6}, StartAt: "02:00", EndAt: "08:00"}
+	wednesdayNight := MaintenanceWindow{DaysOfWeek: []int{3}, StartAt: "22:00", EndAt: "04:00"}
+	sunday := MaintenanceWindow{DaysOfWeek: []int{0}, StartAt: "02:00", EndAt: "08:00"}
+	saturday := MaintenanceWindow{DaysOfWeek: []int{6}, StartAt: "03:00", EndAt: "09:30"}
+
+	DescribeTable("GetNextApprovalTime",
+		func(windows []MaintenanceWindow, now string, expected string) {
+			cluster := &Cluster{Spec: ClusterSpec{MaintenanceWindows: windows}}
+			next := cluster.GetNextApprovalTime(at(now))
+			Expect(next).ToNot(BeNil())
+			Expect(*next).To(BeTemporally("==", at(expected)))
+		},
+		Entry("is now without maintenance windows",
+			nil, "2026-12-16T10:00:00Z", "2026-12-16T10:00:00Z"),
+		Entry("is the start of the next window when none is open",
+			[]MaintenanceWindow{weekend}, "2026-12-16T10:00:00Z", "2026-12-19T02:00:00Z"),
+		Entry("is now at the very start of a window",
+			[]MaintenanceWindow{weekend}, "2026-12-19T02:00:00Z", "2026-12-19T02:00:00Z"),
+		Entry("is now just before the reserved time",
+			[]MaintenanceWindow{weekend}, "2026-12-19T04:59:59Z", "2026-12-19T04:59:59Z"),
+		Entry("is the next window from the reserved time on",
+			[]MaintenanceWindow{weekend}, "2026-12-19T05:00:00Z", "2026-12-20T02:00:00Z"),
+		Entry("is the same day of the following week after the last window of this one",
+			[]MaintenanceWindow{weekend}, "2026-12-20T09:00:00Z", "2026-12-26T02:00:00Z"),
+		Entry("is now in a window that started the day before",
+			[]MaintenanceWindow{wednesdayNight}, "2026-12-17T00:59:00Z", "2026-12-17T00:59:00Z"),
+		Entry("counts the reserved time of a window that started the day before",
+			[]MaintenanceWindow{wednesdayNight}, "2026-12-17T01:00:00Z", "2026-12-23T22:00:00Z"),
+		Entry("is the earliest start among the windows",
+			[]MaintenanceWindow{weekend, wednesdayNight}, "2026-12-16T10:00:00Z", "2026-12-16T22:00:00Z"),
+		Entry("is now when only one of the windows is open",
+			[]MaintenanceWindow{weekend, wednesdayNight}, "2026-12-16T23:00:00Z", "2026-12-16T23:00:00Z"),
+		Entry("reads the days and the times in UTC, whatever the zone of the passed moment",
+			[]MaintenanceWindow{weekend}, "2026-12-19T03:30:00+05:00", "2026-12-19T02:00:00Z"),
+		Entry("waits for the start of the window of the day, with one window per day",
+			[]MaintenanceWindow{sunday, saturday}, "2026-12-19T02:30:00Z", "2026-12-19T03:00:00Z"),
+		Entry("is the window of the following day in the last three hours of a window of six hours and a half",
+			[]MaintenanceWindow{sunday, saturday}, "2026-12-19T06:30:00Z", "2026-12-20T02:00:00Z"),
+		Entry("is now in a window that reserves one hour, just before it",
+			[]MaintenanceWindow{{DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "08:00", ReservedHours: ptr.To(int32(1))}},
+			"2026-12-19T06:59:59Z", "2026-12-19T06:59:59Z"),
+	)
+
+	DescribeTable("GetNextApprovalTime ignores a window without usable time",
+		func(reservedHours int32) {
+			unusable := MaintenanceWindow{
+				DaysOfWeek: []int{6}, StartAt: "02:00", EndAt: "08:00", ReservedHours: ptr.To(reservedHours),
+			}
+			now := at("2026-12-19T03:00:00Z")
+
+			By("never approving when it is the only window", func() {
+				cluster := &Cluster{Spec: ClusterSpec{MaintenanceWindows: []MaintenanceWindow{unusable}}}
+				Expect(cluster.GetNextApprovalTime(now)).To(BeNil())
+			})
+
+			By("using the other windows", func() {
+				cluster := &Cluster{Spec: ClusterSpec{MaintenanceWindows: []MaintenanceWindow{unusable, sunday}}}
+				next := cluster.GetNextApprovalTime(now)
+				Expect(next).ToNot(BeNil())
+				Expect(*next).To(BeTemporally("==", at("2026-12-20T02:00:00Z")))
+			})
+		},
+		Entry("when the reserved time is the length of the window", int32(6)),
+		Entry("when the reserved time is longer than the window", int32(10)),
+	)
+
+	It("can reserve no time at all", func() {
+		Expect(MaintenanceWindow{ReservedHours: ptr.To(int32(0))}.GetReservedTime()).To(BeZero())
+	})
+
+	It("lasts a whole day when it ends at the time it starts", func() {
+		Expect(MaintenanceWindow{StartAt: "02:00", EndAt: "02:00"}.GetLength()).To(Equal(24 * time.Hour))
 	})
 })
