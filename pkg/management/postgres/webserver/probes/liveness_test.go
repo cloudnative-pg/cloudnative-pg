@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"time"
 
+	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/management/watchdog"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres"
 
@@ -114,5 +115,54 @@ var _ = Describe("livenessExecutor", func() {
 
 		Expect(w.Code).To(Equal(500))
 		Expect(w.Body.String()).To(ContainSubstring("unresponsive to immediate shutdown"))
+	})
+
+	It("fails when primary storage is not writable", func() {
+		tempDir, err := os.MkdirTemp("", "liveness-storage-test-*")
+		Expect(err).ToNot(HaveOccurred())
+		defer func() { _ = os.RemoveAll(tempDir) }()
+
+		readOnlyDir := filepath.Join(tempDir, "ro")
+		Expect(os.Mkdir(readOnlyDir, 0o500)).To(Succeed())
+
+		instance := &postgres.Instance{
+			PgData: readOnlyDir,
+		}
+
+		executor := &livenessExecutor{
+			instance:      instance,
+			leaseWatchdog: watchdog.NewLeaseWatchdog(time.Minute),
+		}
+		w := httptest.NewRecorder()
+
+		executor.IsHealthy(context.Background(), w)
+
+		Expect(w.Code).To(Equal(500))
+		Expect(w.Body.String()).To(ContainSubstring("primary storage is not writable"))
+	})
+
+	It("reports OK on a single-instance cluster even when primary storage is not writable", func() {
+		tempDir, err := os.MkdirTemp("", "liveness-single-test-*")
+		Expect(err).ToNot(HaveOccurred())
+		defer func() { _ = os.RemoveAll(tempDir) }()
+
+		readOnlyDir := filepath.Join(tempDir, "ro")
+		Expect(os.Mkdir(readOnlyDir, 0o500)).To(Succeed())
+
+		instance := &postgres.Instance{
+			PgData: readOnlyDir,
+		}
+		instance.SetCluster(&apiv1.Cluster{Spec: apiv1.ClusterSpec{Instances: 1}})
+
+		executor := &livenessExecutor{
+			instance:      instance,
+			leaseWatchdog: watchdog.NewLeaseWatchdog(time.Minute),
+		}
+		w := httptest.NewRecorder()
+
+		executor.IsHealthy(context.Background(), w)
+
+		Expect(w.Code).To(Equal(200))
+		Expect(w.Body.String()).To(Equal("OK"))
 	})
 })
