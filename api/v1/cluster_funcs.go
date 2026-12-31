@@ -1132,6 +1132,36 @@ func (cluster Cluster) IsReplica() bool {
 	return clusterName != r.Primary
 }
 
+// HasWALRestoreSource reports whether `wal-restore` could possibly fetch a WAL
+// file for this cluster: an in-tree object store, a replica-cluster source
+// with an object store, or any enabled plugin (we can't know statically
+// whether a plugin implements the WAL service, so any plugin counts).
+// Until a primary is elected the bootstrap recovery source may be cached by
+// the recovery Job, so that case counts as well.
+func (cluster *Cluster) HasWALRestoreSource() bool {
+	if cluster.Status.CurrentPrimary == "" {
+		return true
+	}
+
+	if cluster.Spec.Backup != nil && cluster.Spec.Backup.BarmanObjectStore != nil {
+		return true
+	}
+
+	if len(GetPluginConfigurationEnabledPluginNames(cluster.Spec.Plugins)) > 0 ||
+		len(GetExternalClustersEnabledPluginNames(cluster.Spec.ExternalClusters)) > 0 {
+		return true
+	}
+
+	if cluster.IsReplica() {
+		if source, found := cluster.ExternalCluster(cluster.Spec.ReplicaCluster.Source); found &&
+			source.BarmanObjectStore != nil {
+			return true
+		}
+	}
+
+	return false
+}
+
 var slotNameNegativeRegex = regexp.MustCompile("[^a-z0-9_]+")
 
 // GetSlotNameFromInstanceName returns the slot name, given the instance name.
