@@ -510,3 +510,27 @@ var _ = Describe("ExcludingDiverged", func() {
 		Expect(list.Items).To(HaveLen(3), "the original list is left untouched")
 	})
 })
+
+var _ = Describe("AreInstancesReportingMightBeUnavailable", func() {
+	newList := func(items ...PostgresqlStatus) PostgresqlStatusList {
+		for i := range items {
+			items[i].Pod = &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("server-%d", i)}}
+		}
+		return PostgresqlStatusList{Items: items}
+	}
+
+	It("is false when every instance is available", func() {
+		Expect(newList(PostgresqlStatus{}, PostgresqlStatus{}).
+			AreInstancesReportingMightBeUnavailable()).To(BeFalse())
+	})
+
+	It("is true when an instance might be unavailable", func() {
+		Expect(newList(PostgresqlStatus{}, PostgresqlStatus{MightBeUnavailable: true}).
+			AreInstancesReportingMightBeUnavailable()).To(BeTrue())
+	})
+
+	It("ignores a fenced instance", func() {
+		Expect(newList(PostgresqlStatus{MightBeUnavailable: true, IsFenced: true}).
+			AreInstancesReportingMightBeUnavailable()).To(BeFalse())
+	})
+})

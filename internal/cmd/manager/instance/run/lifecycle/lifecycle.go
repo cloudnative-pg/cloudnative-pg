@@ -115,7 +115,12 @@ func (i *PostgresLifecycle) Start(ctx context.Context) error {
 			select {
 			case err := <-postMasterErrChan:
 				pgStopHandler(err)
-				if !i.instance.MightBeUnavailable() {
+				// While a former primary is demoted in place, the postmaster
+				// is expected to be down only until it is started again as a
+				// replica. If it exits instead, nothing would start it again:
+				// we exit, and the kubelet restarts the container, as it
+				// would have after the demotion in the previous way.
+				if !i.instance.MightBeUnavailable() || i.instance.IsDemoting() {
 					return err
 				}
 

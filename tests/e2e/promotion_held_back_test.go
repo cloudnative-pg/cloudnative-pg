@@ -30,6 +30,7 @@ import (
 	"k8s.io/client-go/util/retry"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	"github.com/cloudnative-pg/cloudnative-pg/tests"
@@ -231,9 +232,19 @@ var _ = Describe("Promotion held back", Serial, Label(tests.LabelSelfHealing), f
 
 		By("promoting the replica, without the data it was missing", func() {
 			Eventually(currentPrimary, testTimeouts[timeouts.NewPrimaryAfterSwitchover]).Should(Equal(target))
-			clusterasserts.AssertClusterIsReady(env, namespace, clusterName, testTimeouts[timeouts.ClusterIsReady])
 			Expect(query(target, fmt.Sprintf("SELECT pg_catalog.to_regclass('%v') IS NULL", tableName))).
 				To(Equal("t"))
+		})
+
+		// The previous primary was demoted in place, and holds the data that
+		// the new primary discarded: it is not rewound, as it would be if its
+		// container had been restarted, but reported as diverged and contained
+		By("reporting the previous primary as diverged", func() {
+			Eventually(func(g Gomega) {
+				cluster, err := clusterutils.Get(env.Ctx, env.Client, namespace, clusterName)
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(cluster.Status.DivergedInstances).To(HaveKey(apiv1.PodName(oldPrimary)))
+			}, testTimeouts[timeouts.ClusterIsReady]).Should(Succeed())
 		})
 	})
 

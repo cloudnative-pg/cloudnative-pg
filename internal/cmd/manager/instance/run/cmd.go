@@ -271,6 +271,7 @@ func runSubCommand( //nolint: gocyclo,gocognit
 	defer pluginRepository.Close()
 
 	leaseRunnable := lease.New(kubeClientset, instance)
+	instance.SetPrimaryLeaseReleaser(leaseRunnable.StepDownAndRelease)
 
 	metricsExporter := metricserver.NewExporter(
 		instance,

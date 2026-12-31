@@ -711,22 +711,42 @@ func (r *InstanceReconciler) reconcileOldPrimary(
 		return false, nil
 	}
 
-	contextLogger.Info("This is the former primary instance. Shutting it down to allow it to be demoted to a replica.")
+	contextLogger.Info("This is the former primary instance. Demoting it to a replica.")
 
-	// Perform a fast shutdown on the instance and wait for the instance manager to stop.
-	// The fast shutdown process will be preceded by a CHECKPOINT.
-	// When the Pod restarts, it will be demoted to act as a replica of the new primary.
-	r.Instance().RequestFastImmediateShutdown()
+	// The lifecycle manager performs a fast shutdown, preceded by a CHECKPOINT,
+	// and, if PostgreSQL stopped cleanly, releases the primary lease, turns the
+	// instance into a replica and starts PostgreSQL again.
+	// When it cannot, it stops the instance manager, this context is cancelled,
+	// and the demotion is completed when the Pod restarts.
+	if err := r.Instance().RequestAndWaitDemotion(ctx, cluster.GetRestartTimeout()); err != nil {
+		if ctx.Err() != nil {
+			// The instance manager is exiting: the demotion was not completed in
+			// place. The kubelet restarts the container, and it completes it.
+			cluster.LogTimestampsWithMessage(ctx, "Old primary shutdown complete")
+			return true, nil
+		}
+		return false, err
+	}
 
-	// We wait for the lifecycle manager to have received the shutdown request
-	// and, having processed it, to request the termination of the instance manager.
-	// When the termination has been requested, this context will be cancelled.
-	// A fast shutdown of a reachable instance does complete, so this wait ends.
-	<-ctx.Done()
+	cluster.LogTimestampsWithMessage(ctx, "Old primary demoted")
 
-	cluster.LogTimestampsWithMessage(ctx, "Old primary shutdown complete")
+	r.forgetPrimaryState()
 
 	return true, nil
+}
+
+// forgetPrimaryState resets the state that only makes sense while this
+// instance manager runs a primary, after the instance was demoted in place.
+// A new instance manager would have started with it zeroed.
+func (r *InstanceReconciler) forgetPrimaryState() {
+	// The promotion that this was set for is over: the instance was stopped and
+	// is now a replica. A stale true would keep the lease from being yielded
+	// when this pod is later named target primary and then replaced.
+	r.promotionRequested = false
+
+	r.pendingFailoverQuorum = nil
+	r.forgetSyncStandbysEffective()
+	r.extensionStatus = make(map[string]bool)
 }
 
 // IsDBUp checks whether the superuserdb is reachable and returns an error if that's not the case
