@@ -45,7 +45,7 @@ func buildInstanceServicePorts() []corev1.ServicePort {
 
 // CreateClusterAnyService create a service insisting on all the pods
 func CreateClusterAnyService(cluster apiv1.Cluster) *corev1.Service {
-	version, _ := cluster.GetPostgresqlMajorVersion()
+	version, _ := cluster.GetPGDataMajorVersion()
 
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
@@ -74,7 +74,7 @@ func CreateClusterAnyService(cluster apiv1.Cluster) *corev1.Service {
 
 // CreateClusterReadService create a service insisting on all the ready pods
 func CreateClusterReadService(cluster apiv1.Cluster) *corev1.Service {
-	version, _ := cluster.GetPostgresqlMajorVersion()
+	version, _ := cluster.GetPGDataMajorVersion()
 
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
@@ -102,7 +102,7 @@ func CreateClusterReadService(cluster apiv1.Cluster) *corev1.Service {
 
 // CreateClusterReadOnlyService create a service insisting on all the ready pods
 func CreateClusterReadOnlyService(cluster apiv1.Cluster) *corev1.Service {
-	version, _ := cluster.GetPostgresqlMajorVersion()
+	version, _ := cluster.GetPGDataMajorVersion()
 
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
@@ -130,7 +130,7 @@ func CreateClusterReadOnlyService(cluster apiv1.Cluster) *corev1.Service {
 
 // CreateClusterReadWriteService create a service insisting on the primary pod
 func CreateClusterReadWriteService(cluster apiv1.Cluster) *corev1.Service {
-	version, _ := cluster.GetPostgresqlMajorVersion()
+	version, _ := cluster.GetPGDataMajorVersion()
 
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{

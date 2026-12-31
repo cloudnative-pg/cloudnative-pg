@@ -60,6 +60,10 @@ CloudNativePG performs an **offline in-place major upgrade** when a new operand
 container image with a higher PostgreSQL major version is declaratively
 requested for a cluster.
 
+When the cluster defines [maintenance windows](rolling_update.md#maintenance-windows),
+the upgrade starts inside one of them, and until then the cluster keeps
+running the current major version.
+
 :::info[Important]
     Major upgrades are only supported between images based on the same
     operating system distribution. For example, if your previous version uses a

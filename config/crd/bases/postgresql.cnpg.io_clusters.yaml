@@ -3425,6 +3425,61 @@ spec:
                 - debug
                 - trace
                 type: string
+              maintenanceWindows:
+                description: |-
+                  The weekly windows in which the operator is allowed to update the
+                  instances: the rollout of an instance, whatever requires it (a new
+                  PostgreSQL image, a change in the definition of the Pods, a new
+                  version of the operator, a restart), and a major version upgrade.
+                  An update starts in the first part of a window, before its
+                  `reservedHours`, and once started it goes on until every instance is
+                  updated, even after the end of the window. While an update waits for
+                  a window the instances keep running as they are, and the
+                  `UpdatePostponed` condition is set. Without windows, an update starts
+                  immediately.
+                  They require the `unsupervised` primary update strategy with the
+                  `restart` method.
+                items:
+                  description: |-
+                    MaintenanceWindow is a weekly time window in which the operator is
+                    allowed to update the instances. Days and times are in UTC.
+                  properties:
+                    daysOfWeek:
+                      description: |-
+                        The days of the week in which the window starts, where 0 is Sunday
+                        and 6 is Saturday
+                      items:
+                        maximum: 6
+                        minimum: 0
+                        type: integer
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    endAt:
+                      description: |-
+                        The time of the day the window ends at, as `HH:MM`. When it is not
+                        after `startAt`, the window ends on the following day.
+                      pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                      type: string
+                    reservedHours:
+                      default: 3
+                      description: |-
+                        The final hours of the window in which no update starts, left to the
+                        updates in progress to complete. It must be shorter than the window.
+                      format: int32
+                      maximum: 23
+                      minimum: 0
+                      type: integer
+                    startAt:
+                      description: The time of the day the window starts at, as `HH:MM`
+                      pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                      type: string
+                  required:
+                  - daysOfWeek
+                  - endAt
+                  - startAt
+                  type: object
+                type: array
               managed:
                 description: The configuration that is used by the portions of PostgreSQL
                   that are managed by the instance manager
@@ -7500,6 +7555,13 @@ spec:
 
                   Deprecated: the field is not set for backup plugins.
                 type: object
+              lastUpdateTimestamp:
+                description: |-
+                  The moment the operator has last started to use a new image, or
+                  started the rollout of an instance. It is empty when the cluster has
+                  never been updated.
+                format: date-time
+                type: string
               latestGeneratedNode:
                 description: |-
                   ID of the latest generated node (used to avoid node name clashing)

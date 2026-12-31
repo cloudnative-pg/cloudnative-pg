@@ -498,6 +498,18 @@ func (cluster *Cluster) GetPostgresqlMajorVersion() (int, error) {
 	return int(imgVersion.Major()), nil //nolint:gosec
 }
 
+// GetPGDataMajorVersion returns the major version of PostgreSQL the data
+// directories of the cluster belong to. It is lower than the requested one,
+// returned by GetPostgresqlMajorVersion, from the moment a major version
+// upgrade is requested to the moment it completes.
+func (cluster *Cluster) GetPGDataMajorVersion() (int, error) {
+	if cluster.Status.PGDataImageInfo != nil {
+		return cluster.Status.PGDataImageInfo.MajorVersion, nil
+	}
+
+	return cluster.GetPostgresqlMajorVersion()
+}
+
 // GetImagePullSecret get the name of the pull secret to use
 // to download the PostgreSQL image
 func (cluster *Cluster) GetImagePullSecret() string {
@@ -874,6 +886,87 @@ func (cluster *Cluster) IsReusePVCEnabled() bool {
 		reusePVC = *cluster.Spec.NodeMaintenanceWindow.ReusePVC
 	}
 	return reusePVC
+}
+
+const (
+	// MaintenanceWindowMinimumLength is the minimum length of a
+	// maintenance window
+	MaintenanceWindowMinimumLength = 6 * time.Hour
+
+	// DefaultMaintenanceWindowReservedHours is the default length of the
+	// final part of a maintenance window, in which no update starts
+	DefaultMaintenanceWindowReservedHours = 3
+)
+
+// timeOfDay returns a `HH:MM` time as the time elapsed since midnight.
+// The format is enforced by the CRD.
+func timeOfDay(value string) time.Duration {
+	parsed, _ := time.Parse("15:04", value)
+	return time.Duration(parsed.Hour())*time.Hour + time.Duration(parsed.Minute())*time.Minute
+}
+
+// GetLength returns how long the window lasts
+func (window MaintenanceWindow) GetLength() time.Duration {
+	length := timeOfDay(window.EndAt) - timeOfDay(window.StartAt)
+	if length <= 0 {
+		length += 24 * time.Hour
+	}
+	return length
+}
+
+// GetReservedTime returns the length of the final part of the window, in
+// which no update starts
+func (window MaintenanceWindow) GetReservedTime() time.Duration {
+	if window.ReservedHours == nil {
+		return DefaultMaintenanceWindowReservedHours * time.Hour
+	}
+	return time.Duration(*window.ReservedHours) * time.Hour
+}
+
+// GetNextUpdateTime returns the first moment, starting from the passed
+// one, in which an update of the instances is allowed to start. It is the
+// passed moment itself when a maintenance window is open and not yet in
+// its reserved time, or when the cluster has no maintenance windows.
+func (cluster *Cluster) GetNextUpdateTime(now time.Time) time.Time {
+	var next time.Time
+	today := now.UTC()
+	for _, window := range cluster.Spec.MaintenanceWindows {
+		startAt := int(timeOfDay(window.StartAt).Minutes())
+		usable := window.GetLength() - window.GetReservedTime()
+
+		// A window started yesterday may still be open. From today, the
+		// first day with a start to come is found within a week.
+		for offset := -1; offset <= 7; offset++ {
+			start := time.Date(today.Year(), today.Month(), today.Day()+offset, 0, startAt, 0, 0, time.UTC)
+			if !slices.Contains(window.DaysOfWeek, int(start.Weekday())) {
+				continue
+			}
+			if !now.Before(start.Add(usable)) {
+				continue
+			}
+			if !now.Before(start) {
+				return now
+			}
+			if next.IsZero() || start.Before(next) {
+				next = start
+			}
+			break
+		}
+	}
+
+	if next.IsZero() {
+		return now
+	}
+	return next
+}
+
+// IsUpdateAllowed tells whether the rollout of an instance is allowed at
+// the passed moment: when an update is allowed to start, and at any time
+// for an update the operator has already started, so that it is not left
+// with only a part of the instances updated.
+func (cluster *Cluster) IsUpdateAllowed(now time.Time) bool {
+	return !cluster.GetNextUpdateTime(now).After(now) ||
+		meta.IsStatusConditionTrue(cluster.Status.Conditions, string(ConditionUpdateInProgress))
 }
 
 // IsInstanceFenced check if in a given instance should be fenced

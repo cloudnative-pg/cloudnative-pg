@@ -20,6 +20,8 @@ SPDX-License-Identifier: Apache-2.0
 package status
 
 import (
+	"time"
+
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -71,6 +73,52 @@ func SetImage(image string) Transaction {
 	return func(cluster *apiv1.Cluster) {
 		cluster.Status.Image = image
 	}
+}
+
+// SetUpdatePostponedCondition is a transaction that reports whether an
+// update of the instances waits for a maintenance window, the one starting
+// at the passed moment. The condition is removed when no update waits.
+func SetUpdatePostponedCondition(postponed bool, windowStart time.Time) Transaction {
+	return func(cluster *apiv1.Cluster) {
+		if !postponed {
+			meta.RemoveStatusCondition(&cluster.Status.Conditions, string(apiv1.ConditionUpdatePostponed))
+			return
+		}
+
+		meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{
+			Type:   string(apiv1.ConditionUpdatePostponed),
+			Status: metav1.ConditionTrue,
+			Reason: string(apiv1.ConditionReasonWaitingForMaintenanceWindow),
+			Message: "An update of the instances waits for the maintenance window starting at " +
+				windowStart.UTC().Format(time.RFC3339),
+		})
+	}
+}
+
+// SetUpdateInProgressCondition is a transaction that records whether the
+// operator has started an update of the instances that is not complete yet.
+// The condition is removed when no update is in progress.
+func SetUpdateInProgressCondition(inProgress bool) Transaction {
+	return func(cluster *apiv1.Cluster) {
+		if !inProgress {
+			meta.RemoveStatusCondition(&cluster.Status.Conditions, string(apiv1.ConditionUpdateInProgress))
+			return
+		}
+
+		meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{
+			Type:    string(apiv1.ConditionUpdateInProgress),
+			Status:  metav1.ConditionTrue,
+			Reason:  string(apiv1.ConditionReasonUpdateStarted),
+			Message: "The operator is updating the instances",
+		})
+	}
+}
+
+// SetLastUpdateTimestamp is a transaction that records the current time as
+// the moment the last update of the instances has started
+func SetLastUpdateTimestamp(cluster *apiv1.Cluster) {
+	now := metav1.Now()
+	cluster.Status.LastUpdateTimestamp = &now
 }
 
 // SetPGDataImageInfo is a transaction that sets the PGDataImageInfo

@@ -85,6 +85,9 @@ func Reconcile(
 	if cluster.Status.PGDataImageInfo == nil || requestedMajor <= cluster.Status.PGDataImageInfo.MajorVersion {
 		return nil, clearStaleUpgradeTarget(ctx, c, cluster)
 	}
+	if IsWaitingForImage(cluster) {
+		return nil, nil
+	}
 
 	primaryNodeSerial, err := getPrimarySerial(pvcs)
 	if err != nil || primaryNodeSerial == 0 {
@@ -148,6 +151,19 @@ func Reconcile(
 	}
 
 	return &ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+}
+
+// IsWaitingForImage tells whether a major version upgrade has been
+// requested and the cluster status still has the image of the current major
+// version. The cluster controller puts the image of the new one there when
+// the upgrade is allowed to start, which a cluster with maintenance windows
+// defers to one of them. Starting before would upgrade to the current image.
+func IsWaitingForImage(cluster *apiv1.Cluster) bool {
+	requestedMajor, err := cluster.GetPostgresqlMajorVersion()
+	return err == nil &&
+		cluster.Status.PGDataImageInfo != nil &&
+		requestedMajor > cluster.Status.PGDataImageInfo.MajorVersion &&
+		cluster.Status.Image == cluster.Status.PGDataImageInfo.Image
 }
 
 // clearStaleUpgradeTarget reverts any artifacts left from a major-upgrade
