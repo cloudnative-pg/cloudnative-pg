@@ -43,7 +43,7 @@ func Microservice(
 	contextLogger.Info("starting microservice clone process")
 
 	if err := createDumpsDirectory(); err != nil {
-		return nil
+		return err
 	}
 
 	if err := ds.exportDatabases(

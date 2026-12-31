@@ -35,8 +35,11 @@ const (
 	pgDump           executable = "pg_dump"
 	pgRestore        executable = "pg_restore"
 	postgresDatabase            = "postgres"
-	dumpDirectory               = specs.PgDataPath + "/dumps"
 )
+
+// dumpDirectory is a variable so that tests can point it at a temporary
+// location.
+var dumpDirectory = specs.PgDataPath + "/dumps"
 
 func createDumpsDirectory() error {
 	return fileutils.EnsureDirectoryExists(dumpDirectory)
