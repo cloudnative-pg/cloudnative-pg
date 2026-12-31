@@ -876,6 +876,51 @@ var _ = Describe("Pod image mutated by an admission webhook", func() {
 		Expect(rollout.required).To(BeFalse(), "reason: %s", rollout.reason)
 	})
 
+	It("does not require a rollout when the webhook only appends a digest to a legacy Pod", func(ctx SpecContext) {
+		pod, err := specs.NewInstance(ctx, cluster, 1)
+		Expect(err).ToNot(HaveOccurred())
+		// A Pod created by an older operator has no podSpec annotation.
+		delete(pod.Annotations, utils.PodSpecAnnotationName)
+		for i := range pod.Spec.Containers {
+			pod.Spec.Containers[i].Image += "@sha256:abcdef0123456789"
+		}
+		for i := range pod.Spec.InitContainers {
+			pod.Spec.InitContainers[i].Image += "@sha256:abcdef0123456789"
+		}
+
+		status := postgres.PostgresqlStatus{
+			Pod:            pod,
+			IsPodReady:     true,
+			ExecutableHash: "test_hash",
+		}
+
+		rollout := isInstanceNeedingRollout(ctx, status, &cluster)
+		Expect(rollout.required).To(BeFalse(), "reason: %s", rollout.reason)
+	})
+
+	It("still requires a rollout when both images specify different digests", func(ctx SpecContext) {
+		pod, err := specs.NewInstance(ctx, cluster, 1)
+		Expect(err).ToNot(HaveOccurred())
+		delete(pod.Annotations, utils.PodSpecAnnotationName)
+		for i := range pod.Spec.Containers {
+			pod.Spec.Containers[i].Image += "@sha256:1111111111111111"
+		}
+
+		cluster := cluster.DeepCopy()
+		cluster.Spec.ImageName += "@sha256:2222222222222222"
+		cluster.Status.Image = cluster.Spec.ImageName
+
+		status := postgres.PostgresqlStatus{
+			Pod:            pod,
+			IsPodReady:     true,
+			ExecutableHash: "test_hash",
+		}
+
+		rollout := isInstanceNeedingRollout(ctx, status, cluster)
+		Expect(rollout.required).To(BeTrue())
+		Expect(rollout.reason).To(ContainSubstring("the instance is using a different image"))
+	})
+
 	It("still requires a rollout when the operand image actually changes", func(ctx SpecContext) {
 		pod, err := specs.NewInstance(ctx, cluster, 1)
 		Expect(err).ToNot(HaveOccurred())
