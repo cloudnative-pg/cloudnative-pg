@@ -45,11 +45,8 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Plugin counterpart of the in-core "PostgreSQL system" major-upgrade scenario,
-// which is the only one wiring up object-store archiving: it verifies that WAL
-// archiving keeps working after a Postgres major version upgrade. Here the
-// archiver is plugin-barman-cloud rather than the in-core barmanObjectStore. The
-// in-core variant (and the other upgrade scenarios it covers) is left in place.
+// Verifies that WAL archiving through plugin-barman-cloud keeps working after a
+// Postgres major version upgrade.
 var _ = Describe("plugin-barman-cloud across a Postgres major upgrade",
 	Label(tests.LabelPluginBarmanCloud, tests.LabelPostgresMajorUpgrade, tests.LabelBackupRestore), func() {
 		const (

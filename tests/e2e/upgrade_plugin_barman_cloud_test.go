@@ -92,7 +92,6 @@ To check the soundness of the upgrade, on each of the four scenarios:
 
 */
 
-//nolint:dupl // TODO: remove once in-tree counterpart is removed
 var _ = Describe("Upgrade (plugin-barman-cloud)", Label(tests.LabelUpgrade, tests.LabelPluginBarmanCloud,
 	tests.LabelNoOpenshift), Ordered, Serial, func() {
 	const (
