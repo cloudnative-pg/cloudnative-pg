@@ -20,9 +20,11 @@ SPDX-License-Identifier: Apache-2.0
 package utils
 
 import (
+	"context"
 	"encoding/json"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -34,6 +36,45 @@ var _ = Describe("Fencing annotation handling", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return string(s)
 	}
+
+	When("the instance name is empty or blank", func() {
+		newMetadata := func() metav1.ObjectMeta {
+			return metav1.ObjectMeta{
+				Annotations: map[string]string{
+					FencedInstanceAnnotation: jsonMarshal("cluster-example-1"),
+				},
+			}
+		}
+
+		It("should reject it when fencing and leave the annotation unchanged", func() {
+			for _, instanceName := range []string{"", " ", "  "} {
+				clusterMeta := newMetadata()
+				modified, err := AddFencedInstance(instanceName, &clusterMeta)
+				Expect(err).To(MatchError(ErrorEmptyFencedInstanceName))
+				Expect(modified).To(BeFalse())
+				Expect(clusterMeta.Annotations).To(Equal(newMetadata().Annotations))
+			}
+		})
+
+		It("should reject it when unfencing and leave the annotation unchanged", func() {
+			for _, instanceName := range []string{"", " ", "  "} {
+				clusterMeta := newMetadata()
+				modified, err := removeFencedInstance(instanceName, &clusterMeta)
+				Expect(err).To(MatchError(ErrorEmptyFencedInstanceName))
+				Expect(modified).To(BeFalse())
+				Expect(clusterMeta.Annotations).To(Equal(newMetadata().Annotations))
+			}
+		})
+
+		It("should reject the whole list in the executor before using the client", func() {
+			obj := &metav1.PartialObjectMetadata{ObjectMeta: newMetadata()}
+			executor := NewFencingMetadataExecutor(nil).AddFencing().ForInstance("cluster-example-2", " ")
+			key := types.NamespacedName{Name: "cluster-example", Namespace: "default"}
+			err := executor.Execute(context.Background(), key, obj)
+			Expect(err).To(MatchError(ErrorEmptyFencedInstanceName))
+			Expect(obj.GetAnnotations()).To(Equal(newMetadata().Annotations))
+		})
+	})
 
 	When("An instance is already fenced", func() {
 		It("should correctly remove it when unfenced", func() {
