@@ -194,6 +194,10 @@ Latest checkpoint's TimeLineID:       %s
 		Entry("the REDO location is missing", controldata("shut down", "", "3"), nil),
 		Entry("the REDO location is not an LSN", controldata("shut down", "garbage", "3"), nil),
 		Entry("the timeline is missing", controldata("shut down", "0/7000028", ""), nil),
+		Entry("pg_control has a wrong CRC",
+			"WARNING: Calculated CRC checksum does not match value stored in file.\n"+
+				controldata("shut down", "0/7000028", "3"), nil),
+		Entry("the timeline is zero", controldata("shut down", "0/7000028", "0"), nil),
 	)
 })
 
