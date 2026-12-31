@@ -38,6 +38,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/persistentvolumeclaim"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/resources/status"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
@@ -132,6 +133,123 @@ var _ = Describe("cluster_status unit tests", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(remoteCluster.Status.TargetPrimaryTimestamp).ToNot(BeEmpty())
 			Expect(remoteCluster.Status.TargetPrimary).To(Equal(podName))
+		})
+	})
+
+	Describe("designated primary readiness", func() {
+		const ready = string(apiv1.ConditionClusterReady)
+
+		setup := func(instances int) (*apiv1.Cluster, *managedResources) {
+			cluster := newFakeCNPGCluster(env.client, newFakeNamespace(env.client), func(c *apiv1.Cluster) {
+				c.Spec.Instances = instances
+				c.Status.Instances = instances
+				c.Status.ReadyInstances = instances
+				c.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{Primary: "remote", Source: "remote"}
+				c.Status.CurrentPrimary = c.Name + "-1"
+				c.Status.TargetPrimary = c.Status.CurrentPrimary
+				c.Status.Phase = apiv1.PhaseHealthy
+				status.SetClusterReadyCondition(c)
+			})
+			pods := generateFakeClusterPods(env.client, cluster, true)
+			pods[0].Status.Conditions[0].Status = corev1.ConditionFalse
+			pvcs := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
+			for i := range pvcs {
+				pvcs[i].Status.Phase = corev1.ClaimBound
+			}
+			return cluster, &managedResources{
+				instances: corev1.PodList{Items: pods},
+				pvcs:      corev1.PersistentVolumeClaimList{Items: pvcs},
+			}
+		}
+
+		DescribeTable("revokes stale health and restores it only on success",
+			func(ctx SpecContext, instances int) {
+				cluster, resources := setup(instances)
+				Expect(meta.IsStatusConditionTrue(cluster.Status.Conditions, ready)).To(BeTrue())
+				resources.enrichInstanceStatus(ctx, cluster)
+				Expect(cluster.Status.Instances).To(Equal(instances))
+				Expect(cluster.Status.ReadyInstances).To(Equal(instances - 1))
+				Expect(cluster.Status.Phase).To(Equal(apiv1.PhaseWaitingForInstancesToBeActive))
+				Expect(cluster.Status.PhaseReason).To(ContainSubstring(cluster.Status.CurrentPrimary))
+				Expect(meta.IsStatusConditionFalse(cluster.Status.Conditions, ready)).To(BeTrue())
+
+				previous := cluster.Status.DeepCopy()
+				resources.enrichInstanceStatus(ctx, cluster)
+				Expect(cluster.Status).To(Equal(*previous))
+
+				Expect(env.client.Status().Update(ctx, cluster)).To(Succeed())
+				stored := &apiv1.Cluster{}
+				Expect(env.client.Get(ctx, client.ObjectKeyFromObject(cluster), stored)).To(Succeed())
+				Expect(stored.Status.Phase).To(Equal(apiv1.PhaseWaitingForInstancesToBeActive))
+				Expect(meta.IsStatusConditionFalse(stored.Status.Conditions, ready)).To(BeTrue())
+
+				resources.instances.Items[0].Status.Conditions[0].Status = corev1.ConditionTrue
+				resources.enrichInstanceStatus(ctx, stored)
+				Expect(stored.Status.ReadyInstances).To(Equal(instances))
+				Expect(stored.Status.Phase).To(Equal(apiv1.PhaseWaitingForInstancesToBeActive))
+				Expect(meta.IsStatusConditionFalse(stored.Status.Conditions, ready)).To(BeTrue())
+
+				_, err := env.clusterReconciler.finalizeReconciliation(ctx, &fakePluginClient{}, stored)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored.Status.Phase).To(Equal(apiv1.PhaseHealthy))
+				Expect(stored.Status.PhaseReason).To(BeEmpty())
+				Expect(meta.IsStatusConditionTrue(stored.Status.Conditions, ready)).To(BeTrue())
+			},
+			Entry("when the only pod is running but unready", 1),
+			Entry("despite a ready sibling", 2),
+		)
+
+		It("detects a missing designated primary", func(ctx SpecContext) {
+			cluster, resources := setup(2)
+			resources.instances.Items = resources.instances.Items[1:]
+			resources.enrichInstanceStatus(ctx, cluster)
+			Expect(cluster.Status.Phase).To(Equal(apiv1.PhaseWaitingForInstancesToBeActive))
+			Expect(meta.IsStatusConditionFalse(cluster.Status.Conditions, ready)).To(BeTrue())
+		})
+
+		DescribeTable("preserves existing health",
+			func(ctx SpecContext, change func(*apiv1.Cluster, []corev1.Pod)) {
+				cluster, resources := setup(2)
+				change(cluster, resources.instances.Items)
+				resources.enrichInstanceStatus(ctx, cluster)
+				Expect(cluster.Status.Phase).To(Equal(apiv1.PhaseHealthy))
+				Expect(meta.IsStatusConditionTrue(cluster.Status.Conditions, ready)).To(BeTrue())
+			},
+			Entry("ordinary primary cluster", func(c *apiv1.Cluster, _ []corev1.Pod) {
+				c.Spec.ReplicaCluster = nil
+			}),
+			Entry("ready designated standby with an unready sibling", func(_ *apiv1.Cluster, pods []corev1.Pod) {
+				pods[0].Status, pods[1].Status = pods[1].Status, pods[0].Status
+			}),
+			Entry("pending failover", func(c *apiv1.Cluster, _ []corev1.Pod) {
+				c.Status.TargetPrimary = apiv1.PendingFailoverMarker
+			}),
+			Entry("hibernation", func(c *apiv1.Cluster, _ []corev1.Pod) {
+				c.Annotations = map[string]string{utils.HibernationAnnotationName: "on"}
+			}),
+			Entry("maintenance", func(c *apiv1.Cluster, _ []corev1.Pod) {
+				c.Spec.NodeMaintenanceWindow = &apiv1.NodeMaintenanceWindow{InProgress: true}
+			}),
+			Entry("fenced primary", func(c *apiv1.Cluster, _ []corev1.Pod) {
+				c.Annotations = map[string]string{utils.FencedInstanceAnnotation: fmt.Sprintf(`["%s"]`, c.Status.CurrentPrimary)}
+			}),
+		)
+
+		It("leaves an uninitialized cluster without a Ready condition", func(ctx SpecContext) {
+			cluster, resources := setup(2)
+			cluster.Status = apiv1.ClusterStatus{}
+			resources.enrichInstanceStatus(ctx, cluster)
+			Expect(cluster.Status.Phase).To(BeEmpty())
+			Expect(meta.FindStatusCondition(cluster.Status.Conditions, ready)).To(BeNil())
+		})
+
+		It("keeps the switchover phase even when the target has caught up", func(ctx SpecContext) {
+			cluster, resources := setup(2)
+			cluster.Status.Phase = apiv1.PhaseSwitchover
+			status.SetClusterReadyCondition(cluster)
+			resources.enrichInstanceStatus(ctx, cluster)
+			Expect(cluster.Status.Phase).To(Equal(apiv1.PhaseSwitchover))
+			Expect(meta.IsStatusConditionFalse(cluster.Status.Conditions, ready)).To(BeTrue())
 		})
 	})
 
