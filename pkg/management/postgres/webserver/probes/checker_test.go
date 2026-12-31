@@ -160,20 +160,28 @@ var _ = Describe("getProbeRunnerFromCluster", func() {
 		Expect(getProbeRunnerFromCluster(probeTypeStartup, cluster)).To(Equal(pgQueryChecker{}))
 	})
 
-	It("uses the streaming strategy when configured, propagating the maximum lag", func() {
-		cluster := apiv1.Cluster{
-			Spec: apiv1.ClusterSpec{
-				Probes: &apiv1.ProbesConfiguration{
-					Startup: &apiv1.ProbeWithStrategy{
-						Type:       apiv1.ProbeStrategyStreaming,
-						MaximumLag: ptr.To(resource.MustParse("100")),
+	DescribeTable("uses the streaming strategy when configured, propagating the maximum lag",
+		func(lag string, expected uint64) {
+			cluster := apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					Probes: &apiv1.ProbesConfiguration{
+						Startup: &apiv1.ProbeWithStrategy{
+							Type:       apiv1.ProbeStrategyStreaming,
+							MaximumLag: ptr.To(resource.MustParse(lag)),
+						},
 					},
 				},
-			},
-		}
-		Expect(getProbeRunnerFromCluster(probeTypeStartup, cluster)).To(Equal(
-			pgStreamingChecker{maximumLag: ptr.To(uint64(100))}))
-	})
+			}
+			Expect(getProbeRunnerFromCluster(probeTypeStartup, cluster)).To(Equal(
+				pgStreamingChecker{maximumLag: ptr.To(expected)}))
+		},
+		Entry("plain integer", "100", uint64(100)),
+		Entry("binary suffix", "64Mi", uint64(64*1024*1024)),
+		Entry("decimal suffix", "1G", uint64(1_000_000_000)),
+		Entry("exponent", "1e9", uint64(1_000_000_000)),
+		Entry("fractional binary value", "1.5Gi", uint64(1536*1024*1024)),
+		Entry("negative value clamped to zero", "-100", uint64(0)),
+	)
 
 	It("uses the streaming strategy without a lag limit when none is configured", func() {
 		cluster := apiv1.Cluster{
