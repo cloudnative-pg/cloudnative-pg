@@ -32,6 +32,10 @@ spec:
       jsonPath: .status.currentPrimary
       name: Primary
       type: string
+    - description: Whether a restart is waiting to be authorized
+      jsonPath: .status.conditions[?(@.type=='PendingRestart')].status
+      name: PendingRestart
+      type: string
     - description: Failure domain topology satisfaction status
       jsonPath: .status.conditions[?(@.type=='SyncReplicationTopologySatisfied')].reason
       name: SyncTopology
@@ -5978,6 +5982,33 @@ spec:
                 - recreate
                 - inPlace
                 type: string
+              rolloutStrategy:
+                description: |-
+                  RolloutStrategy controls how the operator restarts PostgreSQL and rolls
+                  out the instance Pods when a change requires it
+                properties:
+                  approval:
+                    default: NotRequired
+                    description: |-
+                      Approval defines whether the user has to approve a rollout before it
+                      starts: not at all (`NotRequired` - default), before any instance
+                      is touched (`BeforeRollout`), or before the primary is touched
+                      (`BeforePrimary`). With `BeforeRollout`, nothing is rolled out until the
+                      user approves. With `BeforePrimary`, the replicas are rolled out
+                      without approval and only the primary waits for it. A pending rollout
+                      waiting for approval is reported by the `PendingRestart` condition and
+                      starts once the `cnpg.io/restartAuthorizedAt` annotation is set to the
+                      transition time of that condition. Rollouts caused by an operator
+                      upgrade replacing the instance manager and restarts explicitly
+                      requested by the user are not subject to approval. `BeforeRollout`
+                      and `BeforePrimary` cannot be combined with the `supervised` primary
+                      update strategy.
+                    enum:
+                    - NotRequired
+                    - BeforeRollout
+                    - BeforePrimary
+                    type: string
+                type: object
               schedulerName:
                 description: |-
                   If specified, the pod will be dispatched by specified Kubernetes
@@ -7158,6 +7189,10 @@ spec:
             x-kubernetes-validations:
             - message: imageName and imageCatalogRef are mutually exclusive
               rule: '!(has(self.imageCatalogRef) && has(self.imageName))'
+            - message: rolloutStrategy approval other than 'NotRequired' cannot be
+                combined with primaryUpdateStrategy 'supervised'
+              rule: '!(has(self.rolloutStrategy) && self.rolloutStrategy.approval
+                != ''NotRequired'' && self.primaryUpdateStrategy == ''supervised'')'
           status:
             description: |-
               Most recently observed status of the cluster. This data may not be up

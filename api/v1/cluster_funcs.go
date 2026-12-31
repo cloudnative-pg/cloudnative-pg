@@ -1618,6 +1618,63 @@ func (cluster *Cluster) GetServiceAccountName() string {
 	return cluster.Name
 }
 
+// IsRolloutApprovalRequired returns true when the user has to approve
+// the restarts of PostgreSQL and the rollouts of the instance Pods, at
+// least for the primary
+func (cluster *Cluster) IsRolloutApprovalRequired() bool {
+	if cluster.Spec.RolloutStrategy == nil {
+		return false
+	}
+
+	switch cluster.Spec.RolloutStrategy.Approval {
+	case RolloutApprovalBeforeRollout, RolloutApprovalBeforePrimary:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsReplicaRolloutApprovalRequired returns true when the user has to approve
+// the rollouts of the replicas too, and not only the one of the primary
+func (cluster *Cluster) IsReplicaRolloutApprovalRequired() bool {
+	return cluster.Spec.RolloutStrategy != nil &&
+		cluster.Spec.RolloutStrategy.Approval == RolloutApprovalBeforeRollout
+}
+
+// GetPendingRestartCondition returns the PendingRestart condition of the
+// cluster, or nil when the operator has not set it
+func (cluster *Cluster) GetPendingRestartCondition() *metav1.Condition {
+	return meta.FindStatusCondition(cluster.Status.Conditions, string(ConditionPendingRestart))
+}
+
+// IsRestartAuthorized returns true when a restart of PostgreSQL or a rollout
+// of an instance Pod can be performed.
+//
+// This is always the case when approval is not required. When it is
+// required (`BeforeRollout` or `BeforePrimary`), the PendingRestart condition has to be True and the
+// authorization annotation has to hold exactly the moment the restart became
+// pending, as recorded in the condition. The comparison is an equality, and not
+// an ordering, so that it doesn't depend on the clocks of the user and of the
+// operator being aligned. A missing condition or an annotation that cannot be
+// parsed means that the restart is not authorized.
+func (cluster *Cluster) IsRestartAuthorized() bool {
+	if !cluster.IsRolloutApprovalRequired() {
+		return true
+	}
+
+	condition := cluster.GetPendingRestartCondition()
+	if condition == nil || condition.Status != metav1.ConditionTrue {
+		return false
+	}
+
+	authorizedAt, err := time.Parse(time.RFC3339, cluster.Annotations[utils.RestartAuthorizedAtAnnotationName])
+	if err != nil {
+		return false
+	}
+
+	return authorizedAt.Equal(condition.LastTransitionTime.Time)
+}
+
 // IsInitialized is true when the cluster has been running once.
 // Falls back to LatestGeneratedNode when the condition is absent or False,
 // to handle clusters upgraded from operator versions that predate the

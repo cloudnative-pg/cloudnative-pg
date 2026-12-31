@@ -114,6 +114,13 @@ For details on supported image tags, see
     tolerate this downtime before proceeding.
 :::
 
+:::note
+    The upgrade starts as soon as the new major version is requested, even
+    when the cluster
+    [requires the approval of rollouts](rolling_update.md#approving-rollouts)
+    (`.spec.rolloutStrategy.approval` set to `BeforeRollout` or `BeforePrimary`).
+:::
+
 :::warning
     Performing an in-place upgrade is an exceptional operation that carries inherent
     risks. It is strongly recommended to take a full backup of the cluster before
