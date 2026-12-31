@@ -315,6 +315,36 @@ func isTargetPrimaryAvailable(cluster *apiv1.Cluster, resources *managedResource
 	})
 }
 
+func (resources *managedResources) enrichInstanceStatus(ctx context.Context, cluster *apiv1.Cluster) {
+	persistentvolumeclaim.EnrichStatus(
+		ctx,
+		cluster,
+		resources.instances.Items,
+		resources.jobs.Items,
+		resources.pvcs.Items,
+	)
+	hibernation.EnrichStatus(
+		ctx,
+		cluster,
+		resources.instances.Items,
+	)
+
+	// Readiness guards can end the loop before finalization. Revoke stale
+	// health here, but leave restoration to a successful reconciliation.
+	primary := cluster.Status.CurrentPrimary
+	if cluster.Status.Phase != apiv1.PhaseHealthy || !cluster.IsReplica() ||
+		primary == "" || primary != cluster.Status.TargetPrimary ||
+		cluster.IsInstanceFenced(primary) || cluster.IsNodeMaintenanceWindowInProgress() ||
+		meta.FindStatusCondition(cluster.Status.Conditions, hibernation.HibernationConditionType) != nil ||
+		slices.Contains(cluster.Status.InstancesStatus[apiv1.PodHealthy], primary) {
+		return
+	}
+
+	status.SetPhase(apiv1.PhaseWaitingForInstancesToBeActive,
+		fmt.Sprintf("Designated primary pod %s is not ready", primary))(cluster)
+	status.SetClusterReadyCondition(cluster)
+}
+
 func (r *ClusterReconciler) updateResourceStatus(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
@@ -328,18 +358,7 @@ func (r *ClusterReconciler) updateResourceStatus(
 	// function would find nothing to persist
 	existingClusterStatus := *cluster.Status.DeepCopy()
 
-	persistentvolumeclaim.EnrichStatus(
-		ctx,
-		cluster,
-		resources.instances.Items,
-		resources.jobs.Items,
-		resources.pvcs.Items,
-	)
-	hibernation.EnrichStatus(
-		ctx,
-		cluster,
-		resources.instances.Items,
-	)
+	resources.enrichInstanceStatus(ctx, cluster)
 
 	// Count jobs
 	newJobs := int32(len(resources.jobs.Items)) //nolint:gosec
