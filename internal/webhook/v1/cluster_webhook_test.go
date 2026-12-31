@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
@@ -585,6 +586,138 @@ var _ = Describe("configuration change validation", func() {
 		Expect(errs).To(HaveLen(1))
 		Expect(errs[0].Field).To(Equal("spec.postgresql.parameters.Archive_Command"))
 		Expect(errs[0].Detail).To(ContainSubstring("Can't set fixed configuration parameter"))
+	})
+
+	DescribeTable("reports an invalid value whatever the case of the parameter name",
+		func(parameters map[string]string, instances int, expectedField string, expectedBadValue any) {
+			// No SetDefaults(): after it, a mixed-case name of a parameter
+			// the operator sets by default is ignored
+			cluster := &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					Instances:             instances,
+					PostgresConfiguration: apiv1.PostgresConfiguration{Parameters: parameters},
+					StorageConfiguration:  apiv1.StorageConfiguration{Size: "10Gi"},
+				},
+			}
+			errs := v.validateConfiguration(cluster)
+			Expect(errs).To(HaveLen(1))
+			Expect(errs[0].Field).To(Equal(expectedField))
+			Expect(errs[0].BadValue).To(Equal(expectedBadValue))
+		},
+		Entry("min_wal_size", map[string]string{"Min_Wal_Size": "xxx"}, 1,
+			"spec.postgresql.parameters.min_wal_size", "xxx"),
+		Entry("max_wal_size", map[string]string{"Max_Wal_Size": "xxx"}, 1,
+			"spec.postgresql.parameters.max_wal_size", "xxx"),
+		Entry("shared_buffers", map[string]string{"Shared_Buffers": "xxx"}, 1,
+			"spec.postgresql.parameters.shared_buffers", "shared_buffers"),
+		Entry("hot_standby_feedback", map[string]string{"Hot_Standby_Feedback": "xxx"}, 1,
+			"spec.postgresql.parameters.hot_standby_feedback", "xxx"),
+		Entry("sync_replication_slots", map[string]string{"Sync_Replication_Slots": "xxx"}, 1,
+			"spec.postgresql.parameters.sync_replication_slots", "xxx"),
+		Entry("wal_log_hints disabled with more than one instance", map[string]string{"Wal_Log_Hints": "off"}, 3,
+			"spec.postgresql.parameters.wal_log_hints", "off"),
+	)
+
+	DescribeTable("requires max_wal_senders at 0 with minimal wal_level, whatever the case of its name",
+		func(maxWalSenders string, expectedFields []string) {
+			cluster := &apiv1.Cluster{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{utils.SkipWalArchiving: "enabled"},
+				},
+				Spec: apiv1.ClusterSpec{
+					Instances: 1,
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Parameters: map[string]string{
+							"wal_level":       walLevelMinimal,
+							"Max_Wal_Senders": maxWalSenders,
+						},
+					},
+					StorageConfiguration: apiv1.StorageConfiguration{Size: "10Gi"},
+				},
+			}
+			cluster.SetDefaults()
+
+			errs := v.validateConfiguration(cluster)
+			fields := make([]string, len(errs))
+			for i := range errs {
+				fields[i] = errs[i].Field
+			}
+			Expect(fields).To(ConsistOf(expectedFields))
+		},
+		Entry("accepts 0", "0", nil),
+		Entry("rejects 1", "1", []string{"spec.postgresql.parameters.max_wal_senders"}),
+	)
+
+	It("rejects the change of a mixed-case wal_level to minimal", func() {
+		// No SetDefaults(): after it, the lowercase default would win
+		build := func(walLevel string) *apiv1.Cluster {
+			return &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					PostgresConfiguration: apiv1.PostgresConfiguration{
+						Parameters: map[string]string{"Wal_Level": walLevel},
+					},
+				},
+			}
+		}
+		errs := v.validateWALLevelChange(build(walLevelMinimal), build("replica"))
+		Expect(errs).To(HaveLen(1))
+		Expect(errs[0].Field).To(Equal("spec.postgresql.parameters.wal_level"))
+		Expect(errs[0].Detail).To(ContainSubstring("(from replica)"))
+	})
+
+	It("warns about a mixed-case shared_buffers without unit", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Parameters: map[string]string{"Shared_Buffers": "1024"},
+				},
+			},
+		}
+		warnings := getSharedBuffersWarnings(cluster)
+		Expect(warnings).To(HaveLen(1))
+		Expect(warnings[0]).To(ContainSubstring("shared_buffers"))
+	})
+
+	Context("with several spellings of a parameter name", func() {
+		build := func(parameters map[string]string) *apiv1.Cluster {
+			cluster := &apiv1.Cluster{
+				Spec: apiv1.ClusterSpec{
+					PostgresConfiguration: apiv1.PostgresConfiguration{Parameters: parameters},
+					StorageConfiguration:  apiv1.StorageConfiguration{Size: "10Gi"},
+				},
+			}
+			// the operator adds its default parameters, in lowercase
+			cluster.SetDefaults()
+			return cluster
+		}
+		warning := func(loser, winner string) string {
+			return "spec.postgresql.parameters." + loser + " is ignored: the parameter is also set as `" +
+				winner + "`, which PostgreSQL uses. Use only one name, in lowercase. " +
+				"Future releases will reject this configuration."
+		}
+
+		DescribeTable("warns once for each spelling that PostgreSQL ignores",
+			func(parameters map[string]string, expected admission.Warnings) {
+				Expect(getParameterNameCaseWarnings(build(parameters))).To(Equal(expected))
+			},
+			Entry("an operator default", map[string]string{"Archive_Timeout": "1min"},
+				admission.Warnings{warning("Archive_Timeout", "archive_timeout")}),
+			Entry("the lowercase name", map[string]string{"Work_Mem": "8MB", "work_mem": "4MB"},
+				admission.Warnings{warning("Work_Mem", "work_mem")}),
+			Entry("no lowercase name", map[string]string{"Work_Mem": "8MB", "WORK_MEM": "4MB"},
+				admission.Warnings{warning("WORK_MEM", "Work_Mem")}),
+			Entry("three spellings, sorted",
+				map[string]string{"Work_Mem": "8MB", "WORK_MEM": "4MB", "work_mem": "2MB"},
+				admission.Warnings{warning("WORK_MEM", "work_mem"), warning("Work_Mem", "work_mem")}),
+			Entry("a single mixed-case spelling", map[string]string{"Work_Mem": "8MB"}, nil),
+			Entry("invalid names, rejected by the validation",
+				map[string]string{"Work-Mem": "8MB", "work-mem": "4MB"}, nil),
+		)
+
+		It("returns the warning from the admission warnings", func() {
+			cluster := build(map[string]string{"Archive_Timeout": "1min"})
+			Expect(v.getAdmissionWarnings(cluster)).To(ContainElement(warning("Archive_Timeout", "archive_timeout")))
+		})
 	})
 
 	DescribeTable("rejects a parameter name that could inject a directive",
@@ -4370,6 +4503,27 @@ var _ = Describe("validation of replication slots configuration", func() {
 		result := v.validateSynchronizeLogicalDecoding(cluster)
 		Expect(result).To(BeEmpty())
 	})
+
+	It("returns no errors when the required parameters have mixed-case names", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				ImageName: "postgres:17",
+				ReplicationSlots: &apiv1.ReplicationSlotsConfiguration{
+					HighAvailability: &apiv1.ReplicationSlotsHAConfiguration{
+						SynchronizeLogicalDecoding: true,
+					},
+				},
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Parameters: map[string]string{
+						"Hot_Standby_Feedback":   "on",
+						"Sync_Replication_Slots": "on",
+					},
+				},
+			},
+		}
+
+		Expect(v.validateSynchronizeLogicalDecoding(cluster)).To(BeEmpty())
+	})
 })
 
 var _ = Describe("Environment variables validation", func() {
@@ -4669,6 +4823,25 @@ var _ = Describe("Managed Extensions validation", func() {
 			},
 		}
 		Expect(v.validatePgFailoverSlots(cluster)).To(HaveLen(1))
+	})
+
+	It("should succeed if hot_standby_feedback is enabled with a mixed-case name", func() {
+		cluster := &apiv1.Cluster{
+			Spec: apiv1.ClusterSpec{
+				ReplicationSlots: &apiv1.ReplicationSlotsConfiguration{
+					HighAvailability: &apiv1.ReplicationSlotsHAConfiguration{
+						Enabled: ptr.To(true),
+					},
+				},
+				PostgresConfiguration: apiv1.PostgresConfiguration{
+					Parameters: map[string]string{
+						"Hot_Standby_Feedback":                     "on",
+						"pg_failover_slots.synchronize_slot_names": "my_slot",
+					},
+				},
+			},
+		}
+		Expect(v.validatePgFailoverSlots(cluster)).To(BeEmpty())
 	})
 
 	It("should succeed if pg_failover_slots and its prerequisites are enabled", func() {
@@ -5070,6 +5243,15 @@ var _ = Describe("validateResources", func() {
 		cluster.Spec.Resources.Limits["memory"] = resource.MustParse("1Gi")
 		errors := v.validateResources(cluster)
 		Expect(errors).To(BeEmpty())
+	})
+
+	It("returns an error when memoryRequest is less than a mixed-case shared_buffers", func() {
+		cluster.Spec.Resources.Requests["memory"] = resource.MustParse("1Gi")
+		cluster.Spec.PostgresConfiguration.Parameters["Shared_Buffers"] = "2000MB"
+		errors := v.validateResources(cluster)
+		Expect(errors).To(HaveLen(1))
+		Expect(errors[0].Field).To(Equal("spec.resources.requests"))
+		Expect(errors[0].Detail).To(Equal("Memory request is lower than PostgreSQL `shared_buffers` value"))
 	})
 
 	It("returns an error when memoryRequest is less than shared_buffers in kB", func() {
