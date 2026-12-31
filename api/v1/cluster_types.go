@@ -217,6 +217,7 @@ type ImageCatalogRef struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="!(has(self.imageCatalogRef) && has(self.imageName))",message="imageName and imageCatalogRef are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!(has(self.rolloutStrategy) && self.rolloutStrategy.approval == 'BeforeRollout' && self.primaryUpdateStrategy == 'supervised')",message="rolloutStrategy approval 'BeforeRollout' cannot be combined with primaryUpdateStrategy 'supervised'"
 
 // ClusterSpec defines the desired state of a PostgreSQL cluster managed by
 // CloudNativePG.
@@ -475,6 +476,11 @@ type ClusterSpec struct {
 	// +kubebuilder:validation:Enum:=switchover;restart
 	// +optional
 	PrimaryUpdateMethod PrimaryUpdateMethod `json:"primaryUpdateMethod,omitempty"`
+
+	// RolloutStrategy controls how the operator restarts PostgreSQL and rolls
+	// out the instance Pods when a change requires it
+	// +optional
+	RolloutStrategy *RolloutStrategy `json:"rolloutStrategy,omitempty"`
 
 	// The configuration to be used for backups
 	// +optional
@@ -1292,6 +1298,12 @@ const (
 	// in ClusterStatus.DivergedInstances: a diverged instance is never
 	// promoted, so no instance can replace the primary.
 	ConditionNoPromotableInstance ClusterConditionType = "NoPromotableInstance"
+
+	// ConditionPendingRestart is True while PostgreSQL or an instance Pod
+	// needs a restart that has not been performed yet. Its transition time
+	// is the moment the restart became needed, and the reason and message
+	// tell what is pending.
+	ConditionPendingRestart ClusterConditionType = "PendingRestart"
 )
 
 // ConditionStatus defines conditions of resources
@@ -1375,6 +1387,19 @@ const (
 	// ConditionReasonOnlyDivergedInstances is the reason set on
 	// ConditionNoPromotableInstance=True.
 	ConditionReasonOnlyDivergedInstances ConditionReason = "OnlyDivergedInstances"
+
+	// ConditionReasonPostgresRestartRequired is the reason set on
+	// ConditionPendingRestart=True when only PostgreSQL needs to be restarted
+	ConditionReasonPostgresRestartRequired ConditionReason = "PostgresRestartRequired"
+
+	// ConditionReasonPodRolloutRequired is the reason set on
+	// ConditionPendingRestart=True when at least one instance Pod needs
+	// to be rolled out
+	ConditionReasonPodRolloutRequired ConditionReason = "PodRolloutRequired"
+
+	// ConditionReasonNoRestartPending is the reason set on
+	// ConditionPendingRestart=False
+	ConditionReasonNoRestartPending ConditionReason = "NoRestartPending"
 )
 
 // EmbeddedObjectMetadata contains metadata to be inherited by all resources related to a Cluster
@@ -1556,6 +1581,39 @@ type PrimaryUpdateStrategy string
 // the primary instance of the cluster as part of rolling updates.
 // The default method is "restart"
 type PrimaryUpdateMethod string
+
+// RolloutStrategy defines how the operator restarts PostgreSQL and rolls out
+// the instance Pods when a change requires it
+type RolloutStrategy struct {
+	// Approval defines whether the user has to approve a rollout before it
+	// starts: not at all (`NotRequired` - default) or before any instance
+	// is touched (`BeforeRollout`). With `BeforeRollout`, a pending rollout is
+	// reported by the `PendingRestart` condition and starts once the
+	// `cnpg.io/restartAuthorizedAt` annotation is set to the transition time
+	// of that condition. Rollouts caused by an operator upgrade replacing the
+	// instance manager and restarts explicitly requested by the user are not
+	// subject to approval. `BeforeRollout` cannot be combined with the
+	// `supervised` primary update strategy.
+	// +kubebuilder:default:=NotRequired
+	// +optional
+	Approval RolloutApproval `json:"approval,omitempty"`
+}
+
+// RolloutApproval defines whether, and when, the user has to approve a rollout
+// +kubebuilder:validation:Enum:=NotRequired;BeforeRollout
+type RolloutApproval string
+
+const (
+	// RolloutApprovalNotRequired means that nothing waits for the user: the
+	// operator restarts PostgreSQL and rolls out the instance Pods as soon as
+	// needed (`NotRequired`, default)
+	RolloutApprovalNotRequired RolloutApproval = "NotRequired"
+
+	// RolloutApprovalBeforeRollout means that the user has to approve a
+	// rollout before it starts, so that no instance is touched until then
+	// (`BeforeRollout`)
+	RolloutApprovalBeforeRollout RolloutApproval = "BeforeRollout"
+)
 
 // ResourcesUpdateStrategy defines how changes to `resources` reach running instances
 type ResourcesUpdateStrategy string
@@ -3016,6 +3074,7 @@ type RoleConfiguration struct {
 // +kubebuilder:printcolumn:name="Ready",type="integer",JSONPath=".status.readyInstances",description="Number of ready instances"
 // +kubebuilder:printcolumn:name="Status",type="string",JSONPath=".status.phase",description="Cluster current status"
 // +kubebuilder:printcolumn:name="Primary",type="string",JSONPath=".status.currentPrimary",description="Primary pod"
+// +kubebuilder:printcolumn:name="PendingRestart",type="string",JSONPath=".status.conditions[?(@.type=='PendingRestart')].status",description="Whether a restart is waiting to be authorized"
 // +kubebuilder:printcolumn:name="SyncTopology",type="string",JSONPath=".status.conditions[?(@.type=='SyncReplicationTopologySatisfied')].reason",description="Failure domain topology satisfaction status",priority=1
 
 // Cluster defines the API schema for a highly available PostgreSQL database cluster
