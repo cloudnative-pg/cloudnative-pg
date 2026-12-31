@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/cloudnative-pg/machinery/pkg/image/reference"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	corev1 "k8s.io/api/core/v1"
 	apierrs "k8s.io/apimachinery/pkg/api/errors"
@@ -518,6 +519,21 @@ func hasValidPodSpec(pod *corev1.Pod) bool {
 	return ok
 }
 
+// imageNamesEqual returns true when the two image references point to the same
+// image. Digests are compared only when both references specify one, so that an
+// image rewritten by an admission webhook to add a digest (for example
+// `image:tag` -> `image:tag@sha256:...`) is not considered a different image.
+func imageNamesEqual(a, b string) bool {
+	refA := reference.New(a)
+	refB := reference.New(b)
+
+	if refA.Name != refB.Name || refA.Tag != refB.Tag {
+		return false
+	}
+
+	return refA.Digest == "" || refB.Digest == "" || refA.Digest == refB.Digest
+}
+
 // renderedImage extracts a container image from the PodSpec the operator
 // rendered for this Pod. A mutating admission webhook (a registry mirror, for
 // instance) can rewrite the live image, which would then never match the
@@ -611,7 +627,7 @@ func checkPodImageIsOutdated(_ context.Context, pod *corev1.Pod, cluster *apiv1.
 		return rollout{}, err
 	}
 
-	if pgCurrentImageName == targetImageName {
+	if imageNamesEqual(pgCurrentImageName, targetImageName) {
 		return rollout{}, nil
 	}
 
@@ -635,7 +651,7 @@ func checkPodBootstrapImage(_ context.Context, pod *corev1.Pod, _ *apiv1.Cluster
 		return rollout{}, err
 	}
 
-	if opCurrentImageName == configuration.Current.OperatorImageName {
+	if imageNamesEqual(opCurrentImageName, configuration.Current.OperatorImageName) {
 		return rollout{}, nil
 	}
 
@@ -775,7 +791,7 @@ func checkPodSpecIsOutdated(
 	if err != nil {
 		return rollout{}, err
 	}
-	if opCurrentImageName != configuration.Current.OperatorImageName &&
+	if !imageNamesEqual(opCurrentImageName, configuration.Current.OperatorImageName) &&
 		!configuration.Current.EnableInstanceManagerInplaceUpdates {
 		return rollout{
 			required: true,
