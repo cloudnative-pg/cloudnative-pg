@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cloudnative-pg/machinery/pkg/fileutils"
@@ -567,9 +568,20 @@ func (instance *Instance) fillStatusFromReplica(result *postgres.PostgresqlStatu
 	return nil
 }
 
+// restoredWALFileName is the name PostgreSQL gives, inside pg_wal, to the WAL
+// segment restore_command is fetching from the archive
+const restoredWALFileName = "RECOVERYXLOG"
+
 // DetectTimelineDivergence checks, from this standby's own pg_wal, whether it
 // can still switch to the newest timeline its WAL receiver learned about from
 // the primary. See postgres.DetectTimelineDivergence.
+//
+// PostgreSQL replaces a segment it restores again from the archive by removing
+// the old file and then renaming RECOVERYXLOG over it. If that is the only
+// segment of the newest timeline, pg_wal briefly looks like the one of a
+// standby left behind on the previous timeline. No divergence is reported while
+// RECOVERYXLOG exists, and pg_wal is listed twice because the rename can happen
+// during the first listing, which may then miss both names.
 func (instance *Instance) DetectTimelineDivergence(replayLSN types.LSN) (*postgres.TimelineDivergence, error) {
 	// A primary, or a standby that replayed nothing, has no divergence: skip
 	// listing pg_wal, which grows with the retained WAL
@@ -577,6 +589,17 @@ func (instance *Instance) DetectTimelineDivergence(replayLSN types.LSN) (*postgr
 		return nil, nil
 	}
 
+	divergence, err := instance.detectTimelineDivergenceOnce(replayLSN)
+	if err != nil || divergence == nil {
+		return nil, err
+	}
+
+	return instance.detectTimelineDivergenceOnce(replayLSN)
+}
+
+// detectTimelineDivergenceOnce looks for a divergence in a single listing of
+// pg_wal. See DetectTimelineDivergence.
+func (instance *Instance) detectTimelineDivergenceOnce(replayLSN types.LSN) (*postgres.TimelineDivergence, error) {
 	walDir := filepath.Join(instance.PgData, pgWalDirectory)
 	entries, err := os.ReadDir(walDir)
 	if err != nil {
@@ -589,7 +612,7 @@ func (instance *Instance) DetectTimelineDivergence(replayLSN types.LSN) (*postgr
 	}
 
 	segmentTLI, historyTLI := postgres.LatestTimelines(names)
-	if historyTLI <= segmentTLI {
+	if historyTLI <= segmentTLI || slices.Contains(names, restoredWALFileName) {
 		return nil, nil
 	}
 
