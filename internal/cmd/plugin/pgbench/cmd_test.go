@@ -155,4 +155,192 @@ var _ = Describe("buildJob", func() {
 
 		Expect(job.Spec.Template.Spec.ImagePullSecrets).To(BeEmpty())
 	})
+	It("should use the default secret name from the Cluster spec when is not provided", func() {
+		clusterName := "test-cluster"
+		expectSecretName := "test-cluster-app"
+
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      clusterName,
+				Namespace: "default",
+			},
+		}
+
+		cmd := &pgBenchRun{
+			clusterName: clusterName,
+			dbName:      "app",
+		}
+
+		job := cmd.buildJob(cluster)
+		Expect(job.Spec.Template.Spec.Containers[0].Env).To(ContainElements(
+			corev1.EnvVar{
+				Name: "PGUSER",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: expectSecretName,
+						},
+						Key: "username",
+					},
+				},
+			},
+			corev1.EnvVar{
+				Name: "PGPASSWORD",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: expectSecretName,
+						},
+						Key: "password",
+					},
+				},
+			}))
+	})
+
+	It("should use the secret name from the Cluster Bootstrap InitDB spec when is provided", func() {
+		clusterName := "test-cluster"
+		expectSecretName := "custome-secret"
+
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      clusterName,
+				Namespace: "default",
+			},
+			Spec: apiv1.ClusterSpec{
+				Bootstrap: &apiv1.BootstrapConfiguration{
+					InitDB: &apiv1.BootstrapInitDB{
+						Secret: &apiv1.LocalObjectReference{Name: expectSecretName},
+					},
+				},
+			},
+		}
+
+		cmd := &pgBenchRun{
+			clusterName: clusterName,
+			dbName:      "app",
+		}
+
+		job := cmd.buildJob(cluster)
+		Expect(job.Spec.Template.Spec.Containers[0].Env).To(ContainElements(
+			corev1.EnvVar{
+				Name: "PGUSER",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: expectSecretName,
+						},
+						Key: "username",
+					},
+				},
+			},
+			corev1.EnvVar{
+				Name: "PGPASSWORD",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: expectSecretName,
+						},
+						Key: "password",
+					},
+				},
+			}))
+	})
+
+	It("should use the secret name from the Cluster Bootstrap Recovery spec when is provided", func() {
+		clusterName := "test-cluster"
+		expectSecretName := "custome-secret"
+
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      clusterName,
+				Namespace: "default",
+			},
+			Spec: apiv1.ClusterSpec{
+				Bootstrap: &apiv1.BootstrapConfiguration{
+					Recovery: &apiv1.BootstrapRecovery{
+						Secret: &apiv1.LocalObjectReference{Name: expectSecretName},
+					},
+				},
+			},
+		}
+
+		cmd := &pgBenchRun{
+			clusterName: clusterName,
+			dbName:      "app",
+		}
+
+		job := cmd.buildJob(cluster)
+		Expect(job.Spec.Template.Spec.Containers[0].Env).To(ContainElements(
+			corev1.EnvVar{
+				Name: "PGUSER",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: expectSecretName,
+						},
+						Key: "username",
+					},
+				},
+			},
+			corev1.EnvVar{
+				Name: "PGPASSWORD",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: expectSecretName,
+						},
+						Key: "password",
+					},
+				},
+			}))
+	})
+
+	It("should use the secret name from the Cluster Bootstrap PgBaseBackup spec when is provided", func() {
+		clusterName := "test-cluster"
+		expectSecretName := "custome-secret"
+
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      clusterName,
+				Namespace: "default",
+			},
+			Spec: apiv1.ClusterSpec{
+				Bootstrap: &apiv1.BootstrapConfiguration{
+					PgBaseBackup: &apiv1.BootstrapPgBaseBackup{
+						Secret: &apiv1.LocalObjectReference{Name: expectSecretName},
+					},
+				},
+			},
+		}
+
+		cmd := &pgBenchRun{
+			clusterName: clusterName,
+			dbName:      "app",
+		}
+
+		job := cmd.buildJob(cluster)
+		Expect(job.Spec.Template.Spec.Containers[0].Env).To(ContainElements(
+			corev1.EnvVar{
+				Name: "PGUSER",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: expectSecretName,
+						},
+						Key: "username",
+					},
+				},
+			},
+			corev1.EnvVar{
+				Name: "PGPASSWORD",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: expectSecretName,
+						},
+						Key: "password",
+					},
+				},
+			}))
+	})
 })
