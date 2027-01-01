@@ -22,6 +22,7 @@ package controller
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -37,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/management/controller/roles"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
@@ -665,5 +667,52 @@ var _ = Describe("DatabaseRole mapClusterToDatabaseRoles", func() {
 		otherNamespace := newTestCluster()
 		otherNamespace.Namespace = "another-namespace"
 		Expect(r.mapClusterToDatabaseRoles(context.Background(), otherNamespace)).To(BeEmpty())
+	})
+})
+
+var _ = Describe("updateExistingRole ordering", func() {
+	It("applies role attributes before granting memberships", func() {
+		var statements []string
+		matcher := sqlmock.QueryMatcherFunc(func(_, actualSQL string) error {
+			statements = append(statements, actualSQL)
+			return nil
+		})
+		db, dbMock, err := sqlmock.New(sqlmock.QueryMatcherOption(matcher))
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = db.Close() }()
+
+		dbMock.ExpectExec("ALTER ROLE").
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		dbMock.ExpectQuery("SELECT mem.inroles").
+			WithArgs(testRoleName).
+			WillReturnRows(sqlmock.NewRows([]string{"inroles"}).AddRow(pq.StringArray{}))
+		dbMock.ExpectBegin()
+		dbMock.ExpectExec("GRANT").
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		dbMock.ExpectCommit()
+
+		dbRole := roles.DatabaseRole{
+			Name:    testRoleName,
+			Inherit: false,
+			Login:   true,
+			InRoles: []string{"pg_monitor"},
+		}
+		existing := &roles.DatabaseRole{Name: testRoleName}
+
+		Expect(updateExistingRole(context.Background(), db, dbRole, existing)).To(Succeed())
+		Expect(dbMock.ExpectationsWereMet()).To(Succeed())
+
+		alterIndex, grantIndex := -1, -1
+		for i, statement := range statements {
+			if strings.HasPrefix(statement, "ALTER ROLE") {
+				alterIndex = i
+			}
+			if strings.HasPrefix(statement, "GRANT") {
+				grantIndex = i
+			}
+		}
+		Expect(alterIndex).To(BeNumerically(">=", 0))
+		Expect(grantIndex).To(BeNumerically(">=", 0))
+		Expect(alterIndex).To(BeNumerically("<", grantIndex))
 	})
 })
