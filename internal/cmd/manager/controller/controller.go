@@ -24,6 +24,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"time"
@@ -267,7 +268,7 @@ func RunController(
 		return err
 	}
 
-	pluginRepository := repository.NewWithMaxConcurrentReconciles(maxConcurrentReconciles)
+	pluginRepository := newPluginRepository(maxConcurrentReconciles)
 	if _, err := pluginRepository.RegisterUnixSocketPluginsInPath(
 		conf.PluginSocketDir,
 	); err != nil {
@@ -300,6 +301,14 @@ func RunController(
 	}
 
 	return nil
+}
+
+func newPluginRepository(clusterWorkers int) repository.Interface {
+	// Both reconcilers can hold a connection to the same plugin for an
+	// entire pass. Bound the sum before the repository applies its int32 cap.
+	const backupWorkers = controller.BackupMaxConcurrentReconciles
+	total := min(clusterWorkers, math.MaxInt-backupWorkers) + backupWorkers
+	return repository.NewWithMaxConcurrentReconciles(total)
 }
 
 // setupReconcilers registers every operator reconciler with the manager.

@@ -59,6 +59,10 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
 
+// BackupMaxConcurrentReconciles is also used by the manager to size the
+// plugin connection pools shared with the Cluster reconciler.
+const BackupMaxConcurrentReconciles = 1
+
 // backupPhase indicates the path inside the Backup kind
 // where the phase can be located
 const backupPhase = ".status.phase"
@@ -1097,7 +1101,9 @@ func (r *BackupReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manage
 	}
 	// TODO: allow concurrent reconciliations when the hot snapshot backup reconciler
 	// will allow that
-	controllerBuilder = controllerBuilder.WithOptions(controller.Options{MaxConcurrentReconciles: 1})
+	controllerBuilder = controllerBuilder.WithOptions(controller.Options{
+		MaxConcurrentReconciles: BackupMaxConcurrentReconciles,
+	})
 	return controllerBuilder.Complete(r)
 }
 
