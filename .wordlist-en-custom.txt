@@ -33,6 +33,7 @@ Azurite
 BDR
 BRGOVIND
 BUSL
+BYO
 BackupCapabilities
 BackupConfiguration
 BackupFrom
@@ -63,6 +64,7 @@ Buildx
 Burstable
 ByStatus
 CAs
+CCC
 CEL
 CIDR
 CIS
@@ -74,6 +76,7 @@ CONTAINERNAME
 CR's
 CRD
 CRDs
+CRL
 CRLs
 CSI
 CSV
@@ -230,6 +233,7 @@ GabriFedi
 Gabriele
 GaugeVec
 GellertBabel
+Gemara
 GeneratedPasswordState
 GeoSpatial
 Gi
@@ -288,6 +292,7 @@ Krew
 KubeCon
 Kubegres
 KubernetesClusterDomain
+Kyverno
 LDAP
 LDAPBindAsAuth
 LDAPBindSearchAuth
@@ -353,6 +358,8 @@ NodeSelector
 NodesUsed
 O'Reilly
 OCI
+OCSP
+OIDC
 OLAP
 OLTP
 OOM
@@ -808,6 +815,7 @@ catalogName
 catalogcomponentimage
 catalogimage
 cb
+ccc
 cd
 ce
 certificatesconfiguration
@@ -996,10 +1004,12 @@ ephemeralVolumeSource
 ephemeralVolumesSizeLimit
 ephemeralvolumessizelimitconfiguration
 ermakov
+etcd
 eu
 evan
 excludePatterns
 executables
+exfiltrate
 expirations
 extName
 extensibility
@@ -1020,6 +1030,7 @@ failoverquorum
 failoverquorums
 failoverquorumstatus
 failovers
+failurePolicy
 failureThreshold
 faq
 farries
@@ -1050,6 +1061,7 @@ gce
 gcp
 gcs
 gcsCredentials
+gemara
 generatedpasswordstate
 geocoder
 ghcr
@@ -1158,6 +1170,7 @@ kb
 kbytes
 kdautrey
 keepalive
+keyless
 kms
 kube
 kubebuilder
@@ -1213,6 +1226,7 @@ localhost
 localobjectreference
 locktype
 logLevel
+logpipe
 lookups
 lsn
 lt
@@ -1257,6 +1271,7 @@ minKubeVersion
 minSyncReplicas
 minikube
 minio
+misconfiguration
 misconfigurations
 mjlshen
 mmap
@@ -1532,6 +1547,7 @@ reusePVC
 ro
 robfig
 roleRef
+rolebindings
 roleconfiguration
 rolelist
 rolespec
@@ -1546,6 +1562,7 @@ runtime
 rw
 sSfL
 sa
+sandboxing
 sanitization
 sas
 scalability
@@ -1565,6 +1582,7 @@ sdk
 searchAttribute
 searchFilter
 sebv
+seccomp
 seccompProfile
 secretAccessKey
 secretKeyRef
@@ -1591,6 +1609,7 @@ serverspec
 serviceAccountTemplate
 serviceTemplate
 serviceaccount
+serviceaccounts
 serviceaccounttemplate
 serviceselectortype
 servicetemplatespec
@@ -1785,6 +1804,7 @@ volumeSnapshot
 volumeSnapshots
 volumesnapshot
 volumesnapshotconfiguration
+volumesnapshots
 vp
 vpa
 waitForArchive
