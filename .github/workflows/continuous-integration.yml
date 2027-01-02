@@ -114,6 +114,7 @@ jobs:
       go-code-changed: ${{ steps.filter.outputs.go-code-changed }}
       renovate-changed: ${{ steps.filter.outputs.renovate-changed }}
       security-insights-changed: ${{ steps.filter.outputs.security-insights-changed }}
+      self-assessment-changed: ${{ steps.filter.outputs.self-assessment-changed }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -158,6 +159,12 @@ jobs:
               - '.github/renovate.json5'
             security-insights-changed:
               - 'SECURITY-INSIGHTS.yml'
+            self-assessment-changed:
+              - '.github/threat-catalog.yaml'
+              - '.github/capability-catalog.yaml'
+              - 'hack/gemara-docs/**'
+              - 'docs/src/security_self_assessment.md'
+              - 'Makefile'
 
   go-linters:
     name: Run linters
@@ -427,6 +434,37 @@ jobs:
           apidoc_file_path='docs/src/${{ env.API_DOC_NAME }}'
           if git status --porcelain $apidoc_file_path | grep '^ M'; then
             echo "The API documentation doesn't reflect the current API. Please run make apidoc."
+            exit 1
+          fi
+
+  self-assessment-docs:
+    name: Verify security self-assessment doc is up to date
+    needs:
+      - duplicate_runs
+      - change-triage
+    # Run make self-assessment-docs if the Gemara catalogs or the generator changed
+    if: |
+      needs.duplicate_runs.outputs.should_skip != 'true' &&
+      needs.change-triage.outputs.self-assessment-changed == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Run make self-assessment-docs
+        run: |
+          make self-assessment-docs
+
+      - name: Verify security self-assessment doc changes
+        run: |
+          if ! git diff --exit-code docs/src/security_self_assessment.md; then
+            echo "The security self-assessment documentation doesn't reflect the Gemara catalogs. Please run make self-assessment-docs."
             exit 1
           fi
 

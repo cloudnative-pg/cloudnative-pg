@@ -50,6 +50,18 @@ see the [Installation Guide](installation_upgrade.md#verifying-release-assets).
 Detailed information on our [Signatures](#image-signatures) and [Attestations](#attestations)
 can be found below.
 
+### Security Self-Assessment
+
+The security self-assessment of CloudNativePG follows the
+[Gemara](https://gemara.openssf.org/) model and maps to the
+[Common Cloud Controls (CCC) Core](https://github.com/finos/common-cloud-controls).
+It consists of a threat catalog and a capability catalog, both maintained as
+machine-readable files in the source repository.
+
+The human-readable version describes, for each threat, what CloudNativePG does
+and what remains the responsibility of the user. See the
+[Security self-assessment](security_self_assessment.md) page.
+
 ---
 
 ## Code
@@ -270,7 +282,7 @@ Cluster's own namespace.
 
 :::note
 These trust boundaries are also covered in the project's
-[self security assessment](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/.github/threat-catalog.yaml).
+[security self-assessment](security_self_assessment.md).
 :::
 
 #### Kubernetes Admission Control

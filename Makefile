@@ -375,7 +375,7 @@ run-govulncheck: govulncheck ## Check if there's any known vulnerabilities with 
 	cd tests && $(GOVULNCHECK) ./...
 
 .PHONY: checks
-checks: go-mod-check generate manifests apidoc fmt spellcheck wordlist-ordered woke vet lint run-govulncheck validate-threat-model validate-security-insights ## Runs all the checks on the project.
+checks: go-mod-check generate manifests apidoc self-assessment-docs fmt spellcheck wordlist-ordered woke vet lint run-govulncheck validate-threat-model validate-security-insights ## Runs all the checks on the project.
 
 ##@ Documentation
 
@@ -387,6 +387,13 @@ licenses: go-licenses ## Generate the licenses folder.
 		--save_path licenses/go-licenses --force || true
 	chmod a+rw -R licenses/go-licenses
 	find licenses/go-licenses \( -name '*.mod' -or -name '*.go' \) -delete
+
+.PHONY: self-assessment-docs
+self-assessment-docs: ## Render the Gemara threat and capability catalogs as the security self-assessment page.
+	go run ./hack/gemara-docs \
+		--threats .github/threat-catalog.yaml \
+		--capabilities .github/capability-catalog.yaml \
+		--output docs/src/security_self_assessment.md
 
 .PHONY: apidoc
 apidoc: crd-ref-docs ## Update the API Reference section of the documentation.
