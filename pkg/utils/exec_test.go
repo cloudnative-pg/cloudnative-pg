@@ -23,11 +23,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/streaming/pkg/httpstream"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -109,6 +113,35 @@ var _ = Describe("isRetryableExecError", func() {
 			err := errors.New("dial tcp 10.0.0.1:443: no route to host")
 			Expect(isRetryableExecError(err)).To(BeTrue())
 		})
+
+		It("should return true when the API server closes the connection during the TLS handshake",
+			func(ctx context.Context) {
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				Expect(err).ToNot(HaveOccurred())
+				DeferCleanup(listener.Close)
+				go func() {
+					defer GinkgoRecover()
+					for {
+						conn, err := listener.Accept()
+						if err != nil {
+							return
+						}
+						// Read the ClientHello, then hang up
+						_, _ = conn.Read(make([]byte, 4096))
+						_ = conn.Close()
+					}
+				}()
+
+				config := &rest.Config{
+					Host:            "https://" + listener.Addr().String(),
+					TLSClientConfig: rest.TLSClientConfig{Insecure: true},
+				}
+				_, _, err = execCommandOnce(ctx, kubernetes.NewForConfigOrDie(config), config,
+					corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod", Namespace: "default"}},
+					"postgres", nil, "true")
+				Expect(err).To(MatchError(io.EOF))
+				Expect(isRetryableExecError(err)).To(BeTrue())
+			})
 	})
 
 	Context("when error is a Kubernetes API error", func() {
@@ -156,6 +189,12 @@ var _ = Describe("isRetryableExecError", func() {
 
 		It("should return false when the attempt timeout expired", func() {
 			err := fmt.Errorf("cmd: [psql]\nerror: %w", context.DeadlineExceeded)
+			Expect(isRetryableExecError(err)).To(BeFalse())
+		})
+
+		It("should return false when the connection is lost while the command runs", func() {
+			err := errors.New("error reading from error stream: next reader: " +
+				"websocket: close 1006 (abnormal closure): unexpected EOF")
 			Expect(isRetryableExecError(err)).To(BeFalse())
 		})
 
